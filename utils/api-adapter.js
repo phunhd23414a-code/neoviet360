@@ -1,41 +1,100 @@
 // API Adapter - Kết nối UI với Backend NeoViet 360
 // Thay thế tất cả fetch('./data/xxx.json') bằng gọi API thực
 
+const DEFAULT_TIMEOUT_MS = 8000;
+
+function getStorage(type) {
+  if (typeof window === 'undefined') return null;
+  try {
+    if (type === 'session' && typeof sessionStorage !== 'undefined') return sessionStorage;
+    if (type === 'local' && typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 // Determine API base URL based on environment
 function getApiBase() {
   // 1. Check window.ENV (set by config.js)
   if (typeof window !== 'undefined' && window.ENV?.API_URL) {
     return window.ENV.API_URL;
   }
-  
+
   // 2. Check window.API_URL (direct config)
   if (typeof window !== 'undefined' && window.API_URL) {
     return window.API_URL;
   }
-  
+
   // 3. Check meta tag for API URL
   if (typeof document !== 'undefined') {
     const meta = document.querySelector('meta[name="api-url"]');
     if (meta) return meta.content;
   }
-  
+
   // 4. Default to localhost for development
   return 'http://localhost:3001';
 }
 
-const API_BASE = getApiBase();
+/**
+ * Safely parse a Fetch Response without ever throwing
+ * "Unexpected end of JSON input" on empty 204/500/502/504 or HTML error pages.
+ */
+async function safeParseResponse(response) {
+  if (!response || response.status === 204) {
+    return null;
+  }
+
+  let rawText = '';
+  try {
+    rawText = await response.text();
+  } catch {
+    return null;
+  }
+
+  if (!rawText || !rawText.trim()) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(rawText);
+  } catch {
+    const trimmed = rawText.trim();
+    const isHtml = /^<!doctype html|^<html/i.test(trimmed);
+    return {
+      _nonJson: true,
+      rawText: trimmed.slice(0, 300),
+      message: isHtml
+        ? `Máy chủ tạm thời không phản hồi đúng định dạng (HTTP ${response.status}).`
+        : trimmed.slice(0, 180)
+    };
+  }
+}
+
+function buildQuery(params = {}) {
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '');
+  if (!entries.length) return '';
+  return `?${new URLSearchParams(entries).toString()}`;
+}
 
 class APIAdapter {
-  constructor() {
+  constructor(baseUrl = null) {
+    this.baseUrl = baseUrl;
+    this.token = null;
+    this.user = null;
+
+    const sessionStore = getStorage('session');
+    const localStore = getStorage('local');
+    if (!sessionStore && !localStore) return;
+
     // Read from sessionStorage first, then localStorage
-    // This is best-effort: auth.js owns full expiry validation.
-    // API calls will get 401 if token is expired.
     const expires = parseInt(
-      sessionStorage.getItem('neoviet_session_expires_at') ||
-      localStorage.getItem('neoviet_session_expires_at') || '0', 10);
+      sessionStore?.getItem('neoviet_session_expires_at') ||
+      localStore?.getItem('neoviet_session_expires_at') || '0', 10);
+
     if (Date.now() < expires) {
-      this.token = sessionStorage.getItem('neoviet_token') || localStorage.getItem('neoviet_token');
-      const userStr = sessionStorage.getItem('neoviet_user') || localStorage.getItem('neoviet_user');
+      this.token = sessionStore?.getItem('neoviet_token') || localStore?.getItem('neoviet_token') || null;
+      const userStr = sessionStore?.getItem('neoviet_user') || localStore?.getItem('neoviet_user');
       try {
         this.user = userStr ? JSON.parse(userStr) : null;
       } catch (error) {
@@ -44,49 +103,49 @@ class APIAdapter {
         this.clearAuth();
       }
     } else {
-      // Expired or no session — clear everything
-      this.token = null;
-      this.user = null;
-      localStorage.removeItem('neoviet_token');
-      localStorage.removeItem('neoviet_user');
-      localStorage.removeItem('neoviet_session_expires_at');
-      sessionStorage.removeItem('neoviet_token');
-      sessionStorage.removeItem('neoviet_user');
-      sessionStorage.removeItem('neoviet_session_expires_at');
+      this.clearAuth();
     }
+  }
+
+  getBaseUrl() {
+    return this.baseUrl !== null ? this.baseUrl : getApiBase();
   }
 
   setAuth(token, user, storageType = 'local') {
     this.token = token;
     this.user = user;
-    const target = storageType === 'session' ? sessionStorage : localStorage;
-    const opposite = storageType === 'session' ? localStorage : sessionStorage;
-    // Clear opposite auth keys first
-    opposite.removeItem('neoviet_token');
-    opposite.removeItem('neoviet_user');
-    opposite.removeItem('neoviet_session_expires_at');
-    // Write to target storage
-    target.setItem('neoviet_token', token);
-    target.setItem('neoviet_user', JSON.stringify(user));
-    target.setItem('neoviet_session_expires_at', String(Date.now() + 900000));
+    const target = getStorage(storageType === 'session' ? 'session' : 'local');
+    const opposite = getStorage(storageType === 'session' ? 'local' : 'session');
+    if (opposite) {
+      opposite.removeItem('neoviet_token');
+      opposite.removeItem('neoviet_user');
+      opposite.removeItem('neoviet_session_expires_at');
+    }
+    if (target) {
+      target.setItem('neoviet_token', token);
+      target.setItem('neoviet_user', JSON.stringify(user));
+      target.setItem('neoviet_session_expires_at', String(Date.now() + 900000));
+    }
   }
 
   clearAuth() {
     this.token = null;
     this.user = null;
-    localStorage.removeItem('neoviet_token');
-    localStorage.removeItem('neoviet_user');
-    localStorage.removeItem('neoviet_session_expires_at');
-    sessionStorage.removeItem('neoviet_token');
-    sessionStorage.removeItem('neoviet_user');
-    sessionStorage.removeItem('neoviet_session_expires_at');
+    for (const type of ['local', 'session']) {
+      const store = getStorage(type);
+      if (store) {
+        store.removeItem('neoviet_token');
+        store.removeItem('neoviet_user');
+        store.removeItem('neoviet_session_expires_at');
+      }
+    }
   }
 
   async fetchJSON(path) {
     try {
       const response = await fetch(path);
       if (!response.ok) throw new Error(`Failed to fetch ${path}`);
-      return await response.json();
+      return await safeParseResponse(response);
     } catch (error) {
       console.error(`fetchJSON Error [${path}]:`, error);
       return null;
@@ -95,51 +154,141 @@ class APIAdapter {
 
   clearPersistedJSON(path) {
     console.log(`Mock: Clearing persisted data at ${path}`);
-    // In a real browser environment, we can't delete files from the server.
-    // This is kept for compatibility with legacy mock calls.
   }
 
-  async request(method, endpoint, data = null) {
-    const url = `${API_BASE}${endpoint}`;
+  async request(method, endpoint, data = null, requestOptions = {}) {
+    const url = `${this.getBaseUrl()}${endpoint}`;
+    const timeoutMs = requestOptions.timeoutMs || DEFAULT_TIMEOUT_MS;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timeoutId = null;
+
     const options = {
       method,
       headers: {
         'Content-Type': 'application/json',
       },
+      ...(controller ? { signal: controller.signal } : {})
     };
 
     if (this.token) {
       options.headers['Authorization'] = `Bearer ${this.token}`;
     }
 
-    if (data) {
+    if (data !== null && data !== undefined && method !== 'GET' && method !== 'HEAD') {
       options.body = JSON.stringify(data);
     }
 
+    if (controller && timeoutMs > 0) {
+      timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    }
+
+    const isAuthCredentialEndpoint =
+      endpoint.startsWith('/api/auth/login') || endpoint.startsWith('/api/auth/register');
+
     try {
       const response = await fetch(url, options);
+      const parsed = await safeParseResponse(response);
+
       if (response.status === 401) {
-        // Delegate to auth.logout() for unified cleanup (both storages, all keys, redirect)
-        if (window.auth && typeof window.auth.logout === 'function') {
+        if (isAuthCredentialEndpoint) {
+          const authError = new Error(
+            parsed?.message || 'Email hoặc mật khẩu không chính xác.'
+          );
+          authError.status = 401;
+          authError.data = parsed;
+          throw authError;
+        }
+
+        // Delegate to auth.logout() for unified cleanup on protected endpoints
+        if (typeof window !== 'undefined' && window.auth && typeof window.auth.logout === 'function') {
           window.auth.logout();
         } else {
           this.clearAuth();
-          window.location.hash = '#/login';
+          if (typeof window !== 'undefined' && window.location) {
+            window.location.hash = '#/login';
+          }
         }
         return null;
       }
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || `API error: ${response.status}`);
+        const fallbackMsg =
+          response.status === 504
+            ? 'Máy chủ đang khởi động lại cơ sở dữ liệu (HTTP 504). Vui lòng thử lại.'
+            : response.status >= 500
+              ? `Máy chủ tạm thời gián đoạn (HTTP ${response.status}).`
+              : `Yêu cầu không thành công (HTTP ${response.status}).`;
+
+        const apiError = new Error(parsed?.message || fallbackMsg);
+        apiError.status = response.status;
+        apiError.data = parsed;
+        throw apiError;
       }
 
-      return await response.json();
+      if (parsed && parsed._nonJson) {
+        return null;
+      }
+
+      return parsed;
     } catch (error) {
+      if (error && error.name === 'AbortError') {
+        const timeoutErr = new Error('Kết nối máy chủ quá thời gian chờ. Vui lòng thử lại.');
+        timeoutErr.isTimeout = true;
+        timeoutErr.isNetworkError = true;
+        timeoutErr.status = 504;
+        throw timeoutErr;
+      }
+
+      if (error && typeof error.status === 'undefined') {
+        error.isNetworkError = true;
+      }
+
       console.error(`API Error [${method} ${endpoint}]:`, error);
       throw error;
+    } finally {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
     }
   }
+
+  // System Health & Auto-Wake APIs
+  system = {
+    health: (opts = {}) => {
+      const query = buildQuery({
+        force: opts.force ? 'true' : undefined,
+        wake: opts.wake ? 'true' : undefined
+      });
+      return this.request('GET', `/api/health${query}`, null, { timeoutMs: opts.timeoutMs || 5000 });
+    },
+
+    wake: () =>
+      this.request('POST', '/api/system/wake', {}, { timeoutMs: 6000 }),
+  };
+
+  // Analytics APIs
+  analytics = {
+    summary: (params = {}) =>
+      this.request('GET', `/api/analytics/summary${buildQuery(params)}`),
+
+    monthlySpending: (params = {}) =>
+      this.request('GET', `/api/analytics/monthly-spending${buildQuery(params)}`),
+
+    categoryBreakdown: (params = {}) =>
+      this.request('GET', `/api/analytics/category-breakdown${buildQuery(params)}`),
+
+    cohortRetention: (params = {}) =>
+      this.request('GET', `/api/analytics/cohort-retention${buildQuery(params)}`),
+
+    anomalies: (params = {}) =>
+      this.request('GET', `/api/analytics/anomalies${buildQuery(params)}`),
+
+    forecast: (params = {}) =>
+      this.request('GET', `/api/analytics/forecast${buildQuery(params)}`),
+
+    userSegments: (params = {}) =>
+      this.request('GET', `/api/analytics/user-segments${buildQuery(params)}`),
+  };
 
   // Auth APIs
   auth = {
@@ -148,6 +297,9 @@ class APIAdapter {
 
     login: (email, password) =>
       this.request('POST', '/api/auth/login', { email, password }),
+
+    loginWithOptions: (email, password, opts = {}) =>
+      this.request('POST', '/api/auth/login', { email, password }, opts),
 
     getMe: () => this.request('GET', '/api/auth/me'),
 
@@ -192,36 +344,36 @@ class APIAdapter {
   // Topup APIs
   topup = {
     list: () => this.request('GET', '/api/payment/topups'),
-    
+
     create: (data) => this.request('POST', '/api/payment/topups', data),
   };
 
   // E-wallet APIs
   ewallet = {
     list: () => this.request('GET', '/api/payment/ewallet'),
-    
+
     create: (data) => this.request('POST', '/api/payment/ewallet', data),
   };
 
   // QR Pay APIs
   qrpay = {
     list: () => this.request('GET', '/api/payment/qrpay'),
-    
+
     create: (data) => this.request('POST', '/api/payment/qrpay', data),
   };
 
   // Scheduled Payments APIs
   scheduled = {
     list: () => this.request('GET', '/api/payment/scheduled'),
-    
+
     get: (id) => this.request('GET', `/api/payment/scheduled/${id}`),
-    
+
     create: (data) => this.request('POST', '/api/payment/scheduled', data),
-    
+
     update: (id, data) => this.request('PUT', `/api/payment/scheduled/${id}`, data),
-    
+
     delete: (id) => this.request('DELETE', `/api/payment/scheduled/${id}`),
-    
+
     toggle: (id) => this.request('PATCH', `/api/payment/scheduled/${id}/toggle`),
   };
 
@@ -274,9 +426,9 @@ class APIAdapter {
 
     update: (id, data) => this.request('PUT', `/api/cards/${id}`, data),
 
-    freeze: (id) => this.request('PATCH', `/api/cards/${id}/freeze`),
+    freeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`),
 
-    unfreeze: (id) => this.request('PATCH', `/api/cards/${id}/unfreeze`),
+    unfreeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`),
   };
 
   // Bills APIs
@@ -289,7 +441,28 @@ class APIAdapter {
 
     update: (id, data) => this.request('PUT', `/api/bills/${id}`, data),
 
-    pay: (id, data) => this.request('POST', `/api/bills/${id}/pay`, data),
+    pay: (id, data = {}) => this.request('POST', '/api/payment/bill/pay', { billId: id, ...data }),
+  };
+
+  // Compatibility aliases for payment pages
+  billpay = {
+    list: () => this.bills.list(),
+
+    create: (data) => this.request('POST', '/api/payment/bill/pay', data),
+
+    pay: (data) => this.request('POST', '/api/payment/bill/pay', data),
+  };
+
+  payments = {
+    ewallet: (data) => this.ewallet.create(data),
+
+    qrpay: (data) => this.qrpay.create(data),
+
+    topup: (data) => this.topup.create(data),
+
+    payBill: (data) => this.request('POST', '/api/payment/bill/pay', data),
+
+    settleSplitBill: (data) => this.request('POST', '/api/payment/split-bill/settle', data),
   };
 
   // Split Bills APIs
@@ -300,21 +473,21 @@ class APIAdapter {
 
     create: (data) => this.request('POST', '/api/split-bills', data),
 
-    settle: (id, data) => this.request('POST', `/api/split-bills/${id}/settle`, data),
+    settle: (id, data = {}) => this.request('POST', '/api/payment/split-bill/settle', { splitBillId: id, ...data }),
   };
 
   // Rewards APIs
   rewards = {
     list: () => this.request('GET', '/api/rewards'),
 
-    getBalance: () => this.request('GET', '/api/rewards/balance'),
+    getBalance: () => this.request('GET', '/api/rewards'),
   };
 
   // Notifications APIs
   notifications = {
     list: () => this.request('GET', '/api/notifications'),
 
-    markAsRead: (id) => this.request('PATCH', `/api/notifications/${id}/read`),
+    markAsRead: (id) => this.request('PUT', `/api/notifications/${id}/read`),
 
     markAllAsRead: () => this.request('POST', '/api/notifications/read-all'),
   };
@@ -334,6 +507,8 @@ class APIAdapter {
 }
 
 const api = new APIAdapter();
+api.APIAdapter = APIAdapter;
+api.safeParseResponse = safeParseResponse;
 
 // Export cho dùng trong các file khác
 if (typeof window !== 'undefined') {

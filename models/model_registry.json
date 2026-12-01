@@ -1,0 +1,178 @@
+{
+  "registry_version": "2.0.0",
+  "generated_at": "2026-12-01T12:24:56.140181+00:00",
+  "dataset_version": "v2.0-synthetic-star-schema",
+  "seed": 42,
+  "models": {
+    "spending_forecasting": {
+      "model_name": "Ridge Regression",
+      "model_version": "2.0.0",
+      "task": "monthly_spending_forecasting",
+      "trained_at": "2026-12-01T12:24:53.385188+00:00",
+      "dataset_version": "v2.0-synthetic-star-schema",
+      "split_strategy": "strict_temporal_14m_train_4m_test",
+      "feature_columns": [
+        "lag_1m_expense",
+        "lag_2m_expense",
+        "lag_3m_expense",
+        "rolling_3m_mean_expense",
+        "rolling_3m_std_expense",
+        "lag_1m_income",
+        "lag_1m_tx_count",
+        "lag_1m_weekend_ratio",
+        "lag_1m_recurring_ratio",
+        "lag_1m_category_entropy",
+        "month_sin",
+        "month_cos",
+        "is_holiday_month",
+        "user_income_monthly"
+      ],
+      "hyperparameters": {
+        "ridge_alpha": 15.0,
+        "rf_n_estimators": 180,
+        "rf_max_depth": 10,
+        "gb_n_estimators": 180,
+        "gb_max_depth": 4,
+        "gb_learning_rate": 0.05,
+        "random_state": 42
+      },
+      "metrics": {
+        "model": "Ridge Regression",
+        "type": "ml",
+        "mae_vnd": 5701825.0,
+        "rmse_vnd": 10637260.0,
+        "mape_pct": 17.94,
+        "r2": 0.6366
+      },
+      "all_models_benchmark": [
+        {
+          "model": "Last-Month Naive",
+          "type": "baseline",
+          "mae_vnd": 7640414.0,
+          "rmse_vnd": 13931557.0,
+          "mape_pct": 23.01,
+          "r2": 0.3767
+        },
+        {
+          "model": "3-Month Moving Average",
+          "type": "baseline",
+          "mae_vnd": 6560430.0,
+          "rmse_vnd": 11813535.0,
+          "mape_pct": 19.58,
+          "r2": 0.5518
+        },
+        {
+          "model": "Ridge Regression",
+          "type": "ml",
+          "mae_vnd": 5701825.0,
+          "rmse_vnd": 10637260.0,
+          "mape_pct": 17.94,
+          "r2": 0.6366
+        },
+        {
+          "model": "Random Forest",
+          "type": "ml",
+          "mae_vnd": 5762440.0,
+          "rmse_vnd": 10665559.0,
+          "mape_pct": 17.89,
+          "r2": 0.6347
+        },
+        {
+          "model": "Gradient Boosting",
+          "type": "ml",
+          "mae_vnd": 5779157.0,
+          "rmse_vnd": 10854121.0,
+          "mape_pct": 17.64,
+          "r2": 0.6216
+        }
+      ],
+      "mae_improvement_vs_naive_pct": 25.37
+    },
+    "anomaly_detection": {
+      "model_name": "Isolation Forest",
+      "model_version": "2.0.0",
+      "task": "expense_anomaly_detection",
+      "trained_at": "2026-12-01T12:24:55.924194+00:00",
+      "dataset_version": "v2.0-synthetic-star-schema",
+      "feature_columns": [
+        "log_amount",
+        "tx_hour",
+        "is_late_night",
+        "is_weekend",
+        "is_fx",
+        "user_cat_zscore",
+        "ratio_to_user_mean",
+        "ratio_to_cat_mean",
+        "unexpected_fx_score",
+        "hours_since_prev_tx"
+      ],
+      "hyperparameters": {
+        "n_estimators": 220,
+        "contamination": 0.015,
+        "max_samples": 1024,
+        "random_state": 42
+      },
+      "metrics": {
+        "model": "Isolation Forest",
+        "type": "ml",
+        "flagged_count": 1438,
+        "precision": 0.733,
+        "recall": 0.826,
+        "f1": 0.7767,
+        "precision_at_50": 1.0,
+        "roc_auc": 0.9934
+      },
+      "baseline_metrics": {
+        "model": "Rule-Based (Z>3 / Late-Night)",
+        "type": "baseline",
+        "flagged_count": 3821,
+        "precision": 0.3319,
+        "recall": 0.9937,
+        "f1": 0.4975,
+        "precision_at_50": 1.0,
+        "roc_auc": 0.9995
+      }
+    },
+    "customer_segmentation": {
+      "model_name": "K-Means Clustering",
+      "model_version": "2.0.0",
+      "task": "customer_segmentation",
+      "trained_at": "2026-12-01T12:24:56.139675+00:00",
+      "dataset_version": "v2.0-synthetic-star-schema",
+      "feature_columns": [
+        "avg_monthly_income",
+        "avg_monthly_expense",
+        "saving_rate",
+        "tx_frequency_monthly",
+        "avg_tx_amount",
+        "category_diversity",
+        "budget_violation_rate",
+        "fx_ratio"
+      ],
+      "hyperparameters": {
+        "n_clusters": 4,
+        "n_init": 20,
+        "scaler": "StandardScaler",
+        "random_state": 42
+      },
+      "metrics": {
+        "silhouette_score": 0.4743,
+        "inertia": 335.65,
+        "k_evaluation": [
+          {
+            "k": 3,
+            "silhouette_score": 0.5182
+          },
+          {
+            "k": 4,
+            "silhouette_score": 0.4743
+          },
+          {
+            "k": 5,
+            "silhouette_score": 0.4397
+          }
+        ]
+      }
+    }
+  }
+}

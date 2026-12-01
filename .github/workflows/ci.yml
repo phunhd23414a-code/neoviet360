@@ -1,0 +1,66 @@
+name: NeoViet360 CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  node-tests:
+    name: Backend & Frontend JS Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies & generate Prisma Client
+        run: npm ci
+
+      - name: Run JavaScript test suite
+        run: |
+          for test_file in tests/*.test.js; do
+            echo "=== Running $test_file ==="
+            node "$test_file"
+          done
+
+  python-tests:
+    name: Analytics & Data Quality Tests (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies (if present)
+        run: |
+          if [ -f requirements.txt ]; then
+            pip install --upgrade pip
+            pip install -r requirements.txt
+          fi
+
+      - name: Run Python tests (if present)
+        run: |
+          if [ -d tests/python ] && ls tests/python/test_*.py >/dev/null 2>&1; then
+            pip install pytest
+            pytest -v tests/python
+          else
+            echo "No Python tests found in tests/python; skipping."
+          fi

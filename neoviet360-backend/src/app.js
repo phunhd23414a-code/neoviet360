@@ -10,7 +10,9 @@ const transferRoutes = require("./routes/transfer.routes");
 const featuresRoutes = require("./routes/features.routes");
 const externalRoutes = require("./routes/external.routes");
 const paymentRoutes = require("./routes/payment.routes");
+const analyticsRoutes = require("./routes/analytics.routes");
 const { errorHandler } = require("./middleware/errorHandler");
+const { checkDbAvailability, triggerSupabaseRestore } = require("./utils/dbHealth");
 
 const app = express();
 
@@ -34,17 +36,17 @@ app.use(cors({
   origin(origin, callback) {
     // Allow requests with no origin (mobile apps, curl, etc.)
     if (!origin) return callback(null, true);
-    
+
     // Allow all origins in development or if explicitly configured
     if (process.env.NODE_ENV !== "production" || process.env.ALLOW_ALL_ORIGINS === "true") {
       return callback(null, true);
     }
-    
+
     // Check against allowed list
     if (allAllowedOrigins.includes(origin) || isTrustedVercelOrigin(origin)) {
       return callback(null, true);
     }
-    
+
     // Log blocked origins for debugging
     console.warn(`CORS blocked for origin: ${origin}`);
     return callback(new Error(`CORS blocked for origin: ${origin}`));
@@ -64,10 +66,12 @@ app.get("/", (req, res) => {
     ok: true,
     service: "neoviet360-backend",
     message: "NeoViet360 backend API is running",
-    docs: "See /health and /api/* endpoints",
+    docs: "See /api/health, /health, and /api/* endpoints",
     environment: process.env.NODE_ENV || "development",
     endpoints: [
       "/health",
+      "/api/health",
+      "/api/system/wake",
       "/api/auth/login",
       "/api/auth/register",
       "/api/auth/me",
@@ -89,17 +93,69 @@ app.get("/", (req, res) => {
       "/api/payment/topups",
       "/api/payment/ewallet",
       "/api/payment/qrpay",
-      "/api/payment/scheduled"
+      "/api/payment/scheduled",
+      "/api/analytics/dashboard",
+      "/api/analytics/summary",
+      "/api/analytics/monthly-spending",
+      "/api/analytics/category-breakdown",
+      "/api/analytics/cashflow",
+      "/api/analytics/cohort-retention",
+      "/api/analytics/anomalies",
+      "/api/analytics/forecast",
+      "/api/analytics/user-segments"
     ]
   });
 });
 
-app.get("/health", (req, res) => {
-  res.json({
+const healthHandler = async (req, res) => {
+  const force = req.query.force === "true";
+  const shouldWake = req.query.wake === "true";
+  const dbStatus = await checkDbAvailability({ force });
+
+  let wakeResult = null;
+  if (!dbStatus.available && shouldWake) {
+    wakeResult = await triggerSupabaseRestore();
+  }
+
+  return res.status(200).json({
     ok: true,
     service: "neoviet360-backend",
+    db: dbStatus.available ? "connected" : "demo_fallback",
+    dbLatencyMs: dbStatus.latencyMs,
+    mode: dbStatus.available ? "live" : "demo",
+    wakeTriggered: Boolean(wakeResult?.triggered),
+    ...(wakeResult ? { wake: wakeResult } : {}),
     timestamp: new Date().toISOString(),
     environment: process.env.NODE_ENV || "development"
+  });
+};
+
+app.get("/health", healthHandler);
+app.get("/api/health", healthHandler);
+
+app.post("/api/system/wake", async (req, res) => {
+  const dbStatus = await checkDbAvailability({ force: true });
+  if (dbStatus.available) {
+    return res.status(200).json({
+      ok: true,
+      db: "connected",
+      mode: "live",
+      dbLatencyMs: dbStatus.latencyMs,
+      wakeTriggered: false,
+      message: "Database is already awake and connected",
+      timestamp: new Date().toISOString()
+    });
+  }
+
+  const wakeResult = await triggerSupabaseRestore();
+  return res.status(200).json({
+    ok: true,
+    db: "demo_fallback",
+    mode: "demo",
+    dbLatencyMs: dbStatus.latencyMs,
+    wakeTriggered: Boolean(wakeResult.triggered),
+    wake: wakeResult,
+    timestamp: new Date().toISOString()
   });
 });
 
@@ -107,12 +163,17 @@ app.use("/api/auth", authRoutes);
 app.use("/api/accounts", accountsRoutes);
 app.use("/api/transactions", transactionsRoutes);
 app.use("/api/transfer", transferRoutes);
+app.use("/api/analytics", analyticsRoutes);
 app.use("/api", featuresRoutes);
 app.use("/api", externalRoutes);
 app.use("/api/payment", paymentRoutes);
 
+app.use("/api/*", (req, res) => {
+  res.status(404).json({ ok: false, message: "API route not found", path: req.originalUrl });
+});
+
 app.use((req, res) => {
-  res.status(404).json({ message: "Route not found" });
+  res.status(404).json({ ok: false, message: "Route not found" });
 });
 
 app.use(errorHandler);

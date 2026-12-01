@@ -7,7 +7,7 @@ const EwalletPage = {
           ${BackButton.render()}
           <h2 class="text-xl font-bold text-white tracking-wide">Ví NeoViet (VNPAY-E)</h2>
         </div>
-        
+
         <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
           <div class="layer-primary rounded-3xl p-8 relative overflow-hidden flex flex-col justify-between min-h-[250px]">
             <div class="absolute top-[-50%] right-[-20%] w-[300px] h-[300px] bg-[#FFB800] opacity-20 rounded-full blur-[80px] pointer-events-none"></div>
@@ -43,15 +43,21 @@ const EwalletPage = {
       const btn = document.getElementById('btn-ewallet-topup');
       btn.disabled = true;
       btn.innerHTML = '<i data-lucide="loader" class="w-5 h-5 animate-spin"></i> ĐANG XỬ LÝ...';
-      
+      lucide.createIcons();
+
       const topupAmount = Math.floor(Math.random() * 5000000) + 500000;
 
       try {
-        await api.payments.ewallet({
+        await api.ewallet.create({
+          toWallet: 'VNPAY-E (TOPUP)',
+          action: 'TOPUP',
           amount: topupAmount,
-          action: "TOPUP",
-          accountId: state.accounts?.[0]?.id
+          accountId: state.accounts?.[0]?.id || 'acc-main-001'
         });
+
+        if (window.Toast) {
+          Toast.success(`Nạp ${formatUtils.currency(topupAmount, 'VND')} vào ví thành công!`);
+        }
 
         Modal.open(`
           <div class="p-6 text-center border-b border-white/5 relative">
@@ -71,16 +77,19 @@ const EwalletPage = {
           </div>
         `);
       } catch (error) {
+        const msg = error.message || 'Không thể nạp tiền ví lúc này.';
+        if (window.Toast) Toast.error(msg);
+
         Modal.open(`
           <div class="p-6 text-center border-b border-white/5 relative">
             <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">
               <i data-lucide="x" class="w-5 h-5"></i>
             </button>
-            <div class="w-16 h-16 rounded-full bg-status-error/20 border border-status-error/30 flex items-center justify-center mx-auto mb-4">
-              <i data-lucide="alert-circle" class="w-8 h-8 text-status-error"></i>
+            <div class="w-16 h-16 rounded-full bg-status-alert/20 border border-status-alert/30 flex items-center justify-center mx-auto mb-4">
+              <i data-lucide="alert-circle" class="w-8 h-8 text-status-alert"></i>
             </div>
             <h3 class="text-white text-lg font-bold mb-1">Nạp Tiền Ví Thất Bại</h3>
-            <p class="text-[14px] text-ai-muted">${error.message || 'Không thể nạp tiền ví lúc này.'}</p>
+            <p class="text-[14px] text-ai-muted">${msg}</p>
           </div>
           <div class="p-6 bg-white/5">
             <button onclick="Modal.close();" class="w-full bg-white/10 hover:bg-white/20 text-white py-3 rounded-xl font-bold transition-all">
@@ -99,15 +108,21 @@ const EwalletPage = {
       const btn = document.getElementById('btn-ewallet-withdraw');
       btn.disabled = true;
       btn.innerHTML = '<i data-lucide="loader" class="w-5 h-5 animate-spin"></i> ĐANG XỬ LÝ...';
-      
+      lucide.createIcons();
+
       const withdrawAmount = Math.floor(Math.random() * 3000000) + 300000;
 
       try {
-        await api.payments.ewallet({
+        await api.ewallet.create({
+          toWallet: 'VNPAY-E (WITHDRAW)',
+          action: 'WITHDRAW',
           amount: withdrawAmount,
-          action: "WITHDRAW",
-          accountId: state.accounts?.[0]?.id
+          accountId: state.accounts?.[0]?.id || 'acc-main-001'
         });
+
+        if (window.Toast) {
+          Toast.success(`Rút ${formatUtils.currency(withdrawAmount, 'VND')} từ ví thành công!`);
+        }
 
         Modal.open(`
           <div class="p-6 text-center border-b border-white/5 relative">
@@ -127,16 +142,19 @@ const EwalletPage = {
           </div>
         `);
       } catch (error) {
+        const msg = error.message || 'Không thể rút tiền ví lúc này.';
+        if (window.Toast) Toast.error(msg);
+
         Modal.open(`
           <div class="p-6 text-center border-b border-white/5 relative">
             <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">
               <i data-lucide="x" class="w-5 h-5"></i>
             </button>
-            <div class="w-16 h-16 rounded-full bg-status-error/20 border border-status-error/30 flex items-center justify-center mx-auto mb-4">
-              <i data-lucide="alert-circle" class="w-8 h-8 text-status-error"></i>
+            <div class="w-16 h-16 rounded-full bg-status-alert/20 border border-status-alert/30 flex items-center justify-center mx-auto mb-4">
+              <i data-lucide="alert-circle" class="w-8 h-8 text-status-alert"></i>
             </div>
             <h3 class="text-white text-lg font-bold mb-1">Rút Tiền Ví Thất Bại</h3>
-            <p class="text-[14px] text-ai-muted">${error.message || 'Không thể rút tiền ví lúc này.'}</p>
+            <p class="text-[14px] text-ai-muted">${msg}</p>
           </div>
           <div class="p-6 bg-white/5">
             <button onclick="Modal.close();" class="w-full bg-white/10 hover:bg-white/20 text-white py-3 rounded-xl font-bold transition-all">

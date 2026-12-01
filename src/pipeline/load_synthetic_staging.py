@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import os
 from pathlib import Path
 
@@ -21,21 +22,32 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def load_csv(connection: psycopg.Connection, path: Path, table: str, columns: str) -> int:
+def load_csv_subset(
+    connection: psycopg.Connection,
+    path: Path,
+    table: str,
+    csv_columns: list[str],
+    db_columns: list[str],
+) -> int:
+    """Project selected CSV columns into an analytics staging table via COPY."""
     with path.open(newline="", encoding="utf-8") as source:
-        rows = list(csv.DictReader(source))
-    if not rows:
+        reader = csv.DictReader(source)
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        row_count = 0
+        for row in reader:
+            writer.writerow([row[col] for col in csv_columns])
+            row_count += 1
+
+    if row_count == 0:
         raise ValueError(f"{path} is empty")
 
+    cols_sql = ", ".join(db_columns)
     with connection.cursor() as cursor:
         cursor.execute(f"TRUNCATE analytics.{table}")
-        with cursor.copy(
-            f"COPY analytics.{table} ({columns}) FROM STDIN WITH (FORMAT csv, HEADER true)"
-        ) as copy:
-            with path.open("rb") as binary_source:
-                while chunk := binary_source.read(1024 * 1024):
-                    copy.write(chunk)
-    return len(rows)
+        with cursor.copy(f"COPY analytics.{table} ({cols_sql}) FROM STDIN WITH (FORMAT csv)") as copy:
+            copy.write(buffer.getvalue().encode("utf-8"))
+    return row_count
 
 
 def main() -> None:
@@ -58,17 +70,19 @@ def main() -> None:
         )
 
     with psycopg.connect(database_url) as connection:
-        user_count = load_csv(
+        user_count = load_csv_subset(
             connection,
             users_path,
             "staging_synthetic_users",
-            "id, email, income_monthly, created_at",
+            csv_columns=["id", "email", "income_monthly", "created_at"],
+            db_columns=["id", "email", "income_monthly", "created_at"],
         )
-        transaction_count = load_csv(
+        transaction_count = load_csv_subset(
             connection,
             transactions_path,
             "staging_synthetic_transactions",
-            "id, user_id, amount, currency, category, transaction_type, status, created_at",
+            csv_columns=["id", "user_id", "amount_vnd", "currency", "category", "type", "status", "created_at"],
+            db_columns=["id", "user_id", "amount", "currency", "category", "transaction_type", "status", "created_at"],
         )
         connection.commit()
 

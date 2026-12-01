@@ -1,11 +1,32 @@
 const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
+const { shouldUseDemoFallback } = require("../utils/dbHealth");
 
 const transfer = asyncHandler(async (req, res) => {
   const { fromAccountId, toAccountId, toAccountNumber, amount, description, category } = req.body;
   if (!fromAccountId || (!toAccountId && !toAccountNumber) || !amount) throw httpError(400, "Missing required fields");
-  if (amount <= 0) throw httpError(400, "Amount must be positive");
+  if (Number(amount) <= 0) throw httpError(400, "Amount must be positive");
+
+  if (await shouldUseDemoFallback(req)) {
+    res.set("X-NeoViet-Mode", "demo");
+    const now = new Date().toISOString();
+    return res.status(201).json({
+      id: `tx-demo-transfer-${Date.now()}`,
+      userId: req.userId,
+      fromAccountId,
+      toAccountId: toAccountId || `ext-${toAccountNumber}`,
+      amount: parseFloat(amount),
+      currency: "VND",
+      category: category || "TRANSFER",
+      description: description || `Chuyển tiền đến ${toAccountNumber || toAccountId}`,
+      type: "TRANSFER",
+      status: "COMPLETED",
+      createdAt: now,
+      updatedAt: now,
+      mode: "demo"
+    });
+  }
 
   const result = await prisma.$transaction(async (tx) => {
     const from = await tx.account.findUnique({ where: { id: fromAccountId } });

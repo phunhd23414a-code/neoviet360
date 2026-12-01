@@ -9,7 +9,15 @@ const LoginPage = {
 
         <div class="w-full max-w-md bg-[#0C1728]/70 backdrop-blur-[20px] border border-[#00F5FF]/10 rounded-3xl p-8 sm:p-10 shadow-[0_25px_60px_rgba(0,0,0,0.6)] relative z-10 transition-all hover:border-[#00F5FF]/20 duration-500">
 
-          <div class="text-center mb-8">
+          <div class="flex justify-center mb-5">
+            <div id="system-status-badge"
+                 class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11.5px] font-medium border border-white/10 bg-white/5 text-ai-muted transition-all duration-300">
+              <span id="system-status-dot" class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
+              <span id="system-status-text">Đang kiểm tra trạng thái hệ thống...</span>
+            </div>
+          </div>
+
+          <div class="text-center mb-7">
             <div class="inline-flex p-3.5 rounded-2xl bg-[#00E676]/10 border border-[#00E676]/20 mb-4 shadow-[0_0_25px_rgba(0,230,118,0.12)] animate__animated animate__zoomIn">
               <i data-lucide="shield-check" class="w-6 h-6 text-status-highlight"></i>
             </div>
@@ -18,7 +26,7 @@ const LoginPage = {
           </div>
 
           <div id="login-form-container">
-            <form id="spa-login-form" class="space-y-5">
+            <form id="spa-login-form" class="space-y-4">
               <div>
                 <label class="block text-sm font-medium text-ai-muted mb-1.5">Email</label>
                 <div class="relative">
@@ -53,9 +61,17 @@ const LoginPage = {
                 <i data-lucide="log-in" class="w-4 h-4 group-hover:translate-x-0.5 transition-transform"></i>
                 Đăng nhập
               </button>
+
+              <button type="button" id="btn-quick-demo"
+                      class="w-full rounded-xl py-3 px-4 font-semibold text-[13px] tracking-wide transition-all duration-300 flex items-center justify-center gap-2
+                             bg-[#00F5FF]/10 hover:bg-[#00F5FF]/20 text-[#7DF9FF] border border-[#00F5FF]/30
+                             hover:border-[#00F5FF]/60 shadow-[0_0_18px_rgba(0,245,255,0.08)] active:scale-[0.98]">
+                <i data-lucide="zap" class="w-4 h-4 text-[#00F5FF]"></i>
+                Vào nhanh chế độ Demo (Cho Nhà Tuyển Dụng / CV)
+              </button>
             </form>
 
-            <div class="mt-8 pt-6 border-t border-white/10">
+            <div class="mt-7 pt-6 border-t border-white/10">
               <p class="text-center text-ai-muted text-[13px] mb-3">Bạn mới sử dụng NeoViet?</p>
               <button type="button" id="btn-open-register"
                       class="w-full bg-white/5 hover:bg-white/10 text-white border border-white/10 py-3 rounded-xl font-semibold text-[13px] tracking-wide transition-all
@@ -94,6 +110,45 @@ const LoginPage = {
     `;
     lucide.createIcons();
     LoginPage.bindEvents();
+    LoginPage.checkSystemHealth();
+  },
+
+  checkSystemHealth: async () => {
+    const badge = document.getElementById('system-status-badge');
+    const dot = document.getElementById('system-status-dot');
+    const text = document.getElementById('system-status-text');
+    if (!badge || !dot || !text) return;
+
+    const setDemoBadge = () => {
+      badge.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11.5px] font-medium border border-cyan-400/30 bg-cyan-400/10 text-cyan-200 transition-all duration-300';
+      dot.className = 'w-2 h-2 rounded-full bg-cyan-400';
+      text.textContent = 'Chế độ Demo tức thì sẵn sàng';
+    };
+
+    const setLiveBadge = () => {
+      badge.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11.5px] font-medium border border-emerald-400/30 bg-emerald-400/10 text-emerald-300 transition-all duration-300';
+      dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+      text.textContent = 'Hệ thống sẵn sàng • Live DB';
+    };
+
+    try {
+      if (!window.api?.system?.health) {
+        setDemoBadge();
+        return;
+      }
+      const health = await window.api.system.health({ timeoutMs: 3500 });
+      if (health && health.db === 'connected') {
+        setLiveBadge();
+      } else {
+        setDemoBadge();
+        // Silently trigger background DB wake without blocking user interaction
+        if (window.api?.system?.wake) {
+          window.api.system.wake().catch(() => {});
+        }
+      }
+    } catch {
+      setDemoBadge();
+    }
   },
 
   bindEvents: () => {
@@ -105,54 +160,81 @@ const LoginPage = {
       const password = document.getElementById('login-password').value;
       const remember = document.getElementById('login-remember').checked;
 
+      const btnSubmit = document.getElementById('btn-submit-login');
       try {
-        const btnSubmit = document.getElementById('btn-submit-login');
         btnSubmit.disabled = true;
         btnSubmit.innerHTML = '<i data-lucide="loader" class="w-4 h-4 animate-spin"></i> Đang đăng nhập...';
         lucide.createIcons();
 
-        const user = await auth.login(email, password, remember);
+        await auth.login(email, password, remember);
 
-        // Khởi tạo dữ liệu state sau đăng nhập (giống luồng reload)
         if (window.state && typeof state.initData === 'function') {
           await state.initData();
         }
 
-        // Navigate to dashboard after successful login
+        if (window.Toast && auth.getConnectionMode() === 'live') {
+          Toast.success('Đăng nhập thành công!');
+        }
+
         if (window.router) {
           router.navigate('dashboard');
         }
-
       } catch (error) {
         console.error('Login error:', error);
         const message = error.message || 'Lỗi đăng nhập. Vui lòng kiểm tra thông tin.';
 
         if (window.Toast) {
           Toast.error(message);
-        } else {
-          alert(message);
         }
 
-        const btnSubmit = document.getElementById('btn-submit-login');
         btnSubmit.disabled = false;
         btnSubmit.innerHTML = '<i data-lucide="log-in" class="w-4 h-4"></i> Đăng nhập';
         lucide.createIcons();
       }
     });
 
+    // Handle 1-click quick demo login for recruiters / CV viewers
+    document.getElementById('btn-quick-demo')?.addEventListener('click', async () => {
+      const btnDemo = document.getElementById('btn-quick-demo');
+      if (!btnDemo) return;
+      btnDemo.disabled = true;
+      btnDemo.innerHTML = '<i data-lucide="loader" class="w-4 h-4 animate-spin"></i> Đang mở không gian Demo...';
+      lucide.createIcons();
+
+      try {
+        await auth.demoLogin(true);
+
+        if (window.state && typeof state.initData === 'function') {
+          await state.initData();
+        }
+
+        if (window.router) {
+          router.navigate('dashboard');
+        }
+      } catch (error) {
+        console.error('Quick demo login error:', error);
+        if (window.Toast) {
+          Toast.error(error.message || 'Không thể mở chế độ Demo lúc này.');
+        }
+        btnDemo.disabled = false;
+        btnDemo.innerHTML = '<i data-lucide="zap" class="w-4 h-4 text-[#00F5FF]"></i> Vào nhanh chế độ Demo (Cho Nhà Tuyển Dụng / CV)';
+        lucide.createIcons();
+      }
+    });
+
     // Handle recover key button
     document.getElementById('btn-recover-key').addEventListener('click', (e) => {
-       e.preventDefault();
-       Modal.open(`
-         <div class="p-8 text-center border-b border-white/5 relative">
-           <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">
-             <i data-lucide="x" class="w-5 h-5"></i>
-           </button>
-           <div class="w-20 h-20 rounded-full bg-status-highlight/20 border-2 border-status-highlight/30 flex items-center justify-center mx-auto mb-5 shadow-[0_0_30px_rgba(0,230,118,0.2)]">
-             <i data-lucide="key" class="w-10 h-10 text-status-highlight"></i>
-           </div>
+      e.preventDefault();
+      Modal.open(`
+        <div class="p-8 text-center border-b border-white/5 relative">
+          <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+          <div class="w-20 h-20 rounded-full bg-status-highlight/20 border-2 border-status-highlight/30 flex items-center justify-center mx-auto mb-5 shadow-[0_0_30px_rgba(0,230,118,0.2)]">
+            <i data-lucide="key" class="w-10 h-10 text-status-highlight"></i>
+          </div>
           <h3 class="text-white text-xl font-bold mb-2">Quên mật khẩu</h3>
-          <p class="text-[14px] text-ai-muted leading-relaxed">Tính năng đặt lại mật khẩu đang được hoàn thiện. Vui lòng quay lại sau hoặc liên hệ hỗ trợ NeoViet.</p>
+          <p class="text-[14px] text-ai-muted leading-relaxed">Tính năng đặt lại mật khẩu đang được hoàn thiện. Bạn có thể dùng nút "Vào nhanh chế độ Demo" để trải nghiệm ngay.</p>
         </div>
         <div class="p-6 bg-white/5">
           <button onclick="Modal.close()" class="w-full bg-status-highlight/20 hover:bg-status-highlight/30 text-status-highlight border border-status-highlight/50 py-4 rounded-xl font-bold transition-all">
@@ -176,21 +258,70 @@ const LoginPage = {
     document.getElementById('register-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = document.getElementById('btn-submit-register');
-      btn.innerHTML = `<i class="animate-spin" data-lucide="loader"></i> ĐANG KHỞI TẠO...`;
+      const name = document.getElementById('register-name').value.trim();
+      const email = document.getElementById('register-email').value.trim();
+      const password = document.getElementById('register-password').value;
+
+      if (password.length < 6) {
+        if (window.Toast) Toast.warning('Mật khẩu cần tối thiểu 6 ký tự.');
+        return;
+      }
+
+      btn.innerHTML = `<i class="animate-spin w-4 h-4" data-lucide="loader"></i> ĐANG KHỞI TẠO...`;
       btn.disabled = true;
       lucide.createIcons();
 
-      await mockDelay(1500);
-
-      // Đăng ký demo thành công -> tự gán thông tin user mock và vào app
       try {
-        const response = await fetch('./data/user.json');
-        const user = await response.json();
-        // Registration uses sessionStorage (no remember) by default
-        window.auth.establishSession('demo-registration-token', user, false);
+        let established = false;
+        if (window.api?.auth?.register) {
+          try {
+            const result = await window.api.auth.register(email, password, name);
+            if (result?.token && result?.user) {
+              window.auth.establishSession(result.token, result.user, false, result.mode || 'live');
+              established = true;
+            }
+          } catch (regErr) {
+            if (regErr?.status === 409) {
+              throw regErr;
+            }
+            console.warn('Backend register fallback to local demo profile:', regErr?.message);
+          }
+        }
+
+        if (!established) {
+          let fallbackUser = null;
+          try {
+            const response = await fetch('./data/user.json');
+            if (response.ok) {
+              const text = await response.text();
+              if (text.trim()) {
+                fallbackUser = JSON.parse(text);
+              }
+            }
+          } catch {
+            // Safe fallback below
+          }
+
+          const user = {
+            ...(fallbackUser || {}),
+            id: `demo-reg-${Date.now()}`,
+            email,
+            name: name || email.split('@')[0],
+            fullName: name || email.split('@')[0],
+            kycStatus: 'VERIFIED',
+            tier: 'Thành viên',
+            mock: true
+          };
+
+          window.auth.establishSession(`demo-registration-token-${Date.now()}`, user, false, 'demo');
+        }
 
         if (window.state && typeof state.initData === 'function') {
           await state.initData();
+        }
+
+        if (window.Toast) {
+          Toast.success('Đăng ký & định danh eKYC thành công!');
         }
 
         if (window.router) {
@@ -198,6 +329,9 @@ const LoginPage = {
         }
       } catch (error) {
         console.error('Lỗi đăng ký:', error);
+        if (window.Toast) {
+          Toast.error(error.message || 'Không thể đăng ký tài khoản lúc này.');
+        }
         btn.disabled = false;
         btn.innerHTML = `<i data-lucide="check-circle" class="w-4 h-4"></i> ĐĂNG KÝ & ĐỊNH DANH eKYC`;
         lucide.createIcons();

@@ -1,79 +1,65 @@
-# NeoViet 360 - Hướng Dẫn Deploy Lên Vercel
+# NeoViet 360 — Hướng Dẫn Deploy Vercel & Tự Động Giữ Supabase Không Bị Pause
 
-## Mô hình triển khai
+## 1. Mô Hình Triển Khai
 
-Frontend và backend được deploy trong **một Vercel project** từ thư mục gốc.
-Backend serverless nằm tại `api/index.js` và sử dụng Express app trong
-`neoviet360-backend/src/app.js`. Frontend gọi API cùng domain qua `/api/*`.
+Frontend và Backend Express chạy chung trong **một Vercel project** từ thư mục gốc repository:
+- Frontend SPA: `index.html`, `pages/*`, `utils/*`
+- Backend Serverless: `api/index.js` → `neoviet360-backend/src/app.js`
+- Analytics Serving Artifact: `data/analytics_snapshot.json` (từ pipeline Python DE/ML)
 
-### Cấu hình Vercel một lần
+---
 
-1. **Cài Vercel CLI** (nếu chưa có):
-   ```bash
-   npm i -g vercel
-   ```
+## 2. Cơ Chế 3 Lớp Giúp Web "Bấm Link Ăn Ngay" Cho CV
 
-2. **Login Vercel**:
-   ```bash
-   vercel login
-   ```
+Supabase gói Free sẽ tự động **pause project sau ~7 ngày không có truy vấn**. NeoViet 360 đã được nâng cấp với 3 lớp bảo vệ:
 
-3. **Deploy từ thư mục gốc repository**:
-   ```bash
-   vercel --prod
-   ```
+1. **Tự động ping giữ Supabase luôn thức (GitHub Actions)**:
+   - Workflow [.github/workflows/keep-alive-supabase.yml](.github/workflows/keep-alive-supabase.yml) chạy định kỳ **mỗi 3 ngày** (`0 8 */3 * *`), gọi `GET https://neoviet360.vercel.app/api/health?force=true&wake=true` để chạy `SELECT 1` giữ DB luôn hoạt động.
+2. **Tự động đánh thức Supabase (Tùy chọn — Supabase Management API)**:
+   - Nếu muốn hệ thống **tự động Resume Supabase** ngay cả khi nó lỡ bị pause, thêm 2 biến sau vào cả **Vercel Environment Variables** và **GitHub Repository Secrets**:
+     - `SUPABASE_PROJECT_REF`: mã project ref trên URL Supabase (ví dụ `abcdefghijklmnop`)
+     - `SUPABASE_ACCESS_TOKEN`: Personal Access Token tạo tại [Supabase Account Tokens](https://supabase.com/dashboard/account/tokens)
+   - Khi có 2 biến này, cả `/api/system/wake`, `/api/health?wake=true` và GitHub Actions sẽ tự động gọi `POST https://api.supabase.com/v1/projects/{ref}/restore`.
+3. **Zero-Downtime Demo Fallback (Không bao giờ treo 504 hay hiện popup lỗi)**:
+   - Backend giới hạn timeout kiểm tra DB trong **2.5 giây**; nếu Supabase đang ngủ hoặc đang khởi động lại (~60s), hệ thống lập tức trả chế độ **Demo Mode** mượt mà và kích hoạt đánh thức nền.
+   - Trang đăng nhập có sẵn nút **"Vào nhanh chế độ Demo (Cho Nhà Tuyển Dụng / CV)"** giúp nhà tuyển dụng mở link là trải nghiệm được ngay toàn bộ app và **Executive BI / DA / DE Hub**.
 
-4. **Thêm Environment Variables trên Vercel Dashboard**:
-   - `DATABASE_URL`: Supabase **Transaction pooler** URI, thường dùng port `6543` và có `pgbouncer=true`
-   - `DIRECT_URL`: Supabase **Session pooler** URI, thường dùng port `5432`
-   - JWT_SECRET
-   - FRONTEND_ORIGIN (ví dụ: `https://neoviet360.vercel.app`)
-   - NODE_ENV=`production`
-   - GEMINI_API_KEY (nếu có)
+---
 
-5. **Migration database (nếu Supabase vừa tạo lại hoặc có migration mới)**:
-   ```bash
-   npm run db:deploy
-   ```
+## 3. Environment Variables Trên Vercel Dashboard
 
-Trong Supabase lấy cả hai URI tại **Connect → Connection string → ORMs/Prisma**.
-Không dùng URI host `db.<project-ref>.supabase.co:5432` làm `DATABASE_URL` trên Vercel
-vì Vercel serverless có thể không truy cập được host direct này.
+Bắt buộc cho chế độ Live DB:
+- `DATABASE_URL`: Supabase **Transaction pooler** URI (port `6543`, có `pgbouncer=true`)
+- `DIRECT_URL`: Supabase **Session pooler** URI (port `5432`)
+- `JWT_SECRET`: chuỗi bí mật ký JWT
+- `FRONTEND_ORIGIN`: `https://neoviet360.vercel.app`
+- `NODE_ENV`: `production`
 
-Vercel chỉ chạy `npm run build` để build frontend và serverless API. Build không
-kết nối database, vì Supabase Free có thể tạm pause project khi không có hoạt động.
-Sau khi resume Supabase, chạy `npm run db:deploy` một lần từ máy local với
-`DATABASE_URL` và `DIRECT_URL` đúng, rồi redeploy Vercel nếu cần.
+Tùy chọn (khuyên dùng):
+- `SUPABASE_PROJECT_REF`: Project Ref của Supabase (để tự đánh thức)
+- `SUPABASE_ACCESS_TOKEN`: Personal Access Token của Supabase (để tự đánh thức)
+- `GEMINI_API_KEY`: API key Google Gemini cho AI Chatbot (nếu không cấu hình, chatbot tự dùng bộ tư vấn tài chính nội bộ thông minh)
 
-Khi Supabase bị pause, cần bấm **Resume project** trong Supabase Dashboard
-trước. Vercel không thể tự đánh thức project Supabase đã bị pause; đây là giới
-hạn của gói Free, không phải lỗi code.
+---
 
-Sau lần cấu hình đầu tiên, các lần push GitHub tiếp theo sẽ tự động deploy
-cả frontend và API cùng project.
+## 4. Deploy & Kiểm Tra Sau Deploy
 
-## Kiểm Tra Sau Deploy
+Sau khi push lên nhánh `main` của GitHub, Vercel sẽ tự động build (`npm run build`) và deploy.
 
-1. Health check: `https://your-frontend.vercel.app/health`
-2. Test login: `https://your-frontend.vercel.app/api/auth/login`
-   ```json
-   { "email": "admin@neoviet360.vn", "password": "password123" }
-   ```
+Nếu vừa khôi phục DB mới hoặc có migration mới, chạy 1 lần từ local:
+```bash
+npm run db:deploy
+```
 
-3. Test accounts: `https://your-frontend.vercel.app/api/accounts`
+Kiểm tra nhanh sau deploy:
+1. **System Health & DB Status**: `https://neoviet360.vercel.app/api/health`
+2. **Analytics BI Summary**: `https://neoviet360.vercel.app/api/analytics/summary`
+3. **Trang đăng nhập & Demo 1-click**: `https://neoviet360.vercel.app/#/login`
+   - Tài khoản mặc định: `admin@neoviet360.vn` / `password123`
+   - Hoặc bấm thẳng nút **"Vào nhanh chế độ Demo"**
 
-## Troubleshooting
+## 5. Kích Hoạt GitHub Actions Keep-Alive
 
-### Lỗi CORS
-- Kiểm tra FRONTEND_ORIGIN trong .env có chứa domain Vercel frontend
-
-### Lỗi 401 Unauthorized
-- Kiểm tra JWT_SECRET giống nhau ở local và Vercel
-
-### Lỗi Database Connection
-- Kiểm tra DATABASE_URL đúng trong Vercel Environment Variables
-- Kiểm tra Supabase password còn valid
-
-## Thông Tin Tài Khoản Demo
-- Email: admin@neoviet360.vn
-- Password: password123
+1. Push code lên GitHub (`git push origin main`).
+2. Vào tab **Actions** trên GitHub repo → chọn workflow **Keep Supabase Alive** → bấm **Run workflow** để test ngay lần đầu.
+3. (Tùy chọn) Vào **Settings → Secrets and variables → Actions** thêm `SUPABASE_PROJECT_REF` và `SUPABASE_ACCESS_TOKEN` để bật tính năng tự động Restore nếu dự án từng bị pause.

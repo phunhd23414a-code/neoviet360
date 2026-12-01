@@ -3,38 +3,37 @@ const authGuard = require("../middleware/authGuard");
 const f = require("../controllers/features.controller");
 
 const router = express.Router();
-router.use(authGuard);
 
-router.get("/budgets", f.getBudgets);
-router.post("/budgets", f.createBudget);
-router.put("/budgets/:id", f.updateBudget);
-router.delete("/budgets/:id", f.deleteBudget);
+router.get("/budgets", authGuard, f.getBudgets);
+router.post("/budgets", authGuard, f.createBudget);
+router.put("/budgets/:id", authGuard, f.updateBudget);
+router.delete("/budgets/:id", authGuard, f.deleteBudget);
 
-router.get("/savings", f.getSavingsGoals);
-router.post("/savings", f.createSavingsGoal);
-router.put("/savings/:id", f.updateSavingsGoal);
+router.get("/savings", authGuard, f.getSavingsGoals);
+router.post("/savings", authGuard, f.createSavingsGoal);
+router.put("/savings/:id", authGuard, f.updateSavingsGoal);
 
-router.get("/loans", f.getLoans);
-router.post("/loans", f.createLoan);
+router.get("/loans", authGuard, f.getLoans);
+router.post("/loans", authGuard, f.createLoan);
 
-router.get("/cards", f.getCards);
-router.post("/cards", f.createCard);
-router.put("/cards/:id/freeze", f.toggleCardFreeze);
+router.get("/cards", authGuard, f.getCards);
+router.post("/cards", authGuard, f.createCard);
+router.put("/cards/:id/freeze", authGuard, f.toggleCardFreeze);
 
-router.get("/bills", f.getBills);
-router.post("/bills", f.createBill);
-router.put("/bills/:id", f.updateBill);
-router.delete("/bills/:id", f.deleteBill);
+router.get("/bills", authGuard, f.getBills);
+router.post("/bills", authGuard, f.createBill);
+router.put("/bills/:id", authGuard, f.updateBill);
+router.delete("/bills/:id", authGuard, f.deleteBill);
 
-router.get("/split-bills", f.getSplitBills);
-router.post("/split-bills", f.createSplitBill);
+router.get("/split-bills", authGuard, f.getSplitBills);
+router.post("/split-bills", authGuard, f.createSplitBill);
 
-router.get("/rewards", f.getRewards);
+router.get("/rewards", authGuard, f.getRewards);
 
-router.get("/notifications", f.getNotifications);
-router.put("/notifications/:id/read", f.markNotificationRead);
+router.get("/notifications", authGuard, f.getNotifications);
+router.put("/notifications/:id/read", authGuard, f.markNotificationRead);
 
-router.get("/chat-history", f.getChatHistory);
-router.post("/chat-history", f.addChatMessage);
+router.get("/chat-history", authGuard, f.getChatHistory);
+router.post("/chat-history", authGuard, f.addChatMessage);
 
 module.exports = router;

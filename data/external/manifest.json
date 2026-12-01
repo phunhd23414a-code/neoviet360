@@ -1,0 +1,54 @@
+{
+  "fetched_at": "2026-12-01T11:34:31.154858+00:00",
+  "datasets": [
+    {
+      "name": "ECB Historical Daily FX Rates (Frankfurter API)",
+      "file": "data/external/ecb_fx_rates_daily.csv",
+      "source_url": "https://api.frankfurter.dev/v1/2024-01-01..2026-11-30?base=USD&symbols=EUR,GBP,JPY,SGD,AUD,CHF,CAD",
+      "license": "Public Domain / ECB Reference Rates (No API Key)",
+      "rows": 746,
+      "date_range": "2023-12-29 to 2026-11-30",
+      "size_kb": 49.1
+    },
+    {
+      "name": "UCI Retail Bank Marketing Dataset (Full)",
+      "file": "data/external/uci_bank_marketing_full.csv",
+      "source_url": "https://raw.githubusercontent.com/llhthinker/MachineLearningLab/master/UCI%20Bank%20Marketing%20Data%20Set/data/bank-additional/bank-additional-full.csv",
+      "license": "CC BY 4.0 (Moro et al., UCI ML Repository)",
+      "rows": 41188,
+      "columns": [
+        "\"age\"",
+        "\"job\"",
+        "\"marital\"",
+        "\"education\"",
+        "\"default\"",
+        "\"housing\"",
+        "\"loan\"",
+        "\"contact\"",
+        "\"month\"",
+        "\"day_of_week\"",
+        "\"duration\"",
+        "\"campaign\"",
+        "\"pdays\"",
+        "\"previous\"",
+        "\"poutcome\"",
+        "\"emp.var.rate\"",
+        "\"cons.price.idx\"",
+        "\"cons.conf.idx\"",
+        "\"euribor3m\"",
+        "\"nr.employed\"",
+        "\"y\""
+      ],
+      "size_kb": 5657.9
+    },
+    {
+      "name": "Personal Finance Purchases Log (Apress Open Dataset)",
+      "file": "data/external/apress_personal_purchases.csv",
+      "source_url": "https://raw.githubusercontent.com/Apress/personal-finance-with-python/master/data/purchases.csv",
+      "license": "Open GitHub Educational Dataset",
+      "rows": 83,
+      "size_kb": 1.4
+    }
+  ],
+  "errors": []
+}
