@@ -798,7 +798,7 @@ const InsightsPage = {
           <div class="flex items-center gap-2 mb-2"><i data-lucide="database" class="w-4 h-4 text-status-highlight" aria-hidden="true"></i><span class="text-white font-bold text-[12px]">PostgreSQL analytics.* (Star Schema)</span></div>
           <div class="grid grid-cols-2 gap-1.5">
             ${['dim_user', 'dim_date', 'dim_category', 'dim_account'].map((t) => `<span class="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-[10px] font-mono text-ai-muted text-center">${t}</span>`).join('')}
-            ${['fact_transaction', 'fact_monthly_spending'].map((t) => `<span class="px-2 py-1 rounded-lg bg-status-highlight/10 border border-status-highlight/30 text-[10px] font-mono text-status-highlight text-center">${t}</span>`).join('')}
+            ${['fact_transaction', 'fact_monthly_spending'].map((t) => `<span class="col-span-2 px-2 py-1 rounded-lg bg-status-highlight/10 border border-status-highlight/30 text-[10px] font-mono text-status-highlight text-center">${t}</span>`).join('')}
           </div>
         </div>
         ${arrow}
@@ -1122,7 +1122,14 @@ const InsightsPage = {
     try {
       if (typeof aiAnalytics !== 'undefined') {
         const summary = aiAnalytics.getSummary((typeof state !== 'undefined' && state.transactions) || [], (typeof state !== 'undefined' && state.budgets) || {});
-        anomalies = (summary && summary.anomalies) || [];
+        const rawAnomalies = (summary && summary.anomalies) || [];
+        const seen = new Set();
+        anomalies = rawAnomalies.filter((a) => {
+          const key = `${a.merchant || ''}|${a.amount || 0}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
       }
     } catch (e) { anomalies = []; }
     const score = Math.min(100, anomalies.length * 25);
