@@ -11,8 +11,8 @@ let lastRestoreAttemptMs = 0;
 const DEMO_USER = {
   id: "mock-001",
   email: "admin@neoviet360.vn",
-  name: "Nguyễn Minh Phú (Demo)",
-  fullName: "Nguyễn Minh Phú (Demo)",
+  name: "Nguyễn Minh Phú",
+  fullName: "Nguyễn Minh Phú",
   avatar: null,
   provider: "LOCAL",
   phone: "0909123456",

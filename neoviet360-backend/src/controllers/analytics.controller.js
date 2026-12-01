@@ -11,7 +11,17 @@
 const fs = require("fs");
 const path = require("path");
 
-const SNAPSHOT_PATH = path.resolve(__dirname, "../../../data/analytics_snapshot.json");
+const resolveSnapshotPath = () => {
+  const candidates = [
+    path.join(process.cwd(), "data", "analytics_snapshot.json"),
+    path.resolve(__dirname, "../../../data/analytics_snapshot.json")
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return candidates[1];
+};
+const SNAPSHOT_PATH = resolveSnapshotPath();
 const DB_PROBE_TIMEOUT_MS = 1500;
 const DB_PROBE_TTL_MS = 60 * 1000;
 
