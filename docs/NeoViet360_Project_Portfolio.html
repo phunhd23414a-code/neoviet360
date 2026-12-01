@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NeoViet 360 — AI Financial Platform &amp; End-to-End Data/BI Portfolio</title>
+<style>
+  @page { size: A4 portrait; margin: 14mm 14mm 16mm 14mm; }
+
+  :root {
+    --ink: #0f172a;
+    --muted: #475569;
+    --soft: #64748b;
+    --line: #e2e8f0;
+    --panel: #f8fafc;
+    --emerald: #10b981;
+    --emerald-d: #047857;
+    --cyan: #06b6d4;
+    --cyan-d: #0e7490;
+    --navy: #0b2538;
+    --rose: #e11d48;
+    --amber: #d97706;
+    --indigo: #4f46e5;
+    --mono: 'Cascadia Code', 'Consolas', 'SFMono-Regular', monospace;
+  }
+
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+  html, body {
+    margin: 0; padding: 0; background: #ffffff; color: var(--ink);
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+    font-size: 8.9pt; line-height: 1.45;
+  }
+
+  /* Screen preview: emulate A4 sheets */
+  @media screen {
+    body { background: #e2e8f0; padding: 24px 0; }
+    .page { width: 210mm; min-height: 297mm; margin: 0 auto 24px; padding: 14mm 14mm 16mm; background: #fff;
+            box-shadow: 0 10px 30px rgba(15,23,42,.15); }
+  }
+  @media print {
+    /* A4 content box = 297 - 14 - 16 = 267mm; keep slightly smaller to avoid blank spill pages */
+    .page { width: auto; padding: 0 0 7mm; margin: 0; min-height: 262mm; }
+  }
+
+  .page { break-after: page; page-break-after: always; position: relative; }
+  .page:last-child { break-after: auto; page-break-after: auto; }
+  .page-break { break-before: page; page-break-before: always; height: 0; }
+
+  .avoid, table, .card, .kpi, .insight, svg, figure, .callout, .grid-2 > *, .grid-3 > *, .grid-4 > * {
+    break-inside: avoid; page-break-inside: avoid;
+  }
+  h1, h2, h3, h4 { break-after: avoid; page-break-after: avoid; margin: 0; }
+
+  code, .mono { font-family: var(--mono); font-size: .92em; }
+  code { background: #f1f5f9; color: #0f3d4a; padding: 0 3px; border-radius: 3px; border: 1px solid #e2e8f0; }
+
+  /* ===== Page header strip ===== */
+  .phead { display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 2px solid var(--ink);
+           padding-bottom: 5px; margin-bottom: 10px; }
+  .phead .num { font-family: var(--mono); font-size: 8pt; color: var(--emerald-d); letter-spacing: .08em; font-weight: 700; }
+  .phead h2 { font-size: 15.5pt; font-weight: 750; letter-spacing: -.01em; line-height: 1.15; }
+  .phead .en { font-size: 8.4pt; color: var(--soft); font-weight: 500; }
+  .phead .brand { font-family: var(--mono); font-size: 7.4pt; color: var(--soft); text-align: right; white-space: nowrap; }
+  .phead .brand b { color: var(--ink); }
+
+  h3.sec { font-size: 10.6pt; font-weight: 700; margin: 11px 0 6px; display: flex; align-items: center; gap: 7px; }
+  h3.sec::before { content: ""; width: 4px; height: 13px; border-radius: 2px;
+                   background: linear-gradient(180deg, var(--emerald), var(--cyan)); }
+  h3.sec .tag { font-family: var(--mono); font-size: 7pt; font-weight: 600; color: var(--cyan-d);
+                border: 1px solid #a5f3fc; background: #ecfeff; padding: 0 5px; border-radius: 9px; }
+  p { margin: 0 0 6px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 7.8pt; }
+
+  /* ===== Tables ===== */
+  table { width: 100%; border-collapse: collapse; font-size: 7.9pt; margin: 2px 0 6px; }
+  thead th { background: #0f172a; color: #f8fafc; font-weight: 600; text-align: left; padding: 4px 6px; font-size: 7.6pt;
+             letter-spacing: .01em; }
+  thead th:first-child { border-top-left-radius: 4px; }
+  thead th:last-child { border-top-right-radius: 4px; }
+  tbody td { padding: 3.6px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tbody tr:nth-child(even) td { background: #f8fafc; }
+  td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+  td.c, th.c { text-align: center; }
+  tr.win td { background: #ecfdf5 !important; font-weight: 650; }
+  tr.win td:first-child { box-shadow: inset 3px 0 0 var(--emerald); }
+  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  /* ===== Page-fit tightening (p3 DQ table, p7 API table) ===== */
+  #p3 .grid-2 { gap: 6px; }
+  #p3 h3.sec { margin: 6px 0 4px; }
+  #p3 .flow { margin: 2px 0 3px; }
+  #p3 table.dq { font-size: 8.8px; line-height: 1.22; margin: 1px 0 4px; }
+  #p3 table.dq thead th { padding: 3px 6px; }
+  #p3 table.dq tbody td { padding: 3px 6px; }
+  #p7 table.api { font-size: 8.8px; margin: 2px 0 4px; }
+  #p7 table.api tbody td { padding: 3.2px 7px; }
+
+  /* ===== Badges ===== */
+  .b { display: inline-block; font-size: 6.9pt; font-weight: 700; padding: 0 5px; border-radius: 8px; line-height: 1.55;
+       letter-spacing: .02em; white-space: nowrap; }
+  .b.pass { background: #d1fae5; color: #065f46; }
+  .b.crit { background: #fee2e2; color: #991b1b; }
+  .b.warn { background: #fef3c7; color: #92400e; }
+  .b.ml { background: #e0f2fe; color: #075985; }
+  .b.base { background: #f1f5f9; color: #475569; }
+  .b.best { background: var(--emerald); color: #fff; }
+  .b.get { background: #dcfce7; color: #166534; font-family: var(--mono); }
+  .b.post { background: #fef9c3; color: #854d0e; font-family: var(--mono); }
+
+  /* ===== Layout ===== */
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .g-62 { display: grid; grid-template-columns: 1.55fr 1fr; gap: 10px; }
+
+  .card { border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; background: #fff; }
+  .card.tint { background: var(--panel); }
+  .card h4 { font-size: 8.9pt; font-weight: 700; margin-bottom: 3px; }
+  .card ul { margin: 2px 0 0; padding-left: 14px; }
+  .card li { margin: 1px 0; }
+
+  .callout { border-left: 3px solid var(--emerald); background: #f0fdf4; padding: 6px 9px; border-radius: 0 6px 6px 0;
+             font-size: 8.2pt; margin: 4px 0 6px; }
+  .callout.cyan { border-color: var(--cyan); background: #ecfeff; }
+  .callout.amber { border-color: var(--amber); background: #fffbeb; }
+
+  /* ===== COVER ===== */
+  .hero { position: relative; overflow: hidden; border-radius: 12px; color: #e2f3f1; padding: 20px 22px 16px;
+          background: linear-gradient(135deg, #06131f 0%, #0b2538 60%, #064e3b 100%); }
+  .hero::after { content: ""; position: absolute; right: -60px; top: -70px; width: 260px; height: 260px; border-radius: 50%;
+                 background: radial-gradient(circle, rgba(6,182,212,.30) 0%, rgba(6,182,212,0) 68%); }
+  .hero::before { content: ""; position: absolute; left: 40%; bottom: -90px; width: 300px; height: 200px; border-radius: 50%;
+                  background: radial-gradient(circle, rgba(16,185,129,.25) 0%, rgba(16,185,129,0) 70%); }
+  .hero > * { position: relative; z-index: 1; }
+  .hero .eyebrow { font-family: var(--mono); font-size: 7.6pt; letter-spacing: .18em; color: #5eead4; text-transform: uppercase; }
+  .hero h1 { font-size: 25pt; font-weight: 800; letter-spacing: -.02em; line-height: 1.05; margin: 6px 0 2px; color: #fff; }
+  .hero h1 .accent { background: linear-gradient(90deg, #10b981, #06b6d4); -webkit-background-clip: text; background-clip: text;
+                     color: transparent; }
+  .hero .sub { font-size: 11.2pt; font-weight: 600; color: #a7f3d0; margin-bottom: 6px; }
+  .hero .tagline { font-size: 8.9pt; color: #cbd5e1; max-width: 150mm; margin-bottom: 10px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 5px; }
+  .pill { font-size: 7.5pt; border: 1px solid rgba(94,234,212,.35); background: rgba(255,255,255,.06); color: #e2e8f0;
+          padding: 2px 8px; border-radius: 20px; }
+  .pill b { color: #5eead4; font-weight: 650; }
+  .pill .mono { color: #fff; }
+  .stackline { margin-top: 9px; font-family: var(--mono); font-size: 7pt; color: #94a3b8; letter-spacing: .02em; }
+  .stackline span { color: #67e8f9; }
+
+  .kpi { border-radius: 9px; padding: 8px 10px 7px; border: 1px solid var(--line); background: #fff; position: relative; overflow: hidden; }
+  .kpi::before { content: ""; position: absolute; left: 0; top: 0; right: 0; height: 3px;
+                 background: linear-gradient(90deg, var(--emerald), var(--cyan)); }
+  .kpi .v { font-size: 15.5pt; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; color: var(--ink); margin-top: 2px; }
+  .kpi .v small { font-size: 9pt; font-weight: 700; color: var(--emerald-d); }
+  .kpi .l { font-size: 7.6pt; font-weight: 650; color: var(--ink); margin-top: 2px; }
+  .kpi .d { font-size: 7.1pt; color: var(--soft); margin-top: 1px; }
+  .kpi .k { font-family: var(--mono); font-size: 6.6pt; color: var(--cyan-d); letter-spacing: .1em; text-transform: uppercase; }
+
+  .role { font-weight: 700; white-space: nowrap; }
+  .role i { font-style: normal; display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 5px; vertical-align: 1px; }
+
+  /* Insight cards */
+  .insight { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px 7px; background: #fff; }
+  .insight .top { display: flex; align-items: baseline; gap: 6px; margin-bottom: 2px; }
+  .insight .n { font-family: var(--mono); font-weight: 800; font-size: 9pt; color: #fff; background: var(--ink); border-radius: 4px;
+                padding: 0 5px; }
+  .insight h4 { font-size: 8.8pt; font-weight: 700; line-height: 1.25; }
+  .insight .metric { font-family: var(--mono); font-size: 7.6pt; color: var(--emerald-d); font-weight: 700; margin: 2px 0 3px; }
+  .insight .ev { font-size: 7.8pt; color: var(--muted); margin-bottom: 3px; }
+  .insight .rec { font-size: 7.8pt; border-top: 1px dashed var(--line); padding-top: 3px; }
+  .insight .rec b { color: var(--cyan-d); }
+
+  .seg-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
+
+  .flow { display: flex; align-items: stretch; gap: 0; margin: 3px 0 6px; }
+  .flow .st { flex: 1; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 5px 6px; font-size: 7.4pt; }
+  .flow .st b { display: block; font-size: 7.9pt; color: var(--ink); }
+  .flow .st code { font-size: 6.8pt; }
+  .flow .ar { width: 12px; display: flex; align-items: center; justify-content: center; color: var(--emerald); font-weight: 800; }
+
+  .cv { border: 1px solid var(--line); border-left: 4px solid var(--emerald); border-radius: 0 7px 7px 0; padding: 6px 9px; margin-bottom: 5px;
+        font-size: 8pt; background: #fff; }
+  .cv .who { font-family: var(--mono); font-size: 7.1pt; color: var(--cyan-d); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+
+  .proof { border: 1px solid #a7f3d0; background: #f0fdf4; border-radius: 8px; padding: 7px 9px; }
+  .proof .big { font-size: 14pt; font-weight: 800; color: #065f46; line-height: 1.1; }
+  .proof .lbl { font-size: 7.6pt; font-weight: 650; }
+  .proof .d { font-size: 7pt; color: var(--muted); }
+
+  #p7 .proof { padding: 5px 8px; }
+  #p7 .proof .big { font-size: 12.5pt; }
+  #p7 .card { padding: 5px 8px; font-size: 7.7pt; line-height: 1.32; }
+  #p7 pre { padding: 4px 7px; font-size: 6.9pt; line-height: 1.32; }
+  #p7 .cv { padding: 4px 8px; margin-bottom: 3px; font-size: 7.6pt; line-height: 1.32; }
+  #p7 .sec { margin: 5px 0 3px; }
+
+  .foot { position: absolute; bottom: 0; left: 0; right: 0; display: flex; justify-content: space-between;
+          font-family: var(--mono); font-size: 6.8pt; color: #94a3b8; border-top: 1px solid var(--line); padding-top: 3px; }
+  @media screen { .foot { bottom: 6mm; left: 14mm; right: 14mm; } }
+</style>
+</head>
+<body>
+
+<!-- =================================================================== -->
+<!-- PAGE 1 — COVER & EXECUTIVE SUMMARY                                  -->
+<!-- =================================================================== -->
+<section class="page" id="p1">
+  <div class="hero avoid">
+    <div class="eyebrow">Project Portfolio · Data Engineering · Data Analysis · Business Analysis · Machine Learning</div>
+    <h1>NEOVIET <span class="accent">360</span></h1>
+    <div class="sub">AI Financial Platform &amp; End-to-End Data/BI Portfolio</div>
+    <div class="tagline">Nền tảng ngân hàng số đa ngân hàng – đa tiền tệ kết hợp trọn chuỗi dữ liệu: từ OLTP vận hành, Star Schema OLAP,
+      ETL Python có kiểm soát chất lượng, đến BI Hub điều hành và mô hình ML phục vụ qua REST API — vận hành zero-downtime trên Vercel + Supabase Free Tier.</div>
+    <div class="pills">
+      <span class="pill"><b>Live Demo</b> · <span class="mono">https://neoviet360.vercel.app/#/login</span></span>
+      <span class="pill"><b>GitHub</b> · <span class="mono">phunhd23414a-code/neoviet360</span></span>
+      <span class="pill"><b>Tài khoản Demo</b> · <span class="mono">admin@neoviet360.vn</span> / <span class="mono">password123</span> hoặc nút 1-click <b>“Vào nhanh chế độ Demo”</b></span>
+    </div>
+    <div class="stackline">STACK › <span>Vanilla JS SPA + Chart.js</span> · <span>Express on Vercel Serverless</span> · <span>Prisma + Supabase PostgreSQL</span> · <span>Python pandas / scikit-learn</span> · <span>GitHub Actions CI + Keep-Alive</span></div>
+  </div>
+
+  <h3 class="sec">Mục tiêu &amp; Bài toán thực tiễn</h3>
+  <div class="g-62">
+    <div>
+      <p>Người dùng ngân hàng số hiện đại nắm giữ tài khoản ở <b>nhiều ngân hàng và nhiều loại tiền tệ</b>, nhưng thiếu một bức tranh tài chính hợp nhất,
+        cảnh báo sớm khi vượt ngân sách và lớp bảo vệ trước giao dịch bất thường. <b>NeoViet 360</b> giải quyết bài toán này bằng mô hình
+        <b>liên minh 3 ngân hàng toàn cầu</b> và một hệ thống dữ liệu đầy đủ phía sau ứng dụng:</p>
+      <div class="grid-3" style="gap:6px;margin:5px 0 4px">
+        <div class="card tint"><h4>🇻🇳 NeoViet VN</h4><span class="small muted">Ngân hàng nội địa — tài khoản <code>VND</code>, lương, chi tiêu hằng ngày</span></div>
+        <div class="card tint"><h4>🇺🇸🇪🇺 GlobalBank</h4><span class="small muted">US/EU — tài khoản <code>USD</code> / <code>EUR</code>, chi tiêu xuyên biên giới</span></div>
+        <div class="card tint"><h4>🇸🇬🇯🇵 AsiaLink</h4><span class="small muted">SG/JP — tài khoản <code>SGD</code> / <code>JPY</code>, du lịch &amp; công tác</span></div>
+      </div>
+    </div>
+    <div class="callout cyan" style="margin-top:0">
+      <b>Phạm vi chứng minh năng lực</b><br>
+      <b>DE</b> — OLTP → OLAP Star Schema, ETL, 11 DQ checks, CI.<br>
+      <b>DA</b> — 10 truy vấn SQL phân tích, BI Hub 5 tab.<br>
+      <b>BA</b> — 4 chân dung khách hàng K-Means &amp; khuyến nghị sản phẩm.<br>
+      <b>ML</b> — Dự báo chi tiêu chống rò rỉ, Isolation Forest, Model Registry.<br>
+      <b>Reliability</b> — 3 lớp bảo vệ zero-downtime trên Free Tier.
+    </div>
+  </div>
+
+  <h3 class="sec">Chỉ số nổi bật <span class="tag">seed=42 · v2.0-synthetic-star-schema</span></h3>
+  <div class="grid-4">
+    <div class="kpi"><div class="k">Data Engineering</div><div class="v">99,201</div><div class="l">Giao dịch Star Schema</div><div class="d">200 users · 571 tài khoản · 18 tháng</div></div>
+    <div class="kpi"><div class="k">Data Quality</div><div class="v">100% <small>(11/11)</small></div><div class="l">Quy tắc DQ PASS</div><div class="d">0% null · 0% trùng · 0 orphan FK</div></div>
+    <div class="kpi"><div class="k">Forecasting</div><div class="v">-25.37% <small>MAE</small></div><div class="l">Ridge Regression vs Naive</div><div class="d">R² = 0.6366 · MAPE = 17.94%</div></div>
+    <div class="kpi"><div class="k">Anomaly Detection</div><div class="v">F1 = 0.777</div><div class="l">Isolation Forest · P@50 = 100%</div><div class="d">ROC-AUC = 0.9934 · −62.4% cảnh báo</div></div>
+  </div>
+
+  <h3 class="sec">Ma trận Năng lực theo 4 vai trò</h3>
+  <table>
+    <thead><tr><th style="width:19%">Vai trò</th><th style="width:44%">Năng lực đã triển khai</th><th>Kết quả đo được</th></tr></thead>
+    <tbody>
+      <tr><td class="role"><i style="background:#10b981"></i>Data Engineer</td>
+        <td>PostgreSQL OLTP (<code>public</code>) + OLAP Star Schema (<code>analytics</code>); ETL Python mô-đun (<code>extract</code>/<code>transform</code>/<code>load</code>); 11 DQ checks; test SQL &amp; Python; GitHub Actions CI &amp; Keep-Alive</td>
+        <td><b>99,201</b> giao dịch · <b>571</b> tài khoản · <b>18 tháng</b> (<code>2025-06</code>→<code>2026-11</code>) · <b>11/11 PASS (100.0%)</b></td></tr>
+      <tr><td class="role"><i style="background:#06b6d4"></i>Data Analyst</td>
+        <td>Bộ 10 truy vấn SQL (<code>analytics/sql/01</code>–<code>10</code>), phân tích khối lượng FX, mùa vụ &amp; cuối tuần, ma trận cohort retention, BI Hub Chart.js</td>
+        <td>Thu <b>124.04 tỷ</b> · Chi <b>94.18 tỷ VND</b> · Saving rate <b>24.07%</b> · Weekend <b>+24.9%</b> · Tết <b>+32.2%</b> · M5 <b>94.2%</b></td></tr>
+      <tr><td class="role"><i style="background:#f59e0b"></i>Business Analyst</td>
+        <td>Phân khúc K-Means thành 4 persona, chẩn đoán chênh lệch ngân sách, khuyến nghị cross-sell sản phẩm, Executive BI Hub tích hợp trong app</td>
+        <td><b>4 persona</b> (Silhouette <b>0.4743</b>) · nhóm Global <b>18.5%</b> tạo <b>23.4%</b> giao dịch FX · <b>24.0%</b> Budget-Strained</td></tr>
+      <tr><td class="role"><i style="background:#6366f1"></i>ML / Full-Stack Reliability</td>
+        <td>Dự báo theo thời gian chống rò rỉ (Baselines vs Ridge/RF/GB), Isolation Forest vs rule-based, <code>models/model_registry.json</code>, REST API; kiến trúc 3 lớp zero-downtime</td>
+        <td>MAE <b>-25.37%</b> · F1 <b>0.7767</b> (<b>+0.279</b>) · ROC-AUC <b>0.9934</b> · <b>0</b> lỗi 504 · không popup <code>alert()</code></td></tr>
+    </tbody>
+  </table>
+  <div class="foot"><span>NeoViet 360 · Project Portfolio</span><span>01 / 07</span></div>
+</section>
+
+<!-- =================================================================== -->
+<!-- PAGE 2 — ARCHITECTURE, FEATURES & ZERO-DOWNTIME                     -->
+<!-- =================================================================== -->
+<section class="page" id="p2">
+  <div class="phead">
+    <div><div class="num">02 · SYSTEM ARCHITECTURE</div><h2>Kiến trúc Hệ thống, Tính năng &amp; Cơ chế Zero-Downtime</h2><div class="en">OLTP + OLAP + Pre-Computed Serving on Vercel &amp; Supabase</div></div>
+    <div class="brand"><b>NEOVIET 360</b><br>neoviet360.vercel.app</div>
+  </div>
+
+  <figure class="avoid" style="margin:0 0 6px">
+  <svg viewBox="0 0 720 318" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" role="img" aria-label="Sơ đồ kiến trúc NeoViet 360">
+    <defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/></marker>
+      <marker id="ahc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0e7490"/></marker>
+      <linearGradient id="gDark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#06131f"/><stop offset=".6" stop-color="#0b2538"/><stop offset="1" stop-color="#064e3b"/></linearGradient>
+    </defs>
+    <rect x="0" y="0" width="720" height="318" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+
+    <!-- Browser SPA -->
+    <rect x="16" y="30" width="196" height="132" rx="9" fill="url(#gDark)"/>
+    <text x="28" y="50" fill="#5eead4" font-size="9" font-family="Consolas, monospace" letter-spacing="1.2">CLIENT · BROWSER SPA</text>
+    <text x="28" y="68" fill="#fff" font-size="13" font-weight="700">NeoViet 360 Web App</text>
+    <text x="28" y="84" fill="#cbd5e1" font-size="9.5">Vanilla JS + Chart.js</text>
+    <text x="28" y="102" fill="#e2e8f0" font-size="9.5">• 5-Tab Executive BI Hub</text>
+    <text x="28" y="117" fill="#e2e8f0" font-size="9.5">• Multi-Currency Banking</text>
+    <text x="28" y="132" fill="#e2e8f0" font-size="9.5">• 1-Click Recruiter Demo</text>
+    <text x="28" y="150" fill="#67e8f9" font-size="8.5" font-family="Consolas, monospace">api-adapter.js · 8s Abort</text>
+
+    <!-- Vercel -->
+    <rect x="262" y="30" width="200" height="132" rx="9" fill="#fff" stroke="#0f172a" stroke-width="1.4"/>
+    <rect x="262" y="30" width="200" height="22" rx="9" fill="#0f172a"/><rect x="262" y="42" width="200" height="10" fill="#0f172a"/>
+    <text x="274" y="45" fill="#fff" font-size="9" font-family="Consolas, monospace" letter-spacing="1.2">VERCEL SERVERLESS</text>
+    <text x="274" y="70" fill="#0f172a" font-size="12.5" font-weight="700">Express REST API</text>
+    <text x="274" y="86" fill="#475569" font-size="9" font-family="Consolas, monospace">dist/  (static SPA)</text>
+    <text x="274" y="100" fill="#475569" font-size="9" font-family="Consolas, monospace">api/index.js → app.js</text>
+    <text x="274" y="117" fill="#0f172a" font-size="9">/api/auth · /accounts · /payment</text>
+    <text x="274" y="131" fill="#0f172a" font-size="9">/api/health · /api/system/wake</text>
+    <text x="274" y="145" fill="#047857" font-size="9" font-weight="700">/api/analytics/* (9 BI/ML)</text>
+
+    <!-- Supabase -->
+    <rect x="516" y="18" width="190" height="98" rx="9" fill="#ecfdf5" stroke="#10b981" stroke-width="1.4"/>
+    <text x="528" y="36" fill="#047857" font-size="9" font-family="Consolas, monospace" letter-spacing="1.2">SUPABASE POSTGRESQL</text>
+    <text x="528" y="55" fill="#0f172a" font-size="10.5" font-weight="700">public.*  — OLTP</text>
+    <text x="528" y="69" fill="#475569" font-size="9">19 bảng Prisma (users, accounts…)</text>
+    <text x="528" y="88" fill="#0f172a" font-size="10.5" font-weight="700">analytics.*  — OLAP</text>
+    <text x="528" y="102" fill="#475569" font-size="9">Star Schema: 4 dim + 3 fact</text>
+
+    <!-- Snapshot -->
+    <rect x="516" y="132" width="190" height="80" rx="9" fill="#ecfeff" stroke="#06b6d4" stroke-width="1.4"/>
+    <text x="528" y="150" fill="#0e7490" font-size="9" font-family="Consolas, monospace" letter-spacing="1.2">PRE-COMPUTED SNAPSHOT</text>
+    <text x="528" y="168" fill="#0f172a" font-size="9.5" font-family="Consolas, monospace" font-weight="700">analytics_snapshot.json</text>
+    <text x="528" y="182" fill="#475569" font-size="9">58.6 KB · Star Schema + ML serving</text>
+    <text x="528" y="200" fill="#0f172a" font-size="9" font-family="Consolas, monospace">model_registry.json</text>
+
+    <!-- Python pipeline -->
+    <rect x="262" y="236" width="444" height="66" rx="9" fill="url(#gDark)"/>
+    <text x="276" y="254" fill="#5eead4" font-size="9" font-family="Consolas, monospace" letter-spacing="1.2">PYTHON DE &amp; ML PIPELINE · src/pipeline/run_etl.py</text>
+    <text x="276" y="272" fill="#fff" font-size="10.5" font-weight="600">Generate → Extract → 11 DQ Checks → Star Schema → Leak-Free Features</text>
+    <text x="276" y="290" fill="#a7f3d0" font-size="10">→ Ridge Forecast · Isolation Forest · K-Means (k=4) → Registry &amp; Snapshot</text>
+
+    <!-- GitHub Actions -->
+    <rect x="16" y="236" width="196" height="66" rx="9" fill="#fff" stroke="#64748b" stroke-dasharray="4 3"/>
+    <text x="28" y="254" fill="#475569" font-size="9" font-family="Consolas, monospace" letter-spacing="1.2">GITHUB ACTIONS</text>
+    <text x="28" y="272" fill="#0f172a" font-size="10.5" font-weight="700">Keep-Alive (mỗi 3 ngày)</text>
+    <text x="28" y="288" fill="#475569" font-size="9">+ CI: Node &amp; Python tests</text>
+
+    <!-- Arrows -->
+    <line x1="212" y1="96" x2="258" y2="96" stroke="#0f766e" stroke-width="2" marker-end="url(#ah)"/>
+    <text x="216" y="88" fill="#0f766e" font-size="8" font-family="Consolas, monospace">HTTPS</text>
+
+    <path d="M462,70 L488,70 L488,62 L512,62" fill="none" stroke="#0f766e" stroke-width="2" marker-end="url(#ah)"/>
+    <text x="466" y="53" fill="#0f766e" font-size="8" font-family="Consolas, monospace">2.5s guard</text>
+
+    <path d="M462,130 L488,130 L488,170 L512,170" fill="none" stroke="#0e7490" stroke-width="2" marker-end="url(#ahc)"/>
+    <text x="466" y="196" fill="#0e7490" font-size="8" font-family="Consolas, monospace">instant</text>
+    <text x="466" y="206" fill="#0e7490" font-size="8" font-family="Consolas, monospace">serving</text>
+
+    <line x1="640" y1="236" x2="640" y2="216" stroke="#0e7490" stroke-width="2" marker-end="url(#ahc)"/>
+    <path d="M700,236 L700,226 L712,226 L712,70 L710,70" fill="none" stroke="#0f766e" stroke-width="2" marker-end="url(#ah)"/>
+    <text x="606" y="230" fill="#0e7490" font-size="8" font-family="Consolas, monospace">emit</text>
+    <text x="714" y="160" fill="#0f766e" font-size="8" font-family="Consolas, monospace" transform="rotate(90 714 160)">load analytics.*</text>
+
+    <path d="M114,236 L114,200 L330,200 L330,166" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#ah)"/>
+    <text x="122" y="194" fill="#475569" font-size="8" font-family="Consolas, monospace">GET /api/health?force=true&amp;wake=true</text>
+  </svg>
+  </figure>
+
+  <h3 class="sec">Các phân hệ chức năng chính</h3>
+  <table>
+    <thead><tr><th style="width:24%">Phân hệ</th><th style="width:24%">Thành phần</th><th>Mô tả</th></tr></thead>
+    <tbody>
+      <tr><td><b>Đăng nhập &amp; eKYC</b></td><td><code>LoginPage</code>, <code>EkycPage</code></td><td>Đăng nhập JWT, trạng thái hệ thống live, nút 1-click “Vào nhanh chế độ Demo” chạy cả khi DB đang ngủ.</td></tr>
+      <tr><td><b>Dashboard đa ngân hàng</b></td><td><code>DashboardPage</code></td><td>Tổng hợp tài khoản NeoViet VN · GlobalBank US/EU · AsiaLink SG/JP trên 5 tiền tệ <code>VND/USD/EUR/SGD/JPY</code>.</td></tr>
+      <tr><td><b>Thanh toán &amp; Chuyển tiền</b></td><td><code>PaymentsPage</code></td><td>Chuyển khoản, QR Pay, nạp tiền, ví điện tử, hóa đơn, chia hóa đơn, thanh toán định kỳ (bảng OLTP tương ứng).</td></tr>
+      <tr><td><b>Lịch sử &amp; Phần thưởng</b></td><td><code>ActivityPage</code>, <code>RewardsPage</code>, <code>CarbonPage</code></td><td>Lịch sử giao dịch, điểm thưởng và theo dõi dấu chân carbon từ chi tiêu.</td></tr>
+      <tr><td><b>Executive BI Hub (5 tab)</b></td><td><code>InsightsPage</code></td><td>Tổng quan &amp; Dòng tiền · Dự báo &amp; Bất thường · Phân khúc &amp; Retention · Data Engineering &amp; Quality · Thị trường &amp; AI Coach.</td></tr>
+      <tr><td><b>Tài chính mở rộng</b></td><td>FX, Crypto, AI Coach</td><td>Chuyển đổi ngoại tệ, giá crypto, AI Financial Coach, mục tiêu tiết kiệm, khoản vay, thẻ (<code>fx_rates</code>, <code>crypto_prices</code>, <code>chat_history</code>…).</td></tr>
+    </tbody>
+  </table>
+
+  <h3 class="sec">3 lớp bảo vệ vận hành ổn định trên Free Tier</h3>
+  <p class="small muted" style="margin-bottom:5px">Vấn đề gốc: Supabase Free tự tạm dừng sau ~7 ngày không hoạt động; truy vấn <code>prisma.$queryRaw</code> không được bảo vệ treo tới giới hạn 10s của Vercel Hobby → HTTP <code>504</code> rỗng → <code>Unexpected end of JSON input</code>.</p>
+  <div class="grid-3">
+    <div class="card"><div class="b ml">LỚP 1 · PROACTIVE</div><h4 style="margin-top:3px">GitHub Actions Keep-Alive</h4>
+      <ul class="small"><li>Cron <code>0 8 */3 * *</code> (3 ngày/lần) + <code>workflow_dispatch</code></li><li>Gọi <code>/api/health?force=true&amp;wake=true</code> → <code>SELECT 1</code> reset bộ đếm 7 ngày</li><li>Nếu DB đã pause: <code>POST /v1/projects/{ref}/restore</code> qua Supabase Management API</li></ul></div>
+    <div class="card"><div class="b pass">LỚP 2 · BACKEND</div><h4 style="margin-top:3px">2.5s DB Timeout Guard</h4>
+      <ul class="small"><li><code>dbHealth.js</code>: timeout <code>2500ms</code> cho <code>SELECT 1</code>, cache <code>30s</code></li><li>Prisma singleton <code>globalThis.__neovietPrisma</code> qua các warm invocation</li><li>Fallback phiên demo (<code>X-NeoViet-Mode: demo</code>), vẫn giữ <code>401</code> khi sai mật khẩu</li></ul></div>
+    <div class="card"><div class="b warn">LỚP 3 · FRONTEND</div><h4 style="margin-top:3px">Seamless Demo Fallback</h4>
+      <ul class="small"><li><code>safeParseResponse()</code> đọc <code>.text()</code> trước, parse JSON an toàn</li><li><code>AbortController</code> timeout <code>8000ms</code></li><li><code>toast.js</code> thay mọi <code>alert()</code>; nút Demo 1-click hoạt động cả khi offline</li></ul></div>
+  </div>
+  <div class="callout" style="margin-top:6px"><b>Kết quả:</b> 0 lỗi 504, 0 popup <code>alert()</code> chặn màn hình, BI Dashboard phản hồi dưới 1 giây kể cả khi Supabase Free đang tạm dừng.</div>
+  <div class="foot"><span>NeoViet 360 · Architecture &amp; Reliability</span><span>02 / 07</span></div>
+</section>
+
+<!-- =================================================================== -->
+<!-- PAGE 3 — DATA ENGINEERING                                           -->
+<!-- =================================================================== -->
+<section class="page" id="p3">
+  <div class="phead">
+    <div><div class="num">03 · DATA ENGINEERING</div><h2>Star Schema, ETL Pipeline &amp; Data Quality Governance</h2><div class="en">OLTP / OLAP separation · Modular Python ETL · 11 automated DQ assertions</div></div>
+    <div class="brand"><b>NEOVIET 360</b><br>DE Track</div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card tint">
+      <h4><span class="b base">OLTP</span> &nbsp;Schema <code>public.*</code> — 19 bảng Prisma</h4>
+      <p class="small muted" style="margin:2px 0 0"><code>users</code>, <code>accounts</code>, <code>transactions</code>, <code>budgets</code>, <code>savings_goals</code>, <code>loans</code>, <code>cards</code>, <code>bills</code>, <code>split_bills</code>, <code>notifications</code>, <code>rewards</code>, <code>fx_rates</code>, <code>crypto_prices</code>, <code>chat_history</code>, <code>carbon_tracks</code>, <code>topups</code>, <code>ewallet_transactions</code>, <code>qr_pay_transactions</code>, <code>scheduled_payments</code>.</p>
+    </div>
+    <div class="card" style="border-color:#a7f3d0;background:#f0fdf4">
+      <h4><span class="b pass">OLAP</span> &nbsp;Schema <code>analytics.*</code> — Star Schema</h4>
+      <div class="small" style="margin-top:3px"><b>4 Dimension:</b> <code>dim_date</code> · <code>dim_user</code> · <code>dim_category</code> · <code>dim_account</code></div>
+      <div class="small"><b>3 Fact:</b> <code>fact_transaction</code> · <code>fact_daily_cashflow</code> · <code>fact_monthly_spending</code></div>
+      <div class="small muted"><b>Staging:</b> <code>staging_synthetic_users</code>, <code>staging_synthetic_transactions</code> — refresh bằng <code>99_refresh_analytics.sql</code></div>
+    </div>
+  </div>
+
+  <h3 class="sec">Luồng ETL Python mô-đun <span class="tag">python -m src.pipeline.run_etl</span></h3>
+  <div class="flow avoid">
+    <div class="st"><b>Generate</b><code>src/data_generation/ generate_dataset.py</code><br>seed=42 → 4 CSV</div><div class="ar">›</div>
+    <div class="st"><b>Extract</b><code>pipeline/ extract.py</code><br>đọc &amp; chuẩn hoá kiểu</div><div class="ar">›</div>
+    <div class="st"><b>Data Quality</b><code>pipeline/ data_quality.py</code><br>11 assertions</div><div class="ar">›</div>
+    <div class="st"><b>Transform</b><code>pipeline/ transform.py</code><br>dim/fact, cohort, budget, FX</div><div class="ar">›</div>
+    <div class="st"><b>Load</b><code>pipeline/ load.py</code><br>+ <code>load_synthetic_staging.py</code></div><div class="ar">›</div>
+    <div class="st"><b>Benchmarks</b><code>pipeline/ external_benchmarks.py</code><br>3 dataset mở</div>
+  </div>
+  <p class="small muted">Điều phối bởi <code>src/pipeline/run_etl.py</code> → tiếp nối <code>src/features/build_features.py</code> (features chống rò rỉ) và <code>src/models/train_all.py</code> (Ridge/RF/GB, Isolation Forest, K-Means), xuất <code>models/model_registry.json</code> và <code>data/analytics_snapshot.json</code>.</p>
+
+  <h3 class="sec">11 quy tắc Data Quality <span class="tag">11/11 PASS — 100.0%</span></h3>
+  <table class="dq">
+    <thead><tr><th style="width:4%">#</th><th style="width:27%">Quy tắc (<code style="background:none;border:0;color:#a5f3fc">id</code>)</th><th style="width:12%">Chiều DQ</th><th style="width:9%">Mức độ</th><th class="r" style="width:9%">Số dòng</th><th>Kết quả chi tiết</th><th class="c" style="width:7%">TT</th></tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td>Minimum Dataset Volume<br><span class="num small muted">dq_volume_threshold</span></td><td>Completeness</td><td><span class="b crit">CRITICAL</span></td><td class="r num">99,201</td><td>200 users, 99,201 giao dịch (min: 10 users, 100 txns)</td><td class="c"><span class="b pass">PASS</span></td></tr>
+      <tr><td class="num">2</td><td>Zero Nulls in Critical Columns<br><span class="num small muted">dq_null_critical_fields</span></td><td>Completeness</td><td><span class="b crit">CRITICAL</span></td><td class="r num">99,201</td><td>0 giá trị null ở các cột trọng yếu</td><td class="c"><span class="b pass">PASS</span></td></tr>
+      <tr><td class="num">3</td><td>Unique Transaction Primary Keys<br><span class="num small muted">dq_duplicate_tx_id</span></td><td>Uniqueness</td><td><span class="b crit">CRITICAL</span></td><td class="r num">99,201</td><td>0 transaction ID trùng lặp</td><td class="c"><span class="b pass">PASS</span></td></tr>
+      <tr><td class="num">4</td><td>Transaction Fingerprint Uniqueness<br><span class="num small muted">dq_duplicate_fingerprint</span></td><td>Uniqueness</td><td><span class="b warn">WARNING</span></td><td class="r num">99,201</td><td>0 dòng trùng (user_id, timestamp, amount, category)</td><td class="c"><span class="b pass">PASS</span></td></tr>
+      <tr><td class="num">5</td><td>Strictly Positive Transaction Amounts<br><span class="num small muted">dq_positive_amounts</span></td><td>Validity</td><td><span class="b crit">CRITICAL</span></td><td class="r num">99,201</td><td>0 giao dịch có số tiền ≤ 0 hoặc không hợp lệ</td><td class="c"><span class="b pass">PASS</span></td></tr>
+      <tr><td class="num">6</td><td>No Future or Unparseable Timestamps<br><span class="num small muted">dq_no_future_timestamps</span></td><td>Timeliness</td><td><span class="b crit">CRITICAL</span></td><td class="r num">99,201</td><td>0 timestamp tương lai / lỗi parse (cutoff 2026-12-01)</td><td class="c"><span class="b pass">PASS</span></td></tr>
+      <tr><td class="num">7</td><td>Valid Category Taxonomy<br><span class="num small muted">dq_valid_category_enum</span></td><td>Validity</td><td><span class="b crit">CRITICAL</span></td><td class="r num">99,201</td><td>0 dòng ngoài 14 danh mục được phê duyệt</td><td class="c"><span class="b pass">PASS</span></td></tr>
+      <tr><td class="num">8</td><td>Currency Enum &amp; VND FX Normalization<br><span class="num small muted">dq_fx_normalization</span></td><td>Accuracy</td><td><span class="b crit">CRITICAL</span></td><td class="r num">99,201</td><td>0 tiền tệ không hỗ trợ / lệch quy đổi VND &gt; 1%</td><td class="c"><span class="b pass">PASS</span></td></tr>
+      <tr><td class="num">9</td><td>Referential Integrity (user_id FK)<br><span class="num small muted">dq_ref_integrity_users</span></td><td>Consistency</td><td><span class="b crit">CRITICAL</span></td><td class="r num">102,172</td><td>Orphan user_id — transactions: 0, accounts: 0, budgets: 0</td><td class="c"><span class="b pass">PASS</span></td></tr>
+      <tr><td class="num">10</td><td>Account FK &amp; Ownership Match<br><span class="num small muted">dq_ref_integrity_accounts</span></td><td>Consistency</td><td><span class="b crit">CRITICAL</span></td><td class="r num">99,201</td><td>Orphan account_id: 0, lệch chủ sở hữu: 0</td><td class="c"><span class="b pass">PASS</span></td></tr>
+      <tr><td class="num">11</td><td>Temporal Coverage &amp; Data Freshness<br><span class="num small muted">dq_date_freshness</span></td><td>Timeliness</td><td><span class="b warn">WARNING</span></td><td class="r num">1</td><td>2025-06-01 → 2026-11-30 (547 ngày); độ trễ 0 ngày</td><td class="c"><span class="b pass">PASS</span></td></tr>
+    </tbody>
+  </table>
+
+  <div class="grid-2">
+    <div class="card">
+      <h4>10 truy vấn SQL phân tích · <code>analytics/sql/</code></h4>
+      <div class="small mono" style="columns:2;column-gap:10px;line-height:1.55">
+        01_monthly_cashflow.sql<br>02_category_spending.sql<br>03_budget_variance.sql<br>04_saving_rate.sql<br>05_recurring_transactions.sql<br>
+        06_user_lifetime_value.sql<br>07_user_retention.sql<br>08_anomaly_candidates.sql<br>09_income_expense_ratio.sql<br>10_customer_segments.sql
+      </div>
+    </div>
+    <div class="card">
+      <h4>Vận hành &amp; Kiểm thử SQL</h4>
+      <ul class="small">
+        <li><code>00_data_quality_checks.sql</code> — DQ trực tiếp trên PostgreSQL</li>
+        <li><code>99_refresh_analytics.sql</code> — refresh staging → dim/fact</li>
+        <li><code>tests/sql/</code>: <code>test_transactions.sql</code>, <code>test_referential_integrity.sql</code>, <code>test_data_freshness.sql</code></li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>NeoViet 360 · Data Engineering</span><span>03 / 07</span></div>
+</section>
+
+<!-- =================================================================== -->
+<!-- PAGE 4 — DATA ECOSYSTEM                                             -->
+<!-- =================================================================== -->
+<section class="page" id="p4">
+  <div class="phead">
+    <div><div class="num">04 · DATA ECOSYSTEM</div><h2>Hệ sinh thái Dữ liệu: Synthetic 99K+ &amp; 3 Bộ Dữ liệu Mở</h2><div class="en">Deterministic synthetic warehouse + real public benchmarks in <span class="mono">data/external/</span></div></div>
+    <div class="brand"><b>NEOVIET 360</b><br>Data Assets</div>
+  </div>
+
+  <h3 class="sec">Dataset tổng hợp <span class="tag">v2.0-synthetic-star-schema · seed=42</span></h3>
+  <div class="grid-4" style="grid-template-columns:repeat(6,1fr);gap:6px">
+    <div class="kpi"><div class="k">Users</div><div class="v" style="font-size:13pt">200</div><div class="d">khách hàng</div></div>
+    <div class="kpi"><div class="k">Accounts</div><div class="v" style="font-size:13pt">571</div><div class="d">tài khoản đa ngân hàng</div></div>
+    <div class="kpi"><div class="k">Budgets</div><div class="v" style="font-size:13pt">2,400</div><div class="d">ngân sách tháng</div></div>
+    <div class="kpi"><div class="k">Transactions</div><div class="v" style="font-size:13pt">99,201</div><div class="d">giao dịch</div></div>
+    <div class="kpi"><div class="k">Coverage</div><div class="v" style="font-size:13pt">18 th.</div><div class="d">2025-06 → 2026-11</div></div>
+    <div class="kpi"><div class="k">Taxonomy</div><div class="v" style="font-size:13pt">14 · 5</div><div class="d">danh mục · tiền tệ</div></div>
+  </div>
+  <div class="g-62" style="margin-top:6px">
+    <p class="small" style="margin:0">Dữ liệu được sinh tất định để bảo vệ quyền riêng tư nhưng phản ánh hành vi ngân hàng cá nhân Việt Nam &amp; xuyên biên giới:
+      ngày nhận lương, mùa vụ Tết, đột biến ăn uống cuối tuần, chi tiêu ngoại tệ và các giao dịch bất thường được gán nhãn
+      (<code>1,276</code> anomalies · <code>1.33%</code> trên <code>95,807</code> giao dịch chi). Không lưu bất kỳ PII thật nào.</p>
+    <table style="margin:0">
+      <thead><tr><th>Tiền tệ</th><th class="r">Giao dịch</th><th class="r">Tỷ trọng KL</th></tr></thead>
+      <tbody>
+        <tr><td><code>VND</code></td><td class="r num">93,254</td><td class="r num">93.18%</td></tr>
+        <tr><td><code>USD</code></td><td class="r num">3,474</td><td class="r num">3.62%</td></tr>
+        <tr><td><code>EUR</code> · <code>SGD</code> · <code>JPY</code></td><td class="r num">1,109 · 782 · 582</td><td class="r num">1.40 · 1.06 · 0.74%</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="sec">3 bộ dữ liệu công khai miễn phí <span class="tag">external_benchmarks.available = true</span></h3>
+  <table>
+    <thead><tr><th>Dataset</th><th>File</th><th class="r">Dòng</th><th class="r">Kích thước</th><th>Giấy phép</th></tr></thead>
+    <tbody>
+      <tr><td><b>ECB Historical Daily FX Rates</b> (Frankfurter API)</td><td class="num small">ecb_fx_rates_daily.csv</td><td class="r num">746</td><td class="r num">49.1 KB</td><td class="small">Public Domain / ECB Reference Rates</td></tr>
+      <tr><td><b>UCI Retail Bank Marketing</b> (Full)</td><td class="num small">uci_bank_marketing_full.csv</td><td class="r num">41,188</td><td class="r num">5,657.9 KB</td><td class="small">CC BY 4.0 (Moro et al., UCI ML Repository)</td></tr>
+      <tr><td><b>Personal Finance Purchases Log</b> (Apress)</td><td class="num small">apress_personal_purchases.csv</td><td class="r num">83</td><td class="r num">1.4 KB</td><td class="small">Open GitHub Educational Dataset</td></tr>
+    </tbody>
+  </table>
+
+  <div class="card avoid" style="margin-top:6px">
+    <h4>① ECB Historical Daily FX Rates — base <code>USD</code> · <code>2023-12-29</code> → <code>2026-11-30</code> · 746 ngày giao dịch</h4>
+    <table style="margin-top:4px">
+      <thead><tr><th>Tiền tệ</th><th class="r">Tỷ giá mới nhất</th><th class="r">Min</th><th class="r">Max</th><th class="r">Biến động kỳ</th><th class="r">Annualized Volatility</th><th style="width:22%">Volatility</th></tr></thead>
+      <tbody>
+        <tr><td><b>EUR</b></td><td class="r num">0.9179</td><td class="r num">0.8351</td><td class="r num">0.9806</td><td class="r num" style="color:#047857">+1.43%</td><td class="r num">6.61%</td><td><svg width="100%" height="8" viewBox="0 0 100 8" preserveAspectRatio="none"><rect width="100" height="8" rx="2" fill="#f1f5f9"/><rect width="69.4" height="8" rx="2" fill="#06b6d4"/></svg></td></tr>
+        <tr><td><b>GBP</b></td><td class="r num">0.7664</td><td class="r num">0.7238</td><td class="r num">0.8253</td><td class="r num" style="color:#e11d48">−2.55%</td><td class="r num">6.64%</td><td><svg width="100%" height="8" viewBox="0 0 100 8" preserveAspectRatio="none"><rect width="100" height="8" rx="2" fill="#f1f5f9"/><rect width="69.7" height="8" rx="2" fill="#06b6d4"/></svg></td></tr>
+        <tr><td><b>JPY</b></td><td class="r num">159.64</td><td class="r num">139.91</td><td class="r num">163.91</td><td class="r num" style="color:#047857">+12.84%</td><td class="r num">9.52%</td><td><svg width="100%" height="8" viewBox="0 0 100 8" preserveAspectRatio="none"><rect width="100" height="8" rx="2" fill="#f1f5f9"/><rect width="100" height="8" rx="2" fill="#0e7490"/></svg></td></tr>
+        <tr><td><b>SGD</b></td><td class="r num">1.2916</td><td class="r num">1.2617</td><td class="r num">1.3738</td><td class="r num" style="color:#e11d48">−2.19%</td><td class="r num">4.17%</td><td><svg width="100%" height="8" viewBox="0 0 100 8" preserveAspectRatio="none"><rect width="100" height="8" rx="2" fill="#f1f5f9"/><rect width="43.8" height="8" rx="2" fill="#06b6d4"/></svg></td></tr>
+        <tr><td><b>AUD</b></td><td class="r num">1.5127</td><td class="r num">1.3780</td><td class="r num">1.6651</td><td class="r num" style="color:#047857">+2.78%</td><td class="r num">8.73%</td><td><svg width="100%" height="8" viewBox="0 0 100 8" preserveAspectRatio="none"><rect width="100" height="8" rx="2" fill="#f1f5f9"/><rect width="91.7" height="8" rx="2" fill="#06b6d4"/></svg></td></tr>
+      </tbody>
+    </table>
+    <p class="small muted" style="margin:0">Ứng dụng: hiệu chỉnh giả định quy đổi FX của dữ liệu tổng hợp; JPY biến động mạnh nhất (9.52%/năm) → ưu tiên cảnh báo khóa tỷ giá cho nhóm Global Professionals.</p>
+  </div>
+
+  <div class="grid-2" style="margin-top:7px">
+    <div class="card">
+      <h4>② UCI Retail Bank Marketing — <span class="num">41,188</span> khách hàng thật</h4>
+      <div style="display:flex;gap:10px;align-items:baseline;margin:2px 0 4px">
+        <div><span style="font-size:15pt;font-weight:800">11.27%</span><div class="small muted">chuyển đổi (4,640 đăng ký)</div></div>
+        <div><span style="font-size:15pt;font-weight:800;color:#047857">2.82×</span><div class="small muted">lift cellular vs telephone</div></div>
+      </div>
+      <table style="margin:0">
+        <thead><tr><th>Kênh liên hệ</th><th class="r">Khách hàng</th><th class="r">Chuyển đổi</th></tr></thead>
+        <tbody>
+          <tr><td><code>cellular</code></td><td class="r num">26,144</td><td class="r num"><b>14.74%</b></td></tr>
+          <tr><td><code>telephone</code></td><td class="r num">15,044</td><td class="r num">5.23%</td></tr>
+        </tbody>
+      </table>
+      <p class="small" style="margin:4px 0 0"><b>Hồ sơ vay:</b> vay nhà <span class="num">52.38%</span> (chuyển đổi <span class="num">11.62%</span>) · vay cá nhân <span class="num">15.17%</span> (chuyển đổi <span class="num">10.93%</span>).</p>
+    </div>
+    <div class="card">
+      <h4>Top nhóm nghề nghiệp chuyển đổi cao nhất</h4>
+      <table style="margin:2px 0 4px">
+        <thead><tr><th>Nghề nghiệp</th><th class="r">Số KH</th><th class="r">Chuyển đổi</th></tr></thead>
+        <tbody>
+          <tr><td><code>student</code></td><td class="r num">875</td><td class="r num"><b>31.43%</b></td></tr>
+          <tr><td><code>retired</code></td><td class="r num">1,720</td><td class="r num"><b>25.23%</b></td></tr>
+          <tr><td><code>unemployed</code></td><td class="r num">1,014</td><td class="r num">14.20%</td></tr>
+          <tr><td><code>admin.</code></td><td class="r num">10,422</td><td class="r num">12.97%</td></tr>
+          <tr><td><code>management</code></td><td class="r num">2,924</td><td class="r num">11.22%</td></tr>
+          <tr><td><code>technician</code></td><td class="r num">6,743</td><td class="r num">10.83%</td></tr>
+        </tbody>
+      </table>
+      <p class="small" style="margin:0"><b>③ Apress Personal Finance Purchases</b> — <span class="num">83</span> dòng giao dịch mẫu thật để đối chiếu cấu trúc danh mục chi tiêu cá nhân.</p>
+    </div>
+  </div>
+  <p class="small muted" style="margin-top:5px">Nguồn URL &amp; thời điểm tải được ghi trong <code>data/external/manifest.json</code>; tải lại bằng <code>python -m src.pipeline.fetch_public_datasets</code>. Nếu thiếu file, pipeline bỏ qua benchmark (<code>available: false</code>) và vẫn tiếp tục chạy.</p>
+  <div class="foot"><span>NeoViet 360 · Data Ecosystem</span><span>04 / 07</span></div>
+</section>
+
+<!-- =================================================================== -->
+<!-- PAGE 5 — DA & BA INSIGHTS                                           -->
+<!-- =================================================================== -->
+<section class="page" id="p5">
+  <div class="phead">
+    <div><div class="num">05 · DATA &amp; BUSINESS ANALYSIS</div><h2>Insights Phân tích Dữ liệu &amp; Kinh doanh</h2><div class="en">Platform financial health · 6 findings · K-Means personas</div></div>
+    <div class="brand"><b>NEOVIET 360</b><br>DA / BA Track</div>
+  </div>
+
+  <h3 class="sec">KPI Tài chính Toàn hệ thống <span class="tag">2025-06-01 → 2026-11-30</span></h3>
+  <table>
+    <thead><tr><th style="width:30%">KPI điều hành</th><th class="r" style="width:18%">Giá trị đo được</th><th>Diễn giải</th></tr></thead>
+    <tbody>
+      <tr><td>Tổng thu nhập nền tảng</td><td class="r num"><b>124.04 tỷ VND</b></td><td>Nền tảng ổn định từ ngày nhận lương + thu nhập freelance</td></tr>
+      <tr><td>Tổng chi tiêu nền tảng</td><td class="r num"><b>94.18 tỷ VND</b></td><td>Dẫn dắt bởi Ăn uống, Nhà ở/Tiền thuê và nhóm Lifestyle</td></tr>
+      <tr><td>Dòng tiền ròng</td><td class="r num" style="color:#047857"><b>+29.85 tỷ VND</b></td><td>Thanh khoản tổng thể tốt, nhưng che giấu rủi ro phân khúc hai cực</td></tr>
+      <tr><td>Weighted Saving Rate</td><td class="r num"><b>24.07%</b></td><td>Trung bình cao, song 24.0% người dùng có tiết kiệm âm (−10.6%)</td></tr>
+      <tr><td>Tỷ trọng khối lượng FX</td><td class="r num"><b>6.82%</b></td><td>Tập trung ở Global Professionals (31.6% khối lượng của nhóm)</td></tr>
+      <tr><td>Weekend / Holiday-Tet lift</td><td class="r num"><b>+24.9% / +32.2%</b></td><td>Chi tiêu ngày cuối tuần và tháng cao điểm (T1–2, T11–12) tăng mạnh</td></tr>
+      <tr><td>Người dùng vượt ngân sách · Retention M5</td><td class="r num"><b>55.5% · 94.2%</b></td><td>Hơn nửa người dùng vượt ≥1 hạn mức; độ gắn kết sản phẩm cao</td></tr>
+    </tbody>
+  </table>
+
+  <h3 class="sec">6 Phát hiện Kinh doanh &amp; Khuyến nghị Sản phẩm</h3>
+  <div class="grid-2">
+    <div class="insight"><div class="top"><span class="n">01</span><h4>Ăn uống dẫn đầu chi tiêu, vượt ngân sách lan rộng</h4></div>
+      <div class="metric">18.49% tổng chi (17.42 tỷ VND) · 55.5% user vượt hạn mức</div>
+      <div class="ev"><code>FOOD_DINING</code> dẫn đầu cơ cấu chi; 5 danh mục có chi thực tế vượt kế hoạch.</div>
+      <div class="rec"><b>Khuyến nghị:</b> push cảnh báo ngưỡng 80% ngân sách real-time + wizard tái phân bổ hạn mức đầu tháng.</div></div>
+    <div class="insight"><div class="top"><span class="n">02</span><h4>Mùa vụ cuối tuần &amp; Lễ/Tết rõ rệt</h4></div>
+      <div class="metric">+24.9% cuối tuần · +32.2% mùa Lễ/Tết</div>
+      <div class="ev">Saving rate co lại còn 14.85%–15.66% vào T11–12 trước dòng thưởng tháng 1.</div>
+      <div class="rec"><b>Khuyến nghị:</b> “Tet &amp; Holiday Smart Pocket” tự trích 5% lương từ tháng 9 + hoàn tiền cuối tuần.</div></div>
+    <div class="insight"><div class="top"><span class="n">03</span><h4>Global Professionals là động cơ tăng trưởng giá trị cao</h4></div>
+      <div class="metric">18.5% user · 23.4% giao dịch FX · 77.4M VND/tháng</div>
+      <div class="ev">Saving rate 31.0%; <code>USD</code> dẫn đầu khối lượng ngoại tệ (3.62% tổng KL).</div>
+      <div class="rec"><b>Khuyến nghị:</b> gói NeoViet Premier Multi-Currency 0% phí FX tới 100M VND/tháng, cảnh báo khóa tỷ giá.</div></div>
+    <div class="insight"><div class="top"><span class="n">04</span><h4>Sức khỏe tài chính hai cực cần chiến lược theo phân khúc</h4></div>
+      <div class="metric">K-Means k=4 · Silhouette = 0.4743</div>
+      <div class="ev">Savers tiết kiệm 44.1% trong khi Budget-Strained ở −10.6% và vi phạm ngân sách 91.7%.</div>
+      <div class="rec"><b>Khuyến nghị:</b> lộ trình vòng đời riêng cho từng persona (bảng dưới).</div></div>
+    <div class="insight"><div class="top"><span class="n">05</span><h4>Dự báo dòng tiền vượt quy tắc naive 25.37%</h4></div>
+      <div class="metric">MAE = 5.70M VND · R² = 0.6366 · 3 tháng tới 17.33 tỷ VND</div>
+      <div class="ev">Dự báo <code>2026-12</code>→<code>2027-02</code>: 5.54B → 5.74B → 6.04B VND.</div>
+      <div class="rec"><b>Khuyến nghị:</b> hiển thị chi tiêu dự báo 30 ngày, cảnh báo khi hóa đơn dự kiến vượt số dư.</div></div>
+    <div class="insight"><div class="top"><span class="n">06</span><h4>ML giảm 62% “alert fatigue” chống gian lận</h4></div>
+      <div class="metric">3,821 → 1,438 cảnh báo · Precision 33.2% → 73.3%</div>
+      <div class="ev">F1 0.7767, P@50 = 100%, ROC-AUC 0.9934; 548 cảnh báo mức cao được ưu tiên.</div>
+      <div class="rec"><b>Khuyến nghị:</b> step-up 2FA sinh trắc học tự động khi <code>risk_score ≥ 82/100</code>.</div></div>
+  </div>
+
+  <h3 class="sec">4 Chân dung Khách hàng K-Means <span class="tag">StandardScaler + K-Means · k=4 · Silhouette = 0.4743</span></h3>
+  <table>
+    <thead><tr><th style="width:24%">Persona</th><th class="r">Users</th><th class="r">Thu nhập/th</th><th class="r">Saving</th><th class="r">Vượt NS</th><th class="r">FX tx</th><th style="width:33%">Khuyến nghị sản phẩm</th></tr></thead>
+    <tbody>
+      <tr><td><span class="seg-dot" style="background:#6366f1"></span><b>Global Multi-Currency Professionals</b><br><span class="small muted">Khách hàng toàn cầu đa tiền tệ</span></td><td class="r num">37 · 18.5%</td><td class="r num">77.4M</td><td class="r num">31.0%</td><td class="r num">29.0%</td><td class="r num"><b>23.4%</b></td><td class="small">Thẻ Multi-Currency 0% phí FX, tỷ giá ưu đãi Premier, bảo hiểm du lịch toàn cầu</td></tr>
+      <tr><td><span class="seg-dot" style="background:#10b981"></span><b>Disciplined Savers</b><br><span class="small muted">Người tiết kiệm kỷ luật</span></td><td class="r num">58 · 29.0%</td><td class="r num">39.3M</td><td class="r num"><b>44.1%</b></td><td class="r num">12.3%</td><td class="r num">1.4%</td><td class="small">Tiết kiệm tự động lãi bậc thang, chứng chỉ quỹ ETF, Auto-Invest định kỳ</td></tr>
+      <tr><td><span class="seg-dot" style="background:#f59e0b"></span><b>Lifestyle Spenders</b><br><span class="small muted">Chi tiêu phong cách sống</span></td><td class="r num">57 · 28.5%</td><td class="r num">36.3M</td><td class="r num">4.7%</td><td class="r num"><b>93.5%</b></td><td class="r num">3.0%</td><td class="small">Cảnh báo ngân sách cuối tuần, thẻ hoàn tiền Dining/Shopping, round-up savings gamified</td></tr>
+      <tr><td><span class="seg-dot" style="background:#ef4444"></span><b>Budget-Strained</b><br><span class="small muted">Rủi ro vượt ngân sách</span></td><td class="r num">48 · 24.0%</td><td class="r num">15.9M</td><td class="r num" style="color:#e11d48"><b>−10.6%</b></td><td class="r num"><b>91.7%</b></td><td class="r num">1.3%</td><td class="small">AI Cashflow Coach, giới hạn chi mềm theo danh mục, quỹ dự phòng khẩn cấp vi mô</td></tr>
+    </tbody>
+  </table>
+  <div class="foot"><span>NeoViet 360 · DA &amp; BA Insights</span><span>05 / 07</span></div>
+</section>
+
+<!-- =================================================================== -->
+<!-- PAGE 6 — MACHINE LEARNING                                           -->
+<!-- =================================================================== -->
+<section class="page" id="p6">
+  <div class="phead">
+    <div><div class="num">06 · MACHINE LEARNING</div><h2>Phương pháp, Chống Rò rỉ &amp; Kết quả Đánh giá</h2><div class="en">Baselines first · Strict temporal split · Offline training, fast serving</div></div>
+    <div class="brand"><b>NEOVIET 360</b><br>ML Track · random_state=42</div>
+  </div>
+
+  <div class="grid-3">
+    <div class="card tint"><div class="b ml">NGUYÊN TẮC 1</div><h4 style="margin-top:3px">Baselines First</h4><span class="small muted">Mọi bài toán đều so với heuristic minh bạch trước khi chọn mô hình ML.</span></div>
+    <div class="card tint"><div class="b ml">NGUYÊN TẮC 2</div><h4 style="margin-top:3px">Strict Temporal Split</h4><span class="small muted">Train <code>2025-09..2026-07</code> (1,826 dòng) → Test <code>2026-08..2026-11</code> (689 dòng). Chỉ dùng lag <code>t-1..t-3</code>; 0 rò rỉ tương lai vào train hay scaling.</span></div>
+    <div class="card tint"><div class="b ml">NGUYÊN TẮC 3</div><h4 style="margin-top:3px">Offline Batch &amp; Registry</h4><span class="small muted">Không train trong request API; batch xuất <code>models/model_registry.json</code> + snapshot để phục vụ &lt;50ms.</span></div>
+  </div>
+
+  <h3 class="sec">Bài toán 1 — Dự báo Chi tiêu Tháng <span class="tag">target: next-month expense · 14 features</span></h3>
+  <table>
+    <thead><tr><th>Mô hình</th><th>Loại</th><th class="r">MAE (VND)</th><th class="r">RMSE (VND)</th><th class="r">MAPE</th><th class="r">R²</th></tr></thead>
+    <tbody>
+      <tr><td>Last-Month Naive</td><td><span class="b base">Baseline</span></td><td class="r num">7,640,414</td><td class="r num">13,931,557</td><td class="r num">23.01%</td><td class="r num">0.3767</td></tr>
+      <tr><td>3-Month Moving Average</td><td><span class="b base">Baseline</span></td><td class="r num">6,560,430</td><td class="r num">11,813,535</td><td class="r num">19.58%</td><td class="r num">0.5518</td></tr>
+      <tr class="win"><td>Ridge Regression (<code>alpha=15.0</code>) <span class="b best">BEST</span></td><td><span class="b ml">ML</span></td><td class="r num">5,701,825</td><td class="r num">10,637,260</td><td class="r num">17.94%</td><td class="r num">0.6366</td></tr>
+      <tr><td>Random Forest (<code>180 trees, depth=10</code>)</td><td><span class="b ml">ML</span></td><td class="r num">5,762,440</td><td class="r num">10,665,559</td><td class="r num">17.89%</td><td class="r num">0.6347</td></tr>
+      <tr><td>Gradient Boosting (<code>180 trees, lr=0.05</code>)</td><td><span class="b ml">ML</span></td><td class="r num">5,779,157</td><td class="r num">10,854,121</td><td class="r num">17.64%</td><td class="r num">0.6216</td></tr>
+    </tbody>
+  </table>
+
+  <div class="g-62">
+    <figure class="card" style="margin:0">
+      <h4>Feature Importance — Top 6 <span class="small muted" style="font-weight:500">(% đóng góp)</span></h4>
+      <svg viewBox="0 0 420 150" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Consolas, monospace" font-size="10" role="img" aria-label="Feature importance top 6">
+        <g>
+          <text x="160" y="18" text-anchor="end" fill="#0f172a">lag_1m_expense</text>
+          <rect x="168" y="8" width="200" height="14" rx="3" fill="#10b981"/><text x="374" y="19" fill="#0f172a" font-weight="700">15.84</text>
+          <text x="160" y="41" text-anchor="end" fill="#0f172a">lag_2m_expense</text>
+          <rect x="168" y="31" width="186.6" height="14" rx="3" fill="#10b981"/><text x="360.6" y="42" fill="#0f172a" font-weight="700">14.78</text>
+          <text x="160" y="64" text-anchor="end" fill="#0f172a">rolling_3m_mean_expense</text>
+          <rect x="168" y="54" width="180.1" height="14" rx="3" fill="#10b981"/><text x="354.1" y="65" fill="#0f172a" font-weight="700">14.26</text>
+          <text x="160" y="87" text-anchor="end" fill="#0f172a">user_income_monthly</text>
+          <rect x="168" y="77" width="145.5" height="14" rx="3" fill="#06b6d4"/><text x="319.5" y="88" fill="#0f172a" font-weight="700">11.52</text>
+          <text x="160" y="110" text-anchor="end" fill="#0f172a">rolling_3m_std_expense</text>
+          <rect x="168" y="100" width="139.6" height="14" rx="3" fill="#06b6d4"/><text x="313.6" y="111" fill="#0f172a" font-weight="700">11.06</text>
+          <text x="160" y="133" text-anchor="end" fill="#0f172a">is_holiday_month</text>
+          <rect x="168" y="123" width="133.2" height="14" rx="3" fill="#f59e0b"/><text x="307.2" y="134" fill="#0f172a" font-weight="700">10.55</text>
+        </g>
+      </svg>
+    </figure>
+    <div>
+      <div class="callout" style="margin-top:0"><b>Vì sao Ridge thắng?</b> Hồi quy tuyến tính có regularization nắm bắt tính bền vững của chi tiêu rolling 3 tháng &amp; thu nhập mà không overfit trên 1,826 dòng user-month — giảm <b>25.37% MAE</b> so với Naive, dễ giải thích và nhanh.</div>
+      <table style="margin-top:4px">
+        <thead><tr><th>Triển vọng 3 tháng</th><th class="r">Dự báo</th><th class="r">Khoảng</th></tr></thead>
+        <tbody>
+          <tr><td class="num">2026-12</td><td class="r num">5.54 tỷ</td><td class="r num small">5.19–5.89</td></tr>
+          <tr><td class="num">2027-01</td><td class="r num">5.74 tỷ</td><td class="r num small">5.28–6.20</td></tr>
+          <tr><td class="num">2027-02</td><td class="r num">6.04 tỷ</td><td class="r num small">5.47–6.62</td></tr>
+          <tr class="win"><td>Tổng 3 tháng</td><td class="r num">17.33 tỷ VND</td><td class="r"></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h3 class="sec">Bài toán 2 — Phát hiện Giao dịch Bất thường <span class="tag">95,807 giao dịch chi · 1,276 anomalies (1.33%) · 10 features</span></h3>
+  <table>
+    <thead><tr><th>Mô hình</th><th class="r">Flagged</th><th class="r">Precision</th><th class="r">Recall</th><th class="r">F1</th><th class="r">P@50</th><th class="r">ROC-AUC</th></tr></thead>
+    <tbody>
+      <tr><td>Rule-Based (<code>Z &gt; 3</code> / Late-Night) <span class="b base">Baseline</span></td><td class="r num">3,821</td><td class="r num">0.3319</td><td class="r num">0.9937</td><td class="r num">0.4975</td><td class="r num">1.0000</td><td class="r num">0.9995</td></tr>
+      <tr class="win"><td>Isolation Forest (<code>n=220, contam=0.015</code>) <span class="b best">BEST</span></td><td class="r num">1,438</td><td class="r num">0.7330</td><td class="r num">0.8260</td><td class="r num">0.7767</td><td class="r num">1.0000</td><td class="r num">0.9934</td></tr>
+    </tbody>
+  </table>
+  <div class="grid-4">
+    <div class="kpi"><div class="k">F1 Score</div><div class="v" style="font-size:13pt">0.7767</div><div class="d">+0.2792 vs rule-based</div></div>
+    <div class="kpi"><div class="k">Precision / Recall</div><div class="v" style="font-size:13pt">73.3% / 82.6%</div><div class="d">từ 33.2% precision</div></div>
+    <div class="kpi"><div class="k">P@50 · ROC-AUC</div><div class="v" style="font-size:13pt">100% · 0.9934</div><div class="d">50/50 top alert là thật</div></div>
+    <div class="kpi"><div class="k">False Alarm</div><div class="v" style="font-size:13pt;color:#047857">−62.4%</div><div class="d">3,821 → 1,438 cảnh báo</div></div>
+  </div>
+  <p class="small muted" style="margin-top:5px"><b>Trade-off:</b> rule-based đạt recall gần 100% nhưng 66.8% là cảnh báo giả. <b>Bài toán 3</b> — K-Means: Silhouette <code>k=3: 0.5182</code> · <b><code>k=4: 0.4743</code> (chọn)</b> · <code>k=5: 0.4397</code>; chọn k=4 vì tách rõ Lifestyle Spenders khỏi Budget-Strained — hai nhóm cần can thiệp khác nhau.</p>
+  <div class="foot"><span>NeoViet 360 · Machine Learning</span><span>06 / 07</span></div>
+</section>
+
+<!-- =================================================================== -->
+<!-- PAGE 7 — API, CI/CD, RUN GUIDE & CV                                 -->
+<!-- =================================================================== -->
+<section class="page" id="p7">
+  <div class="phead">
+    <div><div class="num">07 · DELIVERY</div><h2>REST API, Kiểm thử CI/CD, Hướng dẫn Chạy &amp; Mẫu CV</h2><div class="en">Serving layer · Verified operations · Reproducibility · Career-ready bullets</div></div>
+    <div class="brand"><b>NEOVIET 360</b><br>Production Proof</div>
+  </div>
+
+  <h3 class="sec">11 REST API Endpoints <span class="tag">2 system + 9 analytics</span></h3>
+  <table class="api">
+    <thead><tr><th style="width:7%">Method</th><th style="width:33%">Endpoint</th><th>Mục đích</th></tr></thead>
+    <tbody>
+      <tr><td><span class="b get">GET</span></td><td class="num">/api/health</td><td>Kiểm tra kết nối DB (timeout 2.5s), độ trễ, chế độ <code>live</code>/<code>demo</code>; tùy chọn <code>?force=true&amp;wake=true</code></td></tr>
+      <tr><td><span class="b post">POST</span></td><td class="num">/api/system/wake</td><td>Kích hoạt khôi phục project qua Supabase Management API (nếu cấu hình)</td></tr>
+      <tr><td><span class="b get">GET</span></td><td class="num">/api/analytics/dashboard</td><td>Toàn bộ payload BI + ML tiền tổng hợp trong 1 lần gọi</td></tr>
+      <tr><td><span class="b get">GET</span></td><td class="num">/api/analytics/summary</td><td>KPI cốt lõi, scorecard Data Quality, phân rã FX &amp; executive insights</td></tr>
+      <tr><td><span class="b get">GET</span></td><td class="num">/api/analytics/monthly-spending</td><td>Chuỗi 18 tháng dòng tiền, saving rate và mùa vụ lễ</td></tr>
+      <tr><td><span class="b get">GET</span></td><td class="num">/api/analytics/category-breakdown</td><td>Chi tiêu theo danh mục vs ngân sách trên 12 danh mục chi</td></tr>
+      <tr><td><span class="b get">GET</span></td><td class="num">/api/analytics/cashflow</td><td>Tổng hợp dòng tiền và xu hướng ròng theo tháng</td></tr>
+      <tr><td><span class="b get">GET</span></td><td class="num">/api/analytics/cohort-retention</td><td>Ma trận retention theo cohort đăng ký (M0–M5)</td></tr>
+      <tr><td><span class="b get">GET</span></td><td class="num">/api/analytics/anomalies</td><td>Chỉ số Isolation Forest &amp; top cảnh báo (<code>?limit=20&amp;severity=HIGH</code>)</td></tr>
+      <tr><td><span class="b get">GET</span></td><td class="num">/api/analytics/forecast</td><td>Benchmark baseline vs ML, feature importance &amp; triển vọng 3 tháng</td></tr>
+      <tr><td><span class="b get">GET</span></td><td class="num">/api/analytics/user-segments</td><td>Cụm K-Means, silhouette benchmarks &amp; khuyến nghị BA</td></tr>
+    </tbody>
+  </table>
+
+  <h3 class="sec">Bằng chứng Kiểm thử &amp; Vận hành thực tế</h3>
+  <div class="grid-4">
+    <div class="proof"><div class="big">16/16</div><div class="lbl">Test PASS</div><div class="d">8 Node + 8 Python (<code>tests/python</code>)</div></div>
+    <div class="proof"><div class="big">CI ✓</div><div class="lbl">GitHub Actions CI xanh 100%</div><div class="d"><code>ci.yml</code>: Node + pandas/scikit-learn unittest</div></div>
+    <div class="proof"><div class="big">Keep-Alive ✓</div><div class="lbl">Workflow xanh 100%</div><div class="d"><code>keep-alive-supabase.yml</code> · 3 ngày/lần</div></div>
+    <div class="proof"><div class="big">db=connected</div><div class="lbl">Vercel Production Live DB</div><div class="d"><code>/api/health</code> trên neoviet360.vercel.app</div></div>
+  </div>
+
+  <div class="grid-2" style="margin-top:6px">
+    <div class="card tint">
+      <h4>Hướng dẫn chạy</h4>
+      <div class="small mono" style="line-height:1.55">
+        <span class="muted"># 1. Backend &amp; Web App</span><br>npm install &amp;&amp; npm run build<br>node neoviet360-backend/src/server.js<br>
+        <span class="muted"># 2. Full DE &amp; ML pipeline</span><br>pip install -r requirements-data.txt<br>python -m src.pipeline.run_etl<br>
+        <span class="muted"># 3. Tests</span><br>node tests/&lt;name&gt;.test.js<br>python -m unittest discover -s tests/python -v
+      </div>
+    </div>
+    <div class="card">
+      <h4>Minh bạch &amp; Giới hạn</h4>
+      <ul class="small">
+        <li><b>Synthetic vs Public:</b> 99,201 bản ghi phân tích là dữ liệu tổng hợp tất định (<code>seed=42</code>); 3 bộ dữ liệu mở chỉ dùng làm benchmark đối chiếu.</li>
+        <li><b>Bảo mật:</b> không lưu PII thật của khách hàng.</li>
+        <li><b>Giới hạn:</b> không có MCC/merchant ID; anomaly rate 1.33% được thiết kế, cần hiệu chỉnh trên log &amp; chargeback thật.</li>
+        <li><b>Hướng phát triển:</b> theo dõi drift bằng PSI, hiệu chỉnh ngưỡng Isolation Forest bằng feedback analyst, cold-start prior cho user &lt; 3 tháng.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3 class="sec" style="margin-top:5px">4 Mẫu Bullet Points CV <span class="tag">số liệu đo được</span></h3>
+  <div class="cv"><div class="who">Data Engineer</div>Thiết kế Star Schema PostgreSQL OLTP → OLAP (<code>analytics.dim_*</code>, <code>analytics.fact_*</code>) và pipeline ETL Python mô-đun xử lý <b>99,201</b> giao dịch ngân hàng đa tiền tệ trong <b>18 tháng</b>, với <b>11</b> kiểm tra Data Quality tự động (<b>100% pass</b>, 0% null/trùng/orphan) và CI/CD GitHub Actions.</div>
+  <div class="cv"><div class="who">Data Analyst</div>Xây dựng bộ <b>10 truy vấn SQL</b> phân tích và Executive BI Hub tương tác, phân tích dòng tiền <b>124.04 tỷ VND</b>, dòng FX đa tiền tệ (<b>6.82%</b> khối lượng), retention cohort (<b>94.2%</b> tại M5) và mùa vụ chi tiêu (<b>+24.9%</b> cuối tuần, <b>+32.2%</b> Lễ/Tết).</div>
+  <div class="cv"><div class="who">Business Analyst</div>Phân khúc <b>200</b> khách hàng thành <b>4</b> persona hành vi bằng K-Means (<code>Silhouette = 0.4743</code>), xác định nhóm Global Multi-Currency <b>18.5%</b> tạo <b>23.4%</b> giao dịch FX và nhóm Budget-Strained <b>24.0%</b> để định hướng thẻ FX và chương trình coaching dòng tiền.</div>
+  <div class="cv"><div class="who">Analytics / ML</div>Xây dựng dự báo chi tiêu theo thời gian không rò rỉ (Ridge giảm <b>25.37% MAE</b> so với Naive, <code>R² = 0.6366</code>) và phát hiện bất thường Isolation Forest (<code>F1 = 0.7767</code>, <code>Precision@50 = 100%</code>, <code>ROC-AUC = 0.9934</code>), phục vụ qua Express REST API với fallback zero-downtime trên Vercel + Supabase.</div>
+  <div class="foot"><span>NeoViet 360 · neoviet360.vercel.app · github.com/phunhd23414a-code/neoviet360</span><span>07 / 07</span></div>
+</section>
+
+</body>
+</html>
