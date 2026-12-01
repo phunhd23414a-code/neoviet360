@@ -63,11 +63,11 @@ const LoginPage = {
               </button>
 
               <button type="button" id="btn-quick-demo"
-                      class="w-full rounded-xl py-3 px-4 font-semibold text-[13px] tracking-wide transition-all duration-300 flex items-center justify-center gap-2
+                      class="w-full rounded-xl py-3 px-4 font-semibold text-[13px] tracking-wide whitespace-nowrap transition-all duration-300 flex items-center justify-center gap-2
                              bg-[#00F5FF]/10 hover:bg-[#00F5FF]/20 text-[#7DF9FF] border border-[#00F5FF]/30
                              hover:border-[#00F5FF]/60 shadow-[0_0_18px_rgba(0,245,255,0.08)] active:scale-[0.98]">
                 <i data-lucide="zap" class="w-4 h-4 text-[#00F5FF]"></i>
-                Vào nhanh chế độ Demo (Cho Nhà Tuyển Dụng / CV)
+                Vào nhanh chế độ Demo
               </button>
             </form>
 
@@ -217,7 +217,7 @@ const LoginPage = {
           Toast.error(error.message || 'Không thể mở chế độ Demo lúc này.');
         }
         btnDemo.disabled = false;
-        btnDemo.innerHTML = '<i data-lucide="zap" class="w-4 h-4 text-[#00F5FF]"></i> Vào nhanh chế độ Demo (Cho Nhà Tuyển Dụng / CV)';
+        btnDemo.innerHTML = '<i data-lucide="zap" class="w-4 h-4 text-[#00F5FF]"></i> Vào nhanh chế độ Demo';
         lucide.createIcons();
       }
     });

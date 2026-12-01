@@ -1,7 +1,7 @@
 # NeoViet 360 — Multi-Bank AI Financial Platform & End-to-End Data/BI Portfolio
 
 **Live Demo:** [https://neoviet360.vercel.app/#/login](https://neoviet360.vercel.app/#/login)  
-**Instant Recruiter Access:** Click **"Vào nhanh chế độ Demo (Cho Nhà Tuyển Dụng / CV)"** on the login page, or sign in with `admin@neoviet360.vn` / `password123`.
+**Instant Recruiter Access:** Click **"Vào nhanh chế độ Demo"** on the login page, or sign in with `admin@neoviet360.vn` / `password123`.
 
 > **NeoViet 360** is a full-stack digital banking and personal finance intelligence platform combining multi-bank multi-currency operations (NeoViet VN, GlobalBank US/EU, AsiaLink SG/JP) with an end-to-end **Data Engineering, Business Analytics, Data Analysis, and Machine Learning** stack.
 
