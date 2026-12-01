@@ -1,6 +1,11 @@
 # NeoViet 360 — Multi-Bank AI Financial Platform & End-to-End Data/BI Portfolio
 
+[![CI](https://github.com/phunhd23414a-code/neoviet360/actions/workflows/ci.yml/badge.svg)](https://github.com/phunhd23414a-code/neoviet360/actions/workflows/ci.yml)
+[![Keep-Alive Supabase](https://github.com/phunhd23414a-code/neoviet360/actions/workflows/keep-alive-supabase.yml/badge.svg)](https://github.com/phunhd23414a-code/neoviet360/actions/workflows/keep-alive-supabase.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-neoviet360.vercel.app-000000?logo=vercel&logoColor=white)](https://neoviet360.vercel.app/#/login)
+
 **Live Demo:** [https://neoviet360.vercel.app/#/login](https://neoviet360.vercel.app/#/login)  
+**Full Project Portfolio (PDF, 7 pages):** [docs/NeoViet360_Project_Portfolio.pdf](docs/NeoViet360_Project_Portfolio.pdf)  
 **Instant Recruiter Access:** Click **"Vào nhanh chế độ Demo"** on the login page, or sign in with `admin@neoviet360.vn` / `password123`.
 
 > **NeoViet 360** is a full-stack digital banking and personal finance intelligence platform combining multi-bank multi-currency operations (NeoViet VN, GlobalBank US/EU, AsiaLink SG/JP) with an end-to-end **Data Engineering, Business Analytics, Data Analysis, and Machine Learning** stack.
@@ -51,6 +56,7 @@
 ```
 
 Deep-dive documentation:
+- [docs/NeoViet360_Project_Portfolio.pdf](docs/NeoViet360_Project_Portfolio.pdf) — 7-page executive project portfolio (architecture, DA/BA/DE/ML results, and business impact).
 - [docs/architecture.md](docs/architecture.md) — OLTP vs OLAP separation, 3-layer Supabase reliability, and API serving flow.
 - [docs/data-dictionary.md](docs/data-dictionary.md) — Full OLTP + `analytics.*` Star Schema data dictionary and KPI definitions.
 - [docs/business-insights.md](docs/business-insights.md) — Executive BA/DA insights, customer personas, and banking product recommendations.

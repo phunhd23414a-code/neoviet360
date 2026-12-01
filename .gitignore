@@ -8,3 +8,16 @@ data/generated/
 dist/
 __pycache__/
 *.py[cod]
+
+# Stale Next.js cache & build artifacts
+.next/
+
+# Local AI coding assistant configs & agent scaffolding
+.agents/
+.clinerules/
+.superpowers/
+.gsd-profile
+agents/
+gsd-core/
+gsd-file-manifest.json
+gsd-install-state.json
