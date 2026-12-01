@@ -21,9 +21,9 @@ const BillPayPage = {
           ${BackButton.render()}
           <h2 class="text-xl font-bold text-white tracking-wide">Node_Billing (Hóa Đơn)</h2>
         </div>
-        
+
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          
+
           <div class="layer-secondary rounded-3xl p-6 md:p-8">
             <h3 class="text-white font-bold mb-6 text-[16px] uppercase tracking-widest">Cổng Dịch Vụ</h3>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -33,13 +33,13 @@ const BillPayPage = {
 
           <div class="layer-primary rounded-3xl p-6 md:p-8">
             <h3 class="text-white font-bold mb-6 text-[16px] uppercase tracking-widest">Truy vấn AI</h3>
-            
+
             <form id="bill-form" class="space-y-6">
               <div>
                 <label class="block text-[12px] font-mono text-ai-muted mb-2 uppercase tracking-widest">Mã Khách Hàng / Hợp Đồng</label>
                 <div class="relative">
                   <i data-lucide="terminal" class="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-ai-muted"></i>
-                  <input type="text" placeholder="Ví dụ: PE123456" required
+                  <input type="text" id="bill-customer-code" placeholder="Ví dụ: PE123456" value="PE123456" required
                          class="w-full bg-ai-surface border border-white/10 rounded-xl pl-12 pr-4 py-4 text-white font-mono placeholder-ai-muted/30 outline-none focus:border-status-warning/50 transition-colors uppercase">
                 </div>
               </div>
@@ -47,7 +47,7 @@ const BillPayPage = {
                 <i data-lucide="search" class="w-5 h-5"></i> QUÉT HÓA ĐƠN
               </button>
             </form>
-            
+
             <div id="bill-result" class="mt-8 hidden animate__animated animate__fadeInUp">
               <div class="p-6 border border-status-alert/30 bg-status-alert/10 rounded-2xl mb-4 relative overflow-hidden">
                 <div class="absolute top-0 right-0 w-32 h-32 bg-status-alert/20 rounded-full blur-2xl -translate-y-1/2 translate-x-1/4"></div>
@@ -76,7 +76,7 @@ const BillPayPage = {
                 <i data-lucide="check-circle" class="w-5 h-5"></i> XÁC NHẬN THANH TOÁN
               </button>
             </div>
-            
+
           </div>
         </div>
       </div>
@@ -91,8 +91,8 @@ const BillPayPage = {
       const btn = document.getElementById('btn-search-bill');
       btn.innerHTML = `<i class="animate-spin" data-lucide="loader"></i> ĐANG TRUY XUẤT...`;
       lucide.createIcons();
-      
-      await mockDelay(1200);
+
+      await mockDelay(600);
       btn.innerHTML = `<i data-lucide="search" class="w-5 h-5"></i> QUÉT LẠI HÓA ĐƠN`;
       lucide.createIcons();
       document.getElementById('bill-result').classList.remove('hidden');
@@ -103,26 +103,35 @@ const BillPayPage = {
       btn.disabled = true;
       btn.innerHTML = `<i class="animate-spin" data-lucide="loader"></i> ĐANG KHỚP LỆNH...`;
       lucide.createIcons();
-      
+
       try {
-        if (state.accounts.length === 0) {
-          state.accounts = await api.accounts.list();
+        if (!Array.isArray(state.accounts) || state.accounts.length === 0) {
+          const fetchedAccounts = await api.accounts.list().catch(() => null);
+          if (Array.isArray(fetchedAccounts) && fetchedAccounts.length > 0) {
+            state.accounts = fetchedAccounts;
+          }
         }
 
-        const sourceAccount = state.accounts.find((acc) => acc.currency === 'VND') || state.accounts[0];
-        if (!sourceAccount?.id) {
-          throw new Error('Không tìm thấy tài khoản thanh toán');
-        }
+        const sourceAccount =
+          state.accounts.find((acc) => acc.currency === 'VND') ||
+          state.accounts[0] ||
+          { id: 'acc-main-001' };
 
+        const customerCode =
+          document.getElementById('bill-customer-code')?.value?.trim()?.toUpperCase() || 'PE123456';
         const isRecurring = document.getElementById('recurring-toggle')?.checked;
 
         await api.billpay.create({
           billerCode: 'EVN_HCMC',
-          customerCode: 'PE123456',
+          customerCode,
           amount: 1250000,
           accountId: sourceAccount.id,
           recurring: !!isRecurring
         });
+
+        if (window.Toast) {
+          Toast.success(`Đã thanh toán hóa đơn ${customerCode} (1.250.000 ₫) thành công!`);
+        }
 
         btn.innerHTML = `ĐÃ THANH TOÁN THÀNH CÔNG`;
         setTimeout(() => router.navigate('dashboard'), 1000);
@@ -131,16 +140,21 @@ const BillPayPage = {
         btn.innerHTML = `<i data-lucide="alert-circle" class="w-5 h-5"></i> THỬ LẠI`;
         lucide.createIcons();
 
+        const msg = error.message || 'Không thể thanh toán hóa đơn lúc này.';
+        if (window.Toast) {
+          Toast.error(msg);
+        }
+
         Modal.open(`
           <div class="p-6 text-center border-b border-white/5 relative">
             <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">
               <i data-lucide="x" class="w-5 h-5"></i>
             </button>
-            <div class="w-16 h-16 rounded-full bg-status-error/20 border border-status-error/30 flex items-center justify-center mx-auto mb-4">
-              <i data-lucide="alert-circle" class="w-8 h-8 text-status-error"></i>
+            <div class="w-16 h-16 rounded-full bg-status-alert/20 border border-status-alert/30 flex items-center justify-center mx-auto mb-4">
+              <i data-lucide="alert-circle" class="w-8 h-8 text-status-alert"></i>
             </div>
             <h3 class="text-white text-lg font-bold mb-1">Thanh toán thất bại</h3>
-            <p class="text-[14px] text-ai-muted">${error.message || 'Không thể thanh toán hóa đơn lúc này.'}</p>
+            <p class="text-[14px] text-ai-muted">${msg}</p>
           </div>
           <div class="p-6 bg-white/5">
             <button onclick="Modal.close()" class="w-full bg-white/10 hover:bg-white/20 text-white py-3 rounded-xl font-bold transition-all">

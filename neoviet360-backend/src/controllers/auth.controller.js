@@ -1,34 +1,3 @@
-// Mock users for fallback when database is unavailable
-const MOCK_USERS = [
-  {
-    id: "mock-001",
-    email: "admin@neoviet360.vn",
-    name: "Admin NeoViet",
-    avatar: null,
-    provider: "LOCAL",
-    phone: "0909123456",
-    kycStatus: "VERIFIED",
-    tier: "VIP",
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: "mock-002",
-    email: "demo@neoviet360.vn",
-    name: "Demo User",
-    avatar: null,
-    provider: "LOCAL",
-    phone: "0909123457",
-    kycStatus: "VERIFIED",
-    tier: "Thành viên",
-    createdAt: new Date().toISOString()
-  }
-];
-
-const MOCK_PASSWORDS = {
-  "admin@neoviet360.vn": "password123",
-  "demo@neoviet360.vn": "demo123"
-};
-
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const axios = require("axios");
@@ -36,117 +5,188 @@ const { OAuth2Client } = require("google-auth-library");
 const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
+const {
+  DEMO_USERS,
+  DEMO_PASSWORDS,
+  checkDbAvailability,
+  triggerSupabaseRestore
+} = require("../utils/dbHealth");
 
-const signToken = (user) => jwt.sign(
-  { sub: user.id, email: user.email },
-  process.env.JWT_SECRET || "dev-only-secret-change-me",
-  { expiresIn: process.env.JWT_EXPIRES_IN || "7d" }
-);
+const signToken = (user, { mock = false } = {}) =>
+  jwt.sign(
+    {
+      sub: user.id,
+      email: user.email,
+      name: user.name || user.fullName,
+      fullName: user.fullName || user.name,
+      ...(mock ? { mock: true } : {})
+    },
+    process.env.JWT_SECRET || "dev-only-secret-change-me",
+    { expiresIn: process.env.JWT_EXPIRES_IN || (mock ? "24h" : "7d") }
+  );
 
 const publicUser = (user) => ({
   id: user.id,
   email: user.email,
-  name: user.name,
-  avatar: user.avatar,
-  provider: user.provider,
-  phone: user.phone,
-  kycStatus: user.kycStatus,
-  tier: user.tier,
+  name: user.name || user.fullName,
+  fullName: user.fullName || user.name,
+  avatar: user.avatar || null,
+  provider: user.provider || "LOCAL",
+  phone: user.phone || null,
+  kycStatus: user.kycStatus || "VERIFIED",
+  tier: user.tier || "Thành viên",
   createdAt: user.createdAt
 });
 
-const isDbAvailable = async () => {
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    return true;
-  } catch {
-    return false;
+const triggerRestoreInBackground = () => {
+  if (process.env.SUPABASE_ACCESS_TOKEN && process.env.SUPABASE_PROJECT_REF) {
+    Promise.resolve()
+      .then(() => triggerSupabaseRestore())
+      .catch(() => {});
   }
 };
 
 const register = asyncHandler(async (req, res) => {
-  const { email, password, name } = req.body;
-  if (!email || !password) throw httpError(400, "Email and password are required");
+  const { email, password, name } = req.body || {};
+  if (!email || !password) throw httpError(400, "Email và mật khẩu là bắt buộc.");
 
-  // Check if DB is available
-  if (!(await isDbAvailable())) {
-    return res.status(503).json({ 
-      message: "Database service temporarily unavailable. Please try again later.",
-      code: "DB_UNAVAILABLE"
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const dbStatus = await checkDbAvailability({ timeoutMs: 2500 });
+
+  if (!dbStatus.available) {
+    triggerRestoreInBackground();
+    const displayName = (name && String(name).trim()) || normalizedEmail.split("@")[0];
+    const demoUser = {
+      id: `mock-${Date.now()}`,
+      email: normalizedEmail,
+      name: displayName,
+      fullName: displayName,
+      avatar: null,
+      provider: "LOCAL",
+      phone: "0909123456",
+      kycStatus: "VERIFIED",
+      tier: "Thành viên",
+      createdAt: new Date().toISOString()
+    };
+
+    return res.status(201).json({
+      token: signToken(demoUser, { mock: true }),
+      user: publicUser(demoUser),
+      mode: "demo",
+      dbStatus: "paused_or_unreachable",
+      _mock: true,
+      _notice: "Registered in instant demo mode while database wakes up"
     });
   }
 
-  const passwordHash = await bcrypt.hash(password, 12);
-  const user = await prisma.user.create({
-    data: {
-      email,
-      passwordHash,
-      name: name || email.split("@")[0],
-      provider: "LOCAL"
-    }
-  });
+  try {
+    const passwordHash = await bcrypt.hash(password, 12);
+    const user = await prisma.user.create({
+      data: {
+        email: normalizedEmail,
+        passwordHash,
+        name: name || normalizedEmail.split("@")[0],
+        provider: "LOCAL"
+      }
+    });
 
-  res.status(201).json({ token: signToken(user), user: publicUser(user) });
+    return res.status(201).json({
+      token: signToken(user),
+      user: publicUser(user),
+      mode: "live",
+      dbStatus: "connected"
+    });
+  } catch (error) {
+    if (error.code === "P2002") {
+      throw httpError(409, "Email này đã được đăng ký.");
+    }
+    triggerRestoreInBackground();
+    const displayName = (name && String(name).trim()) || normalizedEmail.split("@")[0];
+    const demoUser = {
+      id: `mock-${Date.now()}`,
+      email: normalizedEmail,
+      name: displayName,
+      fullName: displayName,
+      avatar: null,
+      provider: "LOCAL",
+      phone: "0909123456",
+      kycStatus: "VERIFIED",
+      tier: "Thành viên",
+      createdAt: new Date().toISOString()
+    };
+    return res.status(201).json({
+      token: signToken(demoUser, { mock: true }),
+      user: publicUser(demoUser),
+      mode: "demo",
+      dbStatus: "paused_or_unreachable",
+      _mock: true
+    });
+  }
 });
 
 const login = asyncHandler(async (req, res) => {
-  const { email, username, password } = req.body;
-  const loginEmail = email || username;
-  if (!loginEmail || !password) throw httpError(400, "Email and password are required");
+  const { email, username, password } = req.body || {};
+  const loginEmail = String(email || username || "").trim().toLowerCase();
+  if (!loginEmail || !password) {
+    throw httpError(400, "Vui lòng nhập đầy đủ email và mật khẩu.");
+  }
 
-  // Try database first
   let user = null;
   let dbAvailable = false;
-  
-  try {
-    dbAvailable = await isDbAvailable();
-    if (dbAvailable) {
+
+  const dbStatus = await checkDbAvailability({ timeoutMs: 2500 });
+  dbAvailable = dbStatus.available;
+
+  if (dbAvailable) {
+    try {
       user = await prisma.user.findUnique({ where: { email: loginEmail } });
+    } catch (dbError) {
+      console.warn("[Auth] Database query failed, falling back to demo mode:", dbError.message);
+      dbAvailable = false;
     }
-  } catch (dbError) {
-    console.log("[Auth] Database unavailable, using mock login");
-    dbAvailable = false;
   }
 
-  // If DB is available and user exists, verify password
   if (dbAvailable && user) {
-    if (!user.passwordHash) throw httpError(401, "Invalid credentials");
-    
+    if (!user.passwordHash) throw httpError(401, "Email hoặc mật khẩu không chính xác.");
+
     const ok = await bcrypt.compare(password, user.passwordHash);
-    if (!ok) throw httpError(401, "Invalid credentials");
-    
-    return res.json({ token: signToken(user), user: publicUser(user) });
+    if (!ok) throw httpError(401, "Email hoặc mật khẩu không chính xác.");
+
+    return res.json({
+      token: signToken(user),
+      user: publicUser(user),
+      mode: "live",
+      dbStatus: "connected"
+    });
   }
 
-  // Fallback to mock login when DB is unavailable
-  console.log("[Auth] Falling back to mock login for:", loginEmail);
-  
-  // Check mock credentials
-  const mockUser = MOCK_USERS.find(u => u.email === loginEmail);
-  const mockPassword = MOCK_PASSWORDS[loginEmail];
-  
+  if (!dbAvailable) {
+    triggerRestoreInBackground();
+  }
+
+  const mockUser = DEMO_USERS.find((u) => u.email.toLowerCase() === loginEmail);
+  const mockPassword = DEMO_PASSWORDS[loginEmail];
+
   if (mockUser && mockPassword === password) {
-    // Generate a mock token for demo purposes
-    const mockToken = jwt.sign(
-      { sub: mockUser.id, email: mockUser.email, mock: true },
-      process.env.JWT_SECRET || "dev-only-secret-change-me",
-      { expiresIn: "24h" }
-    );
-    
-    return res.json({ 
-      token: mockToken, 
+    const mockToken = signToken(mockUser, { mock: true });
+    return res.json({
+      token: mockToken,
       user: publicUser(mockUser),
+      mode: "demo",
+      dbStatus: dbAvailable ? "connected_unseeded" : "paused_or_unreachable",
       _mock: true,
       _notice: "Logged in with demo credentials (database unavailable)"
     });
   }
 
-  // No user found in mock or DB
-  throw httpError(401, "Invalid credentials");
+  throw httpError(401, "Email hoặc mật khẩu không chính xác.");
 });
 
 const me = asyncHandler(async (req, res) => {
-  res.json({ user: publicUser(req.user) });
+  res.json({
+    user: publicUser(req.user),
+    mode: req.user?.mock ? "demo" : "live"
+  });
 });
 
 const googleStart = (req, res) => {

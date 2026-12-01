@@ -1,54 +1,46 @@
-# Analytics foundation
+# Analytics Foundation & SQL Suite
 
-This directory contains SQL analysis assets and the reproducible dataset tools for the NeoViet360 Data Science roadmap.
+This directory contains the SQL analytics suite, star-schema refresh pipeline, and data quality assets for the NeoViet360 Data Engineering, Analytics, and Machine Learning platform.
 
-## Current source
+## Architecture
 
-The application source of truth is the `public` schema in Supabase:
+- **`public` schema (OLTP)**: Application source of truth (`users`, `accounts`, `transactions`, `budgets`, etc.).
+- **`analytics` schema (OLAP Star Schema)**:
+  - Dimensions: `dim_date`, `dim_user`, `dim_account`, `dim_category`
+  - Facts: `fact_transaction`, `fact_daily_cashflow`, `fact_monthly_spending`
+  - Staging: `staging_synthetic_users`, `staging_synthetic_transactions`
 
-- `users`
-- `accounts`
-- `transactions`
-- `budgets`
-- related financial tables
+## SQL Query Catalog (`analytics/sql/`)
 
-The SQL files in `sql/` are read-only analysis queries. They do not modify application data.
+| File | Purpose |
+| --- | --- |
+| `00_data_quality_checks.sql` | Completeness, uniqueness, validity, ownership & freshness checks |
+| `01_monthly_cashflow.sql` | Platform monthly income, expense, net cashflow & MoM growth |
+| `02_category_spending.sql` | Category distribution, median ticket size & Pareto cumulative share |
+| `03_budget_variance.sql` | Actual spend vs budget limits and category breach rates |
+| `04_saving_rate.sql` | Saving rate trend, 3-month rolling average & deficit user share |
+| `05_recurring_transactions.sql` | Recurring bills & ~30-day cadence detection via `LAG()` |
+| `06_user_lifetime_value.sql` | Cumulative volume, FX share, estimated LTV revenue & quartiles |
+| `07_user_retention.sql` | Monthly signup cohort retention matrix (Months 0–5) |
+| `08_anomaly_candidates.sql` | SQL statistical outlier candidates (Z-score > 3, late-night, FX spikes) |
+| `09_income_expense_ratio.sql` | Financial health bands (Healthy / Balanced / Strained / Deficit) |
+| `10_customer_segments.sql` | SQL behavioral persona segmentation & FX adoption |
+| `99_refresh_analytics.sql` | Idempotent full refresh from `public.*` + `analytics.staging_synthetic_*` |
 
-## Run order
+## Run Order
 
-1. Run the quality checks in `sql/00_data_quality_checks.sql`.
-2. Resolve or document any failed checks.
-3. Apply the Prisma migration that creates the `analytics` schema.
-4. Run `sql/10_refresh_analytics.sql` to load dimensions and aggregate facts.
-5. Run the analysis queries.
-6. Export the query results for notebooks or dashboards.
-
-`10_refresh_analytics.sql` is a deliberately simple full-refresh pipeline for
-the first version. It is safe to rerun and is suitable for a scheduled job
-until incremental loading is implemented.
-
-## Synthetic dataset
-
-Generate a local portfolio dataset:
-
-```powershell
-python src/data_generation/generate_dataset.py `
-  --users 100 `
-  --transactions-per-user 500 `
-  --months 24 `
-  --output-dir data/generated
-```
-
-The generated files are ignored by Git. To load them into isolated Supabase
-staging tables, install `requirements-data.txt`, set `DATABASE_URL`, and run:
+1. Run the end-to-end Python ETL & ML pipeline (generates data, validates DQ, builds star schema, trains ML models, exports `data/analytics_snapshot.json` and `models/model_registry.json`):
 
 ```powershell
-python src/pipeline/load_synthetic_staging.py `
-  --input-dir data/generated `
-  --confirm-staging
+python -m src.pipeline.run_etl
 ```
 
-The loader only truncates and writes `analytics.staging_synthetic_*`; it does
-not modify `public.users` or `public.transactions`.
+2. Optionally load synthetic CSVs into isolated Supabase staging tables and refresh the SQL star schema:
 
-Do not commit database credentials or exported personal data.
+```powershell
+python src/pipeline/load_synthetic_staging.py --input-dir data/generated --confirm-staging
+psql "$DATABASE_URL" -f analytics/sql/99_refresh_analytics.sql
+psql "$DATABASE_URL" -f analytics/sql/00_data_quality_checks.sql
+```
+
+3. Run SQL quality tests (`tests/sql/test_transactions.sql`, `tests/sql/test_referential_integrity.sql`, `tests/sql/test_data_freshness.sql`) and Python tests (`python -m unittest discover -s tests/python -v`).

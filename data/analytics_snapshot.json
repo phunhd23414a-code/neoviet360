@@ -1,0 +1,1687 @@
+{
+  "generated_at": "2026-12-01T12:24:56.140181+00:00",
+  "dataset_version": "v2.0-synthetic-star-schema",
+  "data_source": "synthetic_star_schema_v2",
+  "row_counts": {
+    "users": 200,
+    "accounts": 571,
+    "transactions": 99201,
+    "months": 18
+  },
+  "summary": {
+    "total_income_vnd": 124037174742.0,
+    "total_expense_vnd": 94182468115.0,
+    "net_cashflow_vnd": 29854706627.0,
+    "avg_saving_rate_pct": 24.07,
+    "total_transactions": 99201,
+    "active_users": 200,
+    "fx_volume_pct": 6.82,
+    "budget_overrun_users_pct": 55.5,
+    "weekend_spend_lift_pct": 24.9,
+    "holiday_spend_lift_pct": 32.2,
+    "anomaly_count": 1438,
+    "anomaly_rate_pct": 1.5
+  },
+  "data_quality": {
+    "checked_at": "2026-12-01T12:24:50.408307+00:00",
+    "status": "PASS",
+    "passed_checks": 11,
+    "total_checks": 11,
+    "score_pct": 100.0,
+    "summary": {
+      "users_checked": 200,
+      "accounts_checked": 571,
+      "budgets_checked": 2400,
+      "transactions_checked": 99201,
+      "null_rate_pct": 0.0,
+      "duplicate_id_rate_pct": 0.0,
+      "orphan_fk_count": 0,
+      "earliest_date": "2025-06-01",
+      "latest_date": "2026-11-30",
+      "coverage_days": 547,
+      "freshness_lag_days": 0
+    },
+    "checks": [
+      {
+        "id": "dq_volume_threshold",
+        "name": "Minimum Dataset Volume",
+        "dimension": "Completeness",
+        "severity": "CRITICAL",
+        "passed": true,
+        "failed_rows": 0,
+        "total_rows": 99201,
+        "pass_rate_pct": 100.0,
+        "detail": "Observed 200 users and 99,201 transactions (min: 10 users, 100 txns)."
+      },
+      {
+        "id": "dq_null_critical_fields",
+        "name": "Zero Nulls in Critical Columns",
+        "dimension": "Completeness",
+        "severity": "CRITICAL",
+        "passed": true,
+        "failed_rows": 0,
+        "total_rows": 99201,
+        "pass_rate_pct": 100.0,
+        "detail": "All critical columns present with 0 null values."
+      },
+      {
+        "id": "dq_duplicate_tx_id",
+        "name": "Unique Transaction Primary Keys",
+        "dimension": "Uniqueness",
+        "severity": "CRITICAL",
+        "passed": true,
+        "failed_rows": 0,
+        "total_rows": 99201,
+        "pass_rate_pct": 100.0,
+        "detail": "Found 0 duplicate transaction IDs."
+      },
+      {
+        "id": "dq_duplicate_fingerprint",
+        "name": "Transaction Fingerprint Uniqueness",
+        "dimension": "Uniqueness",
+        "severity": "WARNING",
+        "passed": true,
+        "failed_rows": 0,
+        "total_rows": 99201,
+        "pass_rate_pct": 100.0,
+        "detail": "Found 0 rows sharing identical (user_id, timestamp, amount, category)."
+      },
+      {
+        "id": "dq_positive_amounts",
+        "name": "Strictly Positive Transaction Amounts",
+        "dimension": "Validity",
+        "severity": "CRITICAL",
+        "passed": true,
+        "failed_rows": 0,
+        "total_rows": 99201,
+        "pass_rate_pct": 100.0,
+        "detail": "Found 0 transactions with non-positive or invalid amount."
+      },
+      {
+        "id": "dq_no_future_timestamps",
+        "name": "No Future or Unparseable Timestamps",
+        "dimension": "Timeliness",
+        "severity": "CRITICAL",
+        "passed": true,
+        "failed_rows": 0,
+        "total_rows": 99201,
+        "pass_rate_pct": 100.0,
+        "detail": "Future timestamps: 0, unparseable timestamps: 0 (cutoff: 2026-12-01)."
+      },
+      {
+        "id": "dq_valid_category_enum",
+        "name": "Valid Category Taxonomy",
+        "dimension": "Validity",
+        "severity": "CRITICAL",
+        "passed": true,
+        "failed_rows": 0,
+        "total_rows": 99201,
+        "pass_rate_pct": 100.0,
+        "detail": "Found 0 rows outside the 14 approved categories."
+      },
+      {
+        "id": "dq_fx_normalization",
+        "name": "Currency Enum & VND FX Normalization",
+        "dimension": "Accuracy",
+        "severity": "CRITICAL",
+        "passed": true,
+        "failed_rows": 0,
+        "total_rows": 99201,
+        "pass_rate_pct": 100.0,
+        "detail": "Found 0 transactions with unsupported currency or VND conversion drift > 1%."
+      },
+      {
+        "id": "dq_ref_integrity_users",
+        "name": "Referential Integrity (user_id FK)",
+        "dimension": "Consistency",
+        "severity": "CRITICAL",
+        "passed": true,
+        "failed_rows": 0,
+        "total_rows": 102172,
+        "pass_rate_pct": 100.0,
+        "detail": "Orphan user_id rows — transactions: 0, accounts: 0, budgets: 0."
+      },
+      {
+        "id": "dq_ref_integrity_accounts",
+        "name": "Account Foreign Key & Ownership Match",
+        "dimension": "Consistency",
+        "severity": "CRITICAL",
+        "passed": true,
+        "failed_rows": 0,
+        "total_rows": 99201,
+        "pass_rate_pct": 100.0,
+        "detail": "Orphan account_id: 0, account owner mismatches: 0."
+      },
+      {
+        "id": "dq_date_freshness",
+        "name": "Temporal Coverage & Data Freshness",
+        "dimension": "Timeliness",
+        "severity": "WARNING",
+        "passed": true,
+        "failed_rows": 0,
+        "total_rows": 1,
+        "pass_rate_pct": 100.0,
+        "detail": "Span 2025-06-01 to 2026-11-30 (547 days); lag 0 days."
+      }
+    ]
+  },
+  "monthly_spending": [
+    {
+      "month": "2025-06",
+      "total_income": 4027978000.0,
+      "total_expense": 3014564518.0,
+      "net_cashflow": 1013413482.0,
+      "saving_rate_pct": 25.16,
+      "transaction_count": 3277,
+      "active_users": 108,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2025-07",
+      "total_income": 4803963820.0,
+      "total_expense": 3500311191.0,
+      "net_cashflow": 1303652629.0,
+      "saving_rate_pct": 27.14,
+      "transaction_count": 3847,
+      "active_users": 127,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2025-08",
+      "total_income": 5781982042.0,
+      "total_expense": 4165760057.0,
+      "net_cashflow": 1616221985.0,
+      "saving_rate_pct": 27.95,
+      "transaction_count": 4637,
+      "active_users": 150,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2025-09",
+      "total_income": 6481268128.0,
+      "total_expense": 4526848531.0,
+      "net_cashflow": 1954419597.0,
+      "saving_rate_pct": 30.15,
+      "transaction_count": 5209,
+      "active_users": 169,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2025-10",
+      "total_income": 7308642224.0,
+      "total_expense": 5302800180.0,
+      "net_cashflow": 2005842044.0,
+      "saving_rate_pct": 27.44,
+      "transaction_count": 5784,
+      "active_users": 187,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2025-11",
+      "total_income": 7520377388.0,
+      "total_expense": 6342915793.0,
+      "net_cashflow": 1177461595.0,
+      "saving_rate_pct": 15.66,
+      "transaction_count": 6778,
+      "active_users": 196,
+      "is_holiday_season": true
+    },
+    {
+      "month": "2025-12",
+      "total_income": 7679133882.0,
+      "total_expense": 6538858402.0,
+      "net_cashflow": 1140275480.0,
+      "saving_rate_pct": 14.85,
+      "transaction_count": 6820,
+      "active_users": 196,
+      "is_holiday_season": true
+    },
+    {
+      "month": "2026-01",
+      "total_income": 9746360174.0,
+      "total_expense": 6419241129.0,
+      "net_cashflow": 3327119045.0,
+      "saving_rate_pct": 34.14,
+      "transaction_count": 6629,
+      "active_users": 193,
+      "is_holiday_season": true
+    },
+    {
+      "month": "2026-02",
+      "total_income": 7382090164.0,
+      "total_expense": 6612234349.0,
+      "net_cashflow": 769855815.0,
+      "saving_rate_pct": 10.43,
+      "transaction_count": 6550,
+      "active_users": 191,
+      "is_holiday_season": true
+    },
+    {
+      "month": "2026-03",
+      "total_income": 7370917746.0,
+      "total_expense": 5482194997.0,
+      "net_cashflow": 1888722749.0,
+      "saving_rate_pct": 25.62,
+      "transaction_count": 5854,
+      "active_users": 189,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2026-04",
+      "total_income": 7268350286.0,
+      "total_expense": 5614863292.0,
+      "net_cashflow": 1653486994.0,
+      "saving_rate_pct": 22.75,
+      "transaction_count": 5678,
+      "active_users": 185,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2026-05",
+      "total_income": 7062542090.0,
+      "total_expense": 5236393173.0,
+      "net_cashflow": 1826148917.0,
+      "saving_rate_pct": 25.86,
+      "transaction_count": 5451,
+      "active_users": 180,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2026-06",
+      "total_income": 7004896526.0,
+      "total_expense": 5331590850.0,
+      "net_cashflow": 1673305676.0,
+      "saving_rate_pct": 23.89,
+      "transaction_count": 5479,
+      "active_users": 178,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2026-07",
+      "total_income": 7015822652.0,
+      "total_expense": 5058049422.0,
+      "net_cashflow": 1957773230.0,
+      "saving_rate_pct": 27.91,
+      "transaction_count": 5511,
+      "active_users": 177,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2026-08",
+      "total_income": 6981087904.0,
+      "total_expense": 5045616628.0,
+      "net_cashflow": 1935471276.0,
+      "saving_rate_pct": 27.72,
+      "transaction_count": 5339,
+      "active_users": 176,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2026-09",
+      "total_income": 7026361798.0,
+      "total_expense": 5015711876.0,
+      "net_cashflow": 2010649922.0,
+      "saving_rate_pct": 28.62,
+      "transaction_count": 5379,
+      "active_users": 175,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2026-10",
+      "total_income": 6867194110.0,
+      "total_expense": 5136437597.0,
+      "net_cashflow": 1730756513.0,
+      "saving_rate_pct": 25.2,
+      "transaction_count": 5331,
+      "active_users": 172,
+      "is_holiday_season": false
+    },
+    {
+      "month": "2026-11",
+      "total_income": 6708205808.0,
+      "total_expense": 5838076130.0,
+      "net_cashflow": 870129678.0,
+      "saving_rate_pct": 12.97,
+      "transaction_count": 5648,
+      "active_users": 166,
+      "is_holiday_season": true
+    }
+  ],
+  "category_breakdown": [
+    {
+      "category": "FOOD_DINING",
+      "label_vi": "Ăn uống & Nhà hàng",
+      "label_en": "Food & Dining",
+      "group": "LIFESTYLE",
+      "total_amount": 17415055505.0,
+      "tx_count": 25765,
+      "share_pct": 18.49,
+      "avg_amount": 675919.0,
+      "budget_amount": 12480600000.0,
+      "variance_pct": 39.54,
+      "status": "OVER_BUDGET"
+    },
+    {
+      "category": "HOUSING_RENT",
+      "label_vi": "Nhà ở & Tiền thuê",
+      "label_en": "Housing & Rent",
+      "group": "ESSENTIAL",
+      "total_amount": 17394048000.0,
+      "tx_count": 3115,
+      "share_pct": 18.47,
+      "avg_amount": 5583964.0,
+      "budget_amount": 17500350000.0,
+      "variance_pct": -0.61,
+      "status": "NEAR_LIMIT"
+    },
+    {
+      "category": "SHOPPING",
+      "label_vi": "Mua sắm & Thời trang",
+      "label_en": "Shopping",
+      "group": "LIFESTYLE",
+      "total_amount": 13240438373.0,
+      "tx_count": 8765,
+      "share_pct": 14.06,
+      "avg_amount": 1510603.0,
+      "budget_amount": 9517750000.0,
+      "variance_pct": 39.11,
+      "status": "OVER_BUDGET"
+    },
+    {
+      "category": "GROCERIES",
+      "label_vi": "Đi chợ & Siêu thị",
+      "label_en": "Groceries",
+      "group": "ESSENTIAL",
+      "total_amount": 10171159942.0,
+      "tx_count": 15561,
+      "share_pct": 10.8,
+      "avg_amount": 653632.0,
+      "budget_amount": 8625000000.0,
+      "variance_pct": 17.93,
+      "status": "OVER_BUDGET"
+    },
+    {
+      "category": "TRAVEL_FX",
+      "label_vi": "Du lịch & Ngoại tệ",
+      "label_en": "Travel & Cross-Border FX",
+      "group": "LIFESTYLE",
+      "total_amount": 7959882577.0,
+      "tx_count": 3329,
+      "share_pct": 8.45,
+      "avg_amount": 2391073.0,
+      "budget_amount": 8530850000.0,
+      "variance_pct": -6.69,
+      "status": "ON_TRACK"
+    },
+    {
+      "category": "ENTERTAINMENT",
+      "label_vi": "Giải trí & Sự kiện",
+      "label_en": "Entertainment",
+      "group": "LIFESTYLE",
+      "total_amount": 6835688538.0,
+      "tx_count": 7206,
+      "share_pct": 7.26,
+      "avg_amount": 948611.0,
+      "budget_amount": 4788050000.0,
+      "variance_pct": 42.77,
+      "status": "OVER_BUDGET"
+    },
+    {
+      "category": "INVESTMENT",
+      "label_vi": "Đầu tư & Tích lũy",
+      "label_en": "Investment",
+      "group": "GROWTH",
+      "total_amount": 6158593347.0,
+      "tx_count": 2229,
+      "share_pct": 6.54,
+      "avg_amount": 2762940.0,
+      "budget_amount": 8932750000.0,
+      "variance_pct": -31.06,
+      "status": "ON_TRACK"
+    },
+    {
+      "category": "TRANSPORT",
+      "label_vi": "Di chuyển & Xăng xe",
+      "label_en": "Transport",
+      "group": "ESSENTIAL",
+      "total_amount": 4880668368.0,
+      "tx_count": 15627,
+      "share_pct": 5.18,
+      "avg_amount": 312323.0,
+      "budget_amount": 3919000000.0,
+      "variance_pct": 24.54,
+      "status": "OVER_BUDGET"
+    },
+    {
+      "category": "UTILITIES",
+      "label_vi": "Điện nước & Internet",
+      "label_en": "Utilities",
+      "group": "ESSENTIAL",
+      "total_amount": 3563654000.0,
+      "tx_count": 3115,
+      "share_pct": 3.78,
+      "avg_amount": 1144030.0,
+      "budget_amount": 3524900000.0,
+      "variance_pct": 1.1,
+      "status": "NEAR_LIMIT"
+    },
+    {
+      "category": "EDUCATION",
+      "label_vi": "Giáo dục & Kỹ năng",
+      "label_en": "Education",
+      "group": "GROWTH",
+      "total_amount": 2454289085.0,
+      "tx_count": 2187,
+      "share_pct": 2.61,
+      "avg_amount": 1122217.0,
+      "budget_amount": 3882850000.0,
+      "variance_pct": -36.79,
+      "status": "ON_TRACK"
+    },
+    {
+      "category": "HEALTHCARE",
+      "label_vi": "Y tế & Sức khỏe",
+      "label_en": "Healthcare",
+      "group": "ESSENTIAL",
+      "total_amount": 2200651754.0,
+      "tx_count": 2631,
+      "share_pct": 2.34,
+      "avg_amount": 836432.0,
+      "budget_amount": 3096700000.0,
+      "variance_pct": -28.94,
+      "status": "ON_TRACK"
+    },
+    {
+      "category": "SUBSCRIPTION",
+      "label_vi": "Đăng ký định kỳ",
+      "label_en": "Subscriptions",
+      "group": "RECURRING",
+      "total_amount": 1908338626.0,
+      "tx_count": 6277,
+      "share_pct": 2.03,
+      "avg_amount": 304021.0,
+      "budget_amount": 1941700000.0,
+      "variance_pct": -1.72,
+      "status": "NEAR_LIMIT"
+    }
+  ],
+  "fx_breakdown": [
+    {
+      "currency": "VND",
+      "tx_count": 93254,
+      "volume_vnd": 203343483000.0,
+      "share_pct": 93.18
+    },
+    {
+      "currency": "USD",
+      "tx_count": 3474,
+      "volume_vnd": 7895059648.0,
+      "share_pct": 3.62
+    },
+    {
+      "currency": "EUR",
+      "tx_count": 1109,
+      "volume_vnd": 3059110725.0,
+      "share_pct": 1.4
+    },
+    {
+      "currency": "SGD",
+      "tx_count": 782,
+      "volume_vnd": 2317027356.0,
+      "share_pct": 1.06
+    },
+    {
+      "currency": "JPY",
+      "tx_count": 582,
+      "volume_vnd": 1604962128.0,
+      "share_pct": 0.74
+    }
+  ],
+  "cohort_retention": {
+    "cohorts": [
+      "2025-06",
+      "2025-07",
+      "2025-08",
+      "2025-09",
+      "2025-10",
+      "2025-11"
+    ],
+    "cohort_sizes": [
+      108,
+      19,
+      23,
+      19,
+      20,
+      11
+    ],
+    "months": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "matrix": [
+      [
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        98.1,
+        97.2
+      ],
+      [
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0
+      ],
+      [
+        100.0,
+        100.0,
+        100.0,
+        95.7,
+        95.7,
+        91.3
+      ],
+      [
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0
+      ],
+      [
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        95.0,
+        95.0
+      ],
+      [
+        100.0,
+        100.0,
+        100.0,
+        90.9,
+        81.8,
+        81.8
+      ]
+    ]
+  },
+  "recurring_summary": {
+    "recurring_tx_count": 12507,
+    "recurring_volume_vnd": 22866040626.0,
+    "recurring_share_of_expense_pct": 24.28,
+    "avg_recurring_per_user_month_vnd": 7340623.0
+  },
+  "anomalies": {
+    "summary": {
+      "total_evaluated_expense_tx": 95807,
+      "true_anomalies_in_dataset": 1276,
+      "total_flagged": 1438,
+      "high_risk_count": 548,
+      "anomaly_rate_pct": 1.5,
+      "precision": 0.733,
+      "recall": 0.826,
+      "f1": 0.7767,
+      "precision_at_50": 1.0,
+      "roc_auc": 0.9934
+    },
+    "model_comparison": [
+      {
+        "model": "Rule-Based (Z>3 / Late-Night)",
+        "type": "baseline",
+        "flagged_count": 3821,
+        "precision": 0.3319,
+        "recall": 0.9937,
+        "f1": 0.4975,
+        "precision_at_50": 1.0,
+        "roc_auc": 0.9995
+      },
+      {
+        "model": "Isolation Forest",
+        "type": "ml",
+        "flagged_count": 1438,
+        "precision": 0.733,
+        "recall": 0.826,
+        "f1": 0.7767,
+        "precision_at_50": 1.0,
+        "roc_auc": 0.9934
+      }
+    ],
+    "top_alerts": [
+      {
+        "transaction_id": "da5ea455-df63-b4e9-8d80-d237f8d690af",
+        "user_id": "nv360-user-00006",
+        "timestamp": "2025-09-10T02:18:48+00:00",
+        "category": "FOOD_DINING",
+        "category_label_vi": "Ăn uống & Nhà hàng",
+        "currency": "USD",
+        "amount_original": 472.44,
+        "amount_vnd": 11999976.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 27.7x mức trung vị nhóm Ăn uống & Nhà hàng); Phát sinh lúc nửa đêm (02:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 27.7x category median); Late-night activity (02:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "0c369f60-007f-e6c2-8f28-3f17f22d90cc",
+        "user_id": "nv360-user-00134",
+        "timestamp": "2026-10-04T03:17:07+00:00",
+        "category": "FOOD_DINING",
+        "category_label_vi": "Ăn uống & Nhà hàng",
+        "currency": "JPY",
+        "amount_original": 106487.0,
+        "amount_vnd": 17889816.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 40.54,
+        "reason_vi": "Số tiền vượt trội (Z-score 40.5σ, gấp 41.3x mức trung vị nhóm Ăn uống & Nhà hàng); Phát sinh lúc nửa đêm (03:00 UTC); Giao dịch ngoại tệ giá trị cao (JPY)",
+        "reason_en": "Extreme amount spike (Z-score 40.5σ, 41.3x category median); Late-night activity (03:00 UTC); High-value cross-border JPY charge"
+      },
+      {
+        "transaction_id": "1a8fbd18-bdf9-d2d5-14f3-fde29bb81b27",
+        "user_id": "nv360-user-00192",
+        "timestamp": "2026-04-02T01:08:50+00:00",
+        "category": "FOOD_DINING",
+        "category_label_vi": "Ăn uống & Nhà hàng",
+        "currency": "EUR",
+        "amount_original": 436.36,
+        "amount_vnd": 11999900.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 27.7x mức trung vị nhóm Ăn uống & Nhà hàng); Phát sinh lúc nửa đêm (01:00 UTC); Giao dịch ngoại tệ giá trị cao (EUR)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 27.7x category median); Late-night activity (01:00 UTC); High-value cross-border EUR charge"
+      },
+      {
+        "transaction_id": "b0b23362-645f-a126-f344-077b25655410",
+        "user_id": "nv360-user-00191",
+        "timestamp": "2025-10-22T03:53:26+00:00",
+        "category": "GROCERIES",
+        "category_label_vi": "Đi chợ & Siêu thị",
+        "currency": "EUR",
+        "amount_original": 436.36,
+        "amount_vnd": 11999900.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 24.6x mức trung vị nhóm Đi chợ & Siêu thị); Phát sinh lúc nửa đêm (03:00 UTC); Giao dịch ngoại tệ giá trị cao (EUR)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 24.6x category median); Late-night activity (03:00 UTC); High-value cross-border EUR charge"
+      },
+      {
+        "transaction_id": "dda5aa6f-2387-f2e0-9fc8-8027e792938c",
+        "user_id": "nv360-user-00051",
+        "timestamp": "2025-09-28T04:49:03+00:00",
+        "category": "FOOD_DINING",
+        "category_label_vi": "Ăn uống & Nhà hàng",
+        "currency": "USD",
+        "amount_original": 644.69,
+        "amount_vnd": 16375126.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 37.8x mức trung vị nhóm Ăn uống & Nhà hàng); Phát sinh lúc nửa đêm (04:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 37.8x category median); Late-night activity (04:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "a7323b34-d5ed-b05d-f80f-2303c08f1fcb",
+        "user_id": "nv360-user-00191",
+        "timestamp": "2026-08-01T16:52:37+00:00",
+        "category": "TRANSPORT",
+        "category_label_vi": "Di chuyển & Xăng xe",
+        "currency": "USD",
+        "amount_original": 472.44,
+        "amount_vnd": 11999976.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 53.1x mức trung vị nhóm Di chuyển & Xăng xe); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 53.1x category median); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "0fd8aad6-1738-c6cc-8056-0816b764807e",
+        "user_id": "nv360-user-00192",
+        "timestamp": "2025-10-10T21:08:47+00:00",
+        "category": "TRANSPORT",
+        "category_label_vi": "Di chuyển & Xăng xe",
+        "currency": "EUR",
+        "amount_original": 436.36,
+        "amount_vnd": 11999900.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 53.1x mức trung vị nhóm Di chuyển & Xăng xe); Giao dịch ngoại tệ giá trị cao (EUR)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 53.1x category median); High-value cross-border EUR charge"
+      },
+      {
+        "transaction_id": "b3fad60c-b4d9-0020-14aa-e0cff8bc707e",
+        "user_id": "nv360-user-00133",
+        "timestamp": "2026-08-08T01:06:24+00:00",
+        "category": "ENTERTAINMENT",
+        "category_label_vi": "Giải trí & Sự kiện",
+        "currency": "USD",
+        "amount_original": 1670.91,
+        "amount_vnd": 42441114.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 33.19,
+        "reason_vi": "Số tiền vượt trội (Z-score 33.2σ, gấp 91.3x mức trung vị nhóm Giải trí & Sự kiện); Phát sinh lúc nửa đêm (01:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 33.2σ, 91.3x category median); Late-night activity (01:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "a0c428aa-6a6b-b438-6f1e-18c33adabf87",
+        "user_id": "nv360-user-00054",
+        "timestamp": "2026-08-03T17:04:35+00:00",
+        "category": "TRANSPORT",
+        "category_label_vi": "Di chuyển & Xăng xe",
+        "currency": "EUR",
+        "amount_original": 436.36,
+        "amount_vnd": 11999900.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 53.1x mức trung vị nhóm Di chuyển & Xăng xe); Giao dịch ngoại tệ giá trị cao (EUR)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 53.1x category median); High-value cross-border EUR charge"
+      },
+      {
+        "transaction_id": "9eb35e42-f27b-b59c-0967-107546ec328d",
+        "user_id": "nv360-user-00015",
+        "timestamp": "2026-05-13T04:04:22+00:00",
+        "category": "TRANSPORT",
+        "category_label_vi": "Di chuyển & Xăng xe",
+        "currency": "USD",
+        "amount_original": 472.44,
+        "amount_vnd": 11999976.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 53.1x mức trung vị nhóm Di chuyển & Xăng xe); Phát sinh lúc nửa đêm (04:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 53.1x category median); Late-night activity (04:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "29846ce6-a1b2-c4b8-93fc-ebe9e16e3b1f",
+        "user_id": "nv360-user-00097",
+        "timestamp": "2025-10-11T02:35:49+00:00",
+        "category": "FOOD_DINING",
+        "category_label_vi": "Ăn uống & Nhà hàng",
+        "currency": "USD",
+        "amount_original": 472.44,
+        "amount_vnd": 11999976.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 27.7x mức trung vị nhóm Ăn uống & Nhà hàng); Phát sinh lúc nửa đêm (02:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 27.7x category median); Late-night activity (02:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "c3b1492b-dc65-af72-3aed-14c8a4fd9faa",
+        "user_id": "nv360-user-00085",
+        "timestamp": "2025-06-01T03:15:14+00:00",
+        "category": "FOOD_DINING",
+        "category_label_vi": "Ăn uống & Nhà hàng",
+        "currency": "USD",
+        "amount_original": 690.07,
+        "amount_vnd": 17527778.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 44.78,
+        "reason_vi": "Số tiền vượt trội (Z-score 44.8σ, gấp 40.5x mức trung vị nhóm Ăn uống & Nhà hàng); Phát sinh lúc nửa đêm (03:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 44.8σ, 40.5x category median); Late-night activity (03:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "7b6f9b63-0539-7175-4085-8b60aa01e668",
+        "user_id": "nv360-user-00014",
+        "timestamp": "2026-01-27T02:03:47+00:00",
+        "category": "TRANSPORT",
+        "category_label_vi": "Di chuyển & Xăng xe",
+        "currency": "USD",
+        "amount_original": 472.44,
+        "amount_vnd": 11999976.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 53.1x mức trung vị nhóm Di chuyển & Xăng xe); Phát sinh lúc nửa đêm (02:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 53.1x category median); Late-night activity (02:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "cacbf53b-d0cc-bb18-cc72-a676bcc78217",
+        "user_id": "nv360-user-00048",
+        "timestamp": "2026-03-16T04:49:26+00:00",
+        "category": "TRANSPORT",
+        "category_label_vi": "Di chuyển & Xăng xe",
+        "currency": "USD",
+        "amount_original": 472.44,
+        "amount_vnd": 11999976.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 53.1x mức trung vị nhóm Di chuyển & Xăng xe); Phát sinh lúc nửa đêm (04:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 53.1x category median); Late-night activity (04:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "75dc3154-edc6-0351-a20a-dab8d11790c8",
+        "user_id": "nv360-user-00095",
+        "timestamp": "2026-08-15T02:19:17+00:00",
+        "category": "TRANSPORT",
+        "category_label_vi": "Di chuyển & Xăng xe",
+        "currency": "USD",
+        "amount_original": 472.44,
+        "amount_vnd": 11999976.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 53.1x mức trung vị nhóm Di chuyển & Xăng xe); Phát sinh lúc nửa đêm (02:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 53.1x category median); Late-night activity (02:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "6d802d70-a6c2-4982-9d01-687daf9ba077",
+        "user_id": "nv360-user-00048",
+        "timestamp": "2026-07-12T19:01:56+00:00",
+        "category": "SHOPPING",
+        "category_label_vi": "Mua sắm & Thời trang",
+        "currency": "USD",
+        "amount_original": 3876.87,
+        "amount_vnd": 98472498.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 100.0x mức trung vị nhóm Mua sắm & Thời trang); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 100.0x category median); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "6d2c6068-fca9-42eb-1304-07c38cd57ba6",
+        "user_id": "nv360-user-00094",
+        "timestamp": "2026-11-04T02:00:48+00:00",
+        "category": "TRANSPORT",
+        "category_label_vi": "Di chuyển & Xăng xe",
+        "currency": "SGD",
+        "amount_original": 634.92,
+        "amount_vnd": 11999988.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 53.1x mức trung vị nhóm Di chuyển & Xăng xe); Phát sinh lúc nửa đêm (02:00 UTC); Giao dịch ngoại tệ giá trị cao (SGD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 53.1x category median); Late-night activity (02:00 UTC); High-value cross-border SGD charge"
+      },
+      {
+        "transaction_id": "1e1c9386-7c5b-7580-3d26-afe7c638fb40",
+        "user_id": "nv360-user-00188",
+        "timestamp": "2026-02-23T02:25:12+00:00",
+        "category": "TRANSPORT",
+        "category_label_vi": "Di chuyển & Xăng xe",
+        "currency": "USD",
+        "amount_original": 472.44,
+        "amount_vnd": 11999976.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 53.1x mức trung vị nhóm Di chuyển & Xăng xe); Phát sinh lúc nửa đêm (02:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 53.1x category median); Late-night activity (02:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "8f1634e2-ebb6-5b72-2f0b-1dc6ec0d2480",
+        "user_id": "nv360-user-00189",
+        "timestamp": "2026-09-01T04:20:39+00:00",
+        "category": "ENTERTAINMENT",
+        "category_label_vi": "Giải trí & Sự kiện",
+        "currency": "USD",
+        "amount_original": 928.81,
+        "amount_vnd": 23591774.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 34.94,
+        "reason_vi": "Số tiền vượt trội (Z-score 34.9σ, gấp 50.7x mức trung vị nhóm Giải trí & Sự kiện); Phát sinh lúc nửa đêm (04:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 34.9σ, 50.7x category median); Late-night activity (04:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "8fb9f8b3-9901-e22d-7aac-66d42b5c2fbf",
+        "user_id": "nv360-user-00011",
+        "timestamp": "2026-04-05T19:58:10+00:00",
+        "category": "TRAVEL_FX",
+        "category_label_vi": "Du lịch & Ngoại tệ",
+        "currency": "JPY",
+        "amount_original": 442015.0,
+        "amount_vnd": 74258520.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 32.09,
+        "reason_vi": "Số tiền vượt trội (Z-score 32.1σ, gấp 71.1x mức trung vị nhóm Du lịch & Ngoại tệ); Giao dịch ngoại tệ giá trị cao (JPY)",
+        "reason_en": "Extreme amount spike (Z-score 32.1σ, 71.1x category median); High-value cross-border JPY charge"
+      },
+      {
+        "transaction_id": "524e1c56-029b-c5ee-3e8d-e508c9d63afe",
+        "user_id": "nv360-user-00193",
+        "timestamp": "2026-10-13T02:43:57+00:00",
+        "category": "GROCERIES",
+        "category_label_vi": "Đi chợ & Siêu thị",
+        "currency": "EUR",
+        "amount_original": 436.36,
+        "amount_vnd": 11999900.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 46.1,
+        "reason_vi": "Số tiền vượt trội (Z-score 46.1σ, gấp 24.6x mức trung vị nhóm Đi chợ & Siêu thị); Phát sinh lúc nửa đêm (02:00 UTC); Giao dịch ngoại tệ giá trị cao (EUR)",
+        "reason_en": "Extreme amount spike (Z-score 46.1σ, 24.6x category median); Late-night activity (02:00 UTC); High-value cross-border EUR charge"
+      },
+      {
+        "transaction_id": "075e377e-5a41-06b4-22e9-79f1cf5efab2",
+        "user_id": "nv360-user-00129",
+        "timestamp": "2026-05-02T02:19:27+00:00",
+        "category": "SHOPPING",
+        "category_label_vi": "Mua sắm & Thời trang",
+        "currency": "USD",
+        "amount_original": 472.44,
+        "amount_vnd": 11999976.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 14.8x mức trung vị nhóm Mua sắm & Thời trang); Phát sinh lúc nửa đêm (02:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 14.8x category median); Late-night activity (02:00 UTC); High-value cross-border USD charge"
+      },
+      {
+        "transaction_id": "08ce39d7-4c87-9bd8-4421-a996c0ba8656",
+        "user_id": "nv360-user-00047",
+        "timestamp": "2026-04-14T01:37:49+00:00",
+        "category": "ENTERTAINMENT",
+        "category_label_vi": "Giải trí & Sự kiện",
+        "currency": "VND",
+        "amount_original": 28929000.0,
+        "amount_vnd": 28929000.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 62.2x mức trung vị nhóm Giải trí & Sự kiện); Phát sinh lúc nửa đêm (01:00 UTC)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 62.2x category median); Late-night activity (01:00 UTC)"
+      },
+      {
+        "transaction_id": "62acf9c7-93a2-69b7-c92e-6ccf18daec29",
+        "user_id": "nv360-user-00018",
+        "timestamp": "2025-11-08T01:23:54+00:00",
+        "category": "FOOD_DINING",
+        "category_label_vi": "Ăn uống & Nhà hàng",
+        "currency": "SGD",
+        "amount_original": 634.92,
+        "amount_vnd": 11999988.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 27.7x mức trung vị nhóm Ăn uống & Nhà hàng); Phát sinh lúc nửa đêm (01:00 UTC); Giao dịch ngoại tệ giá trị cao (SGD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 27.7x category median); Late-night activity (01:00 UTC); High-value cross-border SGD charge"
+      },
+      {
+        "transaction_id": "932d6284-5597-e042-f9ff-d2d4f4ca5f51",
+        "user_id": "nv360-user-00128",
+        "timestamp": "2026-03-29T02:26:28+00:00",
+        "category": "FOOD_DINING",
+        "category_label_vi": "Ăn uống & Nhà hàng",
+        "currency": "USD",
+        "amount_original": 472.44,
+        "amount_vnd": 11999976.0,
+        "risk_score": 100.0,
+        "severity": "HIGH",
+        "zscore": 50.0,
+        "reason_vi": "Số tiền vượt trội (Z-score 50.0σ, gấp 27.7x mức trung vị nhóm Ăn uống & Nhà hàng); Phát sinh lúc nửa đêm (02:00 UTC); Giao dịch ngoại tệ giá trị cao (USD)",
+        "reason_en": "Extreme amount spike (Z-score 50.0σ, 27.7x category median); Late-night activity (02:00 UTC); High-value cross-border USD charge"
+      }
+    ]
+  },
+  "forecast": {
+    "horizon_months": 3,
+    "best_model": "Ridge Regression",
+    "mae_improvement_vs_naive_pct": 25.37,
+    "train_period": "2025-06 to 2026-07",
+    "test_period": "2026-08 to 2026-11",
+    "train_rows": 1826,
+    "test_rows": 689,
+    "model_comparison": [
+      {
+        "model": "Last-Month Naive",
+        "type": "baseline",
+        "mae_vnd": 7640414.0,
+        "rmse_vnd": 13931557.0,
+        "mape_pct": 23.01,
+        "r2": 0.3767
+      },
+      {
+        "model": "3-Month Moving Average",
+        "type": "baseline",
+        "mae_vnd": 6560430.0,
+        "rmse_vnd": 11813535.0,
+        "mape_pct": 19.58,
+        "r2": 0.5518
+      },
+      {
+        "model": "Ridge Regression",
+        "type": "ml",
+        "mae_vnd": 5701825.0,
+        "rmse_vnd": 10637260.0,
+        "mape_pct": 17.94,
+        "r2": 0.6366
+      },
+      {
+        "model": "Random Forest",
+        "type": "ml",
+        "mae_vnd": 5762440.0,
+        "rmse_vnd": 10665559.0,
+        "mape_pct": 17.89,
+        "r2": 0.6347
+      },
+      {
+        "model": "Gradient Boosting",
+        "type": "ml",
+        "mae_vnd": 5779157.0,
+        "rmse_vnd": 10854121.0,
+        "mape_pct": 17.64,
+        "r2": 0.6216
+      }
+    ],
+    "feature_importance": [
+      {
+        "feature": "lag_1m_expense",
+        "importance_pct": 15.84
+      },
+      {
+        "feature": "lag_2m_expense",
+        "importance_pct": 14.78
+      },
+      {
+        "feature": "rolling_3m_mean_expense",
+        "importance_pct": 14.26
+      },
+      {
+        "feature": "user_income_monthly",
+        "importance_pct": 11.52
+      },
+      {
+        "feature": "rolling_3m_std_expense",
+        "importance_pct": 11.06
+      },
+      {
+        "feature": "is_holiday_month",
+        "importance_pct": 10.55
+      },
+      {
+        "feature": "lag_3m_expense",
+        "importance_pct": 8.31
+      },
+      {
+        "feature": "lag_1m_income",
+        "importance_pct": 5.46
+      },
+      {
+        "feature": "month_sin",
+        "importance_pct": 2.97
+      },
+      {
+        "feature": "month_cos",
+        "importance_pct": 2.51
+      }
+    ],
+    "history_and_forecast": [
+      {
+        "month": "2025-06",
+        "actual_expense": 3014564518.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2025-07",
+        "actual_expense": 3500311191.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2025-08",
+        "actual_expense": 4165760057.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2025-09",
+        "actual_expense": 4526848531.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2025-10",
+        "actual_expense": 5302800180.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2025-11",
+        "actual_expense": 6342915793.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": true
+      },
+      {
+        "month": "2025-12",
+        "actual_expense": 6538858402.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": true
+      },
+      {
+        "month": "2026-01",
+        "actual_expense": 6419241129.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": true
+      },
+      {
+        "month": "2026-02",
+        "actual_expense": 6612234349.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": true
+      },
+      {
+        "month": "2026-03",
+        "actual_expense": 5482194997.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2026-04",
+        "actual_expense": 5614863292.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2026-05",
+        "actual_expense": 5236393173.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2026-06",
+        "actual_expense": 5331590850.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2026-07",
+        "actual_expense": 5058049422.0,
+        "predicted_expense": null,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2026-08",
+        "actual_expense": 5045616628.0,
+        "predicted_expense": 5178311263.0,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2026-09",
+        "actual_expense": 5015711876.0,
+        "predicted_expense": 5086349182.0,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2026-10",
+        "actual_expense": 5136437597.0,
+        "predicted_expense": 4849250244.0,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": false
+      },
+      {
+        "month": "2026-11",
+        "actual_expense": 5838076130.0,
+        "predicted_expense": 5498327267.0,
+        "lower_bound": null,
+        "upper_bound": null,
+        "is_forecast": false,
+        "is_holiday_season": true
+      },
+      {
+        "month": "2026-12",
+        "actual_expense": null,
+        "predicted_expense": 5540750035.0,
+        "lower_bound": 5187655513.0,
+        "upper_bound": 5893844556.0,
+        "is_forecast": true,
+        "is_holiday_season": true
+      },
+      {
+        "month": "2027-01",
+        "actual_expense": null,
+        "predicted_expense": 5741004022.0,
+        "lower_bound": 5283683926.0,
+        "upper_bound": 6198324118.0,
+        "is_forecast": true,
+        "is_holiday_season": true
+      },
+      {
+        "month": "2027-02",
+        "actual_expense": null,
+        "predicted_expense": 6043683768.0,
+        "lower_bound": 5465966415.0,
+        "upper_bound": 6621401122.0,
+        "is_forecast": true,
+        "is_holiday_season": true
+      }
+    ]
+  },
+  "user_segments": {
+    "algorithm": "K-Means (StandardScaler)",
+    "k": 4,
+    "silhouette_score": 0.4743,
+    "k_evaluation": [
+      {
+        "k": 3,
+        "silhouette_score": 0.5182
+      },
+      {
+        "k": 4,
+        "silhouette_score": 0.4743
+      },
+      {
+        "k": 5,
+        "silhouette_score": 0.4397
+      }
+    ],
+    "segments": [
+      {
+        "cluster_id": 2,
+        "persona_code": "GLOBAL_PROFESSIONAL",
+        "name_vi": "Khách hàng toàn cầu đa tiền tệ",
+        "name_en": "Global Multi-Currency Professionals",
+        "badge_color": "#6366f1",
+        "user_count": 37,
+        "share_pct": 18.5,
+        "avg_income_vnd": 77410950.0,
+        "avg_expense_vnd": 53302012.0,
+        "next_month_forecast_avg_vnd": 56217914.0,
+        "avg_saving_rate_pct": 31.0,
+        "budget_violation_rate_pct": 29.0,
+        "fx_share_pct": 23.4,
+        "fx_volume_share_pct": 31.6,
+        "avg_tx_frequency": 33.3,
+        "description_vi": "Thu nhập cao nhất hệ thống, giao dịch ngoại tệ USD/EUR/SGD/JPY thường xuyên trên mạng lưới 3 ngân hàng.",
+        "recommendation_vi": "Mở rộng thẻ Multi-Currency 0% phí chuyển đổi FX, tỷ giá ưu đãi NeoViet Premier và bảo hiểm du lịch toàn cầu.",
+        "recommendation_en": "Offer zero-markup Multi-Currency FX cards, preferential FX lock-in rates, and Premier cross-border perks."
+      },
+      {
+        "cluster_id": 0,
+        "persona_code": "DISCIPLINED_SAVER",
+        "name_vi": "Người tiết kiệm kỷ luật",
+        "name_en": "Disciplined Savers",
+        "badge_color": "#10b981",
+        "user_count": 58,
+        "share_pct": 29.0,
+        "avg_income_vnd": 39287677.0,
+        "avg_expense_vnd": 21906815.0,
+        "next_month_forecast_avg_vnd": 26857210.0,
+        "avg_saving_rate_pct": 44.1,
+        "budget_violation_rate_pct": 12.3,
+        "fx_share_pct": 1.4,
+        "fx_volume_share_pct": 5.6,
+        "avg_tx_frequency": 32.0,
+        "description_vi": "Thu nhập ổn định, duy trì tỷ lệ tiết kiệm cao và hiếm khi vượt ngân sách tháng.",
+        "recommendation_vi": "Đề xuất gói Tiết kiệm Tự động lãi suất bậc thang, Chứng chỉ quỹ ETF và tính năng Auto-Invest định kỳ.",
+        "recommendation_en": "Cross-sell tiered automated savings, low-cost ETF portfolios, and recurring wealth-building rules."
+      },
+      {
+        "cluster_id": 3,
+        "persona_code": "LIFESTYLE_SPENDER",
+        "name_vi": "Chi tiêu phong cách sống",
+        "name_en": "Lifestyle Spenders",
+        "badge_color": "#f59e0b",
+        "user_count": 57,
+        "share_pct": 28.5,
+        "avg_income_vnd": 36331254.0,
+        "avg_expense_vnd": 34574593.0,
+        "next_month_forecast_avg_vnd": 35350158.0,
+        "avg_saving_rate_pct": 4.7,
+        "budget_violation_rate_pct": 93.5,
+        "fx_share_pct": 3.0,
+        "fx_volume_share_pct": 6.4,
+        "avg_tx_frequency": 31.7,
+        "description_vi": "Chi mạnh cho Ăn uống, Mua sắm, Giải trí — đặc biệt tăng đột biến vào cuối tuần và mùa lễ hội.",
+        "recommendation_vi": "Kích hoạt cảnh báo ngân sách thông minh cuối tuần, thẻ hoàn tiền Dining/Shopping và mục tiêu tiết kiệm gamified.",
+        "recommendation_en": "Trigger smart weekend budget nudges, cashback dining/retail cards, and round-up savings goals."
+      },
+      {
+        "cluster_id": 1,
+        "persona_code": "BUDGET_STRAINED",
+        "name_vi": "Rủi ro vượt ngân sách",
+        "name_en": "Budget-Strained",
+        "badge_color": "#ef4444",
+        "user_count": 48,
+        "share_pct": 24.0,
+        "avg_income_vnd": 15890120.0,
+        "avg_expense_vnd": 17565293.0,
+        "next_month_forecast_avg_vnd": 19381933.0,
+        "avg_saving_rate_pct": -10.6,
+        "budget_violation_rate_pct": 91.7,
+        "fx_share_pct": 1.3,
+        "fx_volume_share_pct": 7.2,
+        "avg_tx_frequency": 30.8,
+        "description_vi": "Chi tiêu sát hoặc vượt thu nhập hàng tháng, tỷ lệ vi phạm ngân sách cao, cần hỗ trợ kiểm soát dòng tiền.",
+        "recommendation_vi": "Cung cấp cố vấn dòng tiền AI, giới hạn chi tiêu mềm theo danh mục thiết yếu và quỹ dự phòng khẩn cấp vi mô.",
+        "recommendation_en": "Provide AI cashflow coaching, soft category spending caps, and micro-emergency fund builders."
+      }
+    ]
+  },
+  "business_insights": [
+    {
+      "id": "insight-category-concentration",
+      "category": "Spending & Budget",
+      "title": "Ăn uống & Nhà hàng dẫn đầu cơ cấu chi tiêu toàn hệ thống",
+      "metric_highlight": "18.49% tổng chi tiêu (17.42 tỷ VND)",
+      "finding": "Danh mục Ăn uống & Nhà hàng (FOOD_DINING) chiếm 18.49% tổng chi tiêu, trong khi 55.5% người dùng thường xuyên vượt hạn mức ngân sách (5 danh mục có chi tiêu thực tế vượt kế hoạch).",
+      "recommendation": "Triển khai cảnh báo ngưỡng 80% ngân sách theo thời gian thực và gợi ý tự động phân bổ lại hạn mức đầu tháng."
+    },
+    {
+      "id": "insight-seasonality-weekend",
+      "category": "Behavioral Analytics",
+      "title": "Hiệu ứng tăng chi cuối tuần và cao điểm Lễ/Tết rõ rệt",
+      "metric_highlight": "+32.2% mùa Lễ/Tết | +24.9% cuối tuần",
+      "finding": "Chi tiêu bình quân các tháng cao điểm (Tháng 1–2, 11–12) tăng 32.2% so với các tháng thường; chi tiêu bình quân ngày cuối tuần cao hơn 24.9% so với ngày thường.",
+      "recommendation": "Thiết kế quỹ tích lũy theo mùa (Tet/Holiday Smart Pocket) tự động trích 5% thu nhập từ tháng 9 và ưu đãi hoàn tiền cuối tuần."
+    },
+    {
+      "id": "insight-fx-neobank",
+      "category": "Multi-Currency Growth",
+      "title": "Nhóm khách hàng toàn cầu thúc đẩy thanh khoản đa tiền tệ",
+      "metric_highlight": "6.82% tổng khối lượng FX | USD dẫn đầu (3.62%)",
+      "finding": "Nhóm Khách hàng toàn cầu đa tiền tệ chỉ chiếm 18.5% tập khách hàng nhưng tạo ra tỷ lệ giao dịch ngoại tệ 23.4% với thu nhập trung bình 77.4 triệu VND/tháng.",
+      "recommendation": "Ra mắt gói NeoViet Premier Multi-Currency miễn phí chuyển đổi FX tới 100 triệu VND/tháng và tính năng khóa tỷ giá tự động."
+    },
+    {
+      "id": "insight-segment-risk",
+      "category": "Customer Segmentation",
+      "title": "Phân khúc rủi ro ngân sách cần công cụ kiểm soát dòng tiền sớm",
+      "metric_highlight": "24.0% user | Tỷ lệ tiết kiệm -10.6%",
+      "finding": "Phân cụm K-Means (Silhouette = 0.4743) phát hiện 48 người dùng (24.0%) có tỷ lệ vi phạm ngân sách 91.7%. Tỷ lệ giữ chân trung bình toàn hệ thống ở tháng thứ 5 đạt 94.2%.",
+      "recommendation": "Tích hợp AI Cashflow Coach chủ động đề xuất cắt giảm chi tiêu không thiết yếu và mục tiêu quỹ dự phòng vi mô."
+    },
+    {
+      "id": "insight-forecast-outlook",
+      "category": "Predictive Analytics",
+      "title": "Mô hình Ridge Regression dự báo chi tiêu 3 tháng tới vượt trội baseline",
+      "metric_highlight": "MAPE 17.94% | R² = 0.6366 | Giảm 25.37% MAE",
+      "finding": "Trên tập kiểm thử thời gian 4 tháng gần nhất (không rò rỉ tương lai), Ridge Regression giảm 25.37% sai số MAE so với Last-Month Naive. Tổng chi tiêu dự báo 3 tháng tới đạt 17.33 tỷ VND.",
+      "recommendation": "Sử dụng dự báo chi tiêu cá nhân hóa để cảnh báo sớm thiếu hụt số dư trước kỳ thanh toán hóa đơn định kỳ."
+    },
+    {
+      "id": "insight-anomaly-risk",
+      "category": "Risk & Fraud Shield",
+      "title": "Isolation Forest phát hiện chính xác giao dịch chi tiêu bất thường",
+      "metric_highlight": "F1 = 0.777 | P@50 = 100% | ROC-AUC = 0.993",
+      "finding": "Hệ thống đánh dấu 1,438 giao dịch nghi ngờ (1.5% giao dịch chi tiêu), trong đó 548 cảnh báo mức độ cao (đột biến số tiền, giao dịch 01:00–04:00 sáng hoặc ngoại tệ bất thường).",
+      "recommendation": "Kích hoạt xác thực sinh trắc học 2 lớp (step-up 2FA) cho các giao dịch có Risk Score >= 82/100."
+    }
+  ],
+  "external_benchmarks": {
+    "available": true,
+    "datasets": [
+      {
+        "name": "ECB Historical Daily FX Rates (Frankfurter API)",
+        "file": "data/external/ecb_fx_rates_daily.csv",
+        "rows": 746,
+        "license": "Public Domain / ECB Reference Rates (No API Key)",
+        "size_kb": 49.1
+      },
+      {
+        "name": "UCI Retail Bank Marketing Dataset (Full)",
+        "file": "data/external/uci_bank_marketing_full.csv",
+        "rows": 41188,
+        "license": "CC BY 4.0 (Moro et al., UCI ML Repository)",
+        "size_kb": 5657.9
+      },
+      {
+        "name": "Personal Finance Purchases Log (Apress Open Dataset)",
+        "file": "data/external/apress_personal_purchases.csv",
+        "rows": 83,
+        "license": "Open GitHub Educational Dataset",
+        "size_kb": 1.4
+      }
+    ],
+    "ecb_fx": {
+      "base_currency": "USD",
+      "date_range": {
+        "start": "2023-12-29",
+        "end": "2026-11-30"
+      },
+      "trading_days": 746,
+      "currencies": [
+        {
+          "currency": "EUR",
+          "latest_rate": 0.9179,
+          "min_rate": 0.8351,
+          "max_rate": 0.9806,
+          "pct_change_period": 1.43,
+          "annualized_volatility_pct": 6.61
+        },
+        {
+          "currency": "GBP",
+          "latest_rate": 0.7664,
+          "min_rate": 0.7238,
+          "max_rate": 0.8253,
+          "pct_change_period": -2.55,
+          "annualized_volatility_pct": 6.64
+        },
+        {
+          "currency": "JPY",
+          "latest_rate": 159.64,
+          "min_rate": 139.91,
+          "max_rate": 163.91,
+          "pct_change_period": 12.84,
+          "annualized_volatility_pct": 9.52
+        },
+        {
+          "currency": "SGD",
+          "latest_rate": 1.2916,
+          "min_rate": 1.2617,
+          "max_rate": 1.3738,
+          "pct_change_period": -2.19,
+          "annualized_volatility_pct": 4.17
+        },
+        {
+          "currency": "AUD",
+          "latest_rate": 1.5127,
+          "min_rate": 1.378,
+          "max_rate": 1.6651,
+          "pct_change_period": 2.78,
+          "annualized_volatility_pct": 8.73
+        }
+      ],
+      "monthly_rates": [
+        {
+          "month": "2025-12",
+          "EUR": 0.8541,
+          "GBP": 0.7473,
+          "JPY": 155.8643,
+          "SGD": 1.2913
+        },
+        {
+          "month": "2026-01",
+          "EUR": 0.852,
+          "GBP": 0.7398,
+          "JPY": 156.7176,
+          "SGD": 1.2802
+        },
+        {
+          "month": "2026-02",
+          "EUR": 0.8458,
+          "GBP": 0.7361,
+          "JPY": 155.155,
+          "SGD": 1.2669
+        },
+        {
+          "month": "2026-03",
+          "EUR": 0.8652,
+          "GBP": 0.7495,
+          "JPY": 158.6755,
+          "SGD": 1.2796
+        },
+        {
+          "month": "2026-04",
+          "EUR": 0.8543,
+          "GBP": 0.7426,
+          "JPY": 159.0635,
+          "SGD": 1.2756
+        },
+        {
+          "month": "2026-05",
+          "EUR": 0.8567,
+          "GBP": 0.7416,
+          "JPY": 158.239,
+          "SGD": 1.2757
+        },
+        {
+          "month": "2026-06",
+          "EUR": 0.8683,
+          "GBP": 0.7499,
+          "JPY": 160.725,
+          "SGD": 1.2879
+        },
+        {
+          "month": "2026-07",
+          "EUR": 0.8759,
+          "GBP": 0.7479,
+          "JPY": 162.5057,
+          "SGD": 1.2916
+        },
+        {
+          "month": "2026-08",
+          "EUR": 0.8626,
+          "GBP": 0.7384,
+          "JPY": 158.8014,
+          "SGD": 1.2763
+        },
+        {
+          "month": "2026-09",
+          "EUR": 0.8686,
+          "GBP": 0.7454,
+          "JPY": 156.3886,
+          "SGD": 1.2726
+        },
+        {
+          "month": "2026-10",
+          "EUR": 0.8927,
+          "GBP": 0.7524,
+          "JPY": 157.9336,
+          "SGD": 1.28
+        },
+        {
+          "month": "2026-11",
+          "EUR": 0.904,
+          "GBP": 0.7551,
+          "JPY": 159.0057,
+          "SGD": 1.2858
+        }
+      ]
+    },
+    "uci_bank_marketing": {
+      "total_customers": 41188,
+      "subscribed_count": 4640,
+      "conversion_rate_pct": 11.27,
+      "by_contact_channel": [
+        {
+          "channel": "cellular",
+          "count": 26144,
+          "conversion_rate_pct": 14.74
+        },
+        {
+          "channel": "telephone",
+          "count": 15044,
+          "conversion_rate_pct": 5.23
+        }
+      ],
+      "top_converting_jobs": [
+        {
+          "job": "student",
+          "count": 875,
+          "conversion_rate_pct": 31.43
+        },
+        {
+          "job": "retired",
+          "count": 1720,
+          "conversion_rate_pct": 25.23
+        },
+        {
+          "job": "unemployed",
+          "count": 1014,
+          "conversion_rate_pct": 14.2
+        },
+        {
+          "job": "admin.",
+          "count": 10422,
+          "conversion_rate_pct": 12.97
+        },
+        {
+          "job": "management",
+          "count": 2924,
+          "conversion_rate_pct": 11.22
+        },
+        {
+          "job": "technician",
+          "count": 6743,
+          "conversion_rate_pct": 10.83
+        }
+      ],
+      "loan_profile": {
+        "with_housing_loan_pct": 52.38,
+        "with_personal_loan_pct": 15.17,
+        "housing_conversion_pct": 11.62,
+        "personal_loan_conversion_pct": 10.93
+      }
+    }
+  }
+}
