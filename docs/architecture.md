@@ -42,7 +42,7 @@ The upgraded architecture solves this across three layers:
 3. **Layer 3 — Frontend Resilience & 1-Click Recruiter Experience**
    - `utils/api-adapter.js` parses all responses via `safeParseResponse()` (reading `.text()` first with safe JSON parsing) and enforces an `8000ms` `AbortController` timeout.
    - `utils/toast.js` replaces blocking `alert()` calls with non-blocking dark-theme toast notifications.
-   - `pages/LoginPage.js` surfaces live system status and provides a 1-click **"Vào nhanh chế độ Demo (Cho Nhà Tuyển Dụng / CV)"** entry button that works even offline or during a Supabase cold-wake.
+   - `pages/LoginPage.js` surfaces live system status and provides a 1-click **"Vào nhanh chế độ Demo"** entry button that works even offline or during a Supabase cold-wake.
 
 ## 3. Data Engineering & ML Pipeline Architecture
 

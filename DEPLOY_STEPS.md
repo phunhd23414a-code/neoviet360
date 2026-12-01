@@ -22,7 +22,7 @@ Supabase gói Free sẽ tự động **pause project sau ~7 ngày không có tru
    - Khi có 2 biến này, cả `/api/system/wake`, `/api/health?wake=true` và GitHub Actions sẽ tự động gọi `POST https://api.supabase.com/v1/projects/{ref}/restore`.
 3. **Zero-Downtime Demo Fallback (Không bao giờ treo 504 hay hiện popup lỗi)**:
    - Backend giới hạn timeout kiểm tra DB trong **2.5 giây**; nếu Supabase đang ngủ hoặc đang khởi động lại (~60s), hệ thống lập tức trả chế độ **Demo Mode** mượt mà và kích hoạt đánh thức nền.
-   - Trang đăng nhập có sẵn nút **"Vào nhanh chế độ Demo (Cho Nhà Tuyển Dụng / CV)"** giúp nhà tuyển dụng mở link là trải nghiệm được ngay toàn bộ app và **Executive BI / DA / DE Hub**.
+   - Trang đăng nhập có sẵn nút **"Vào nhanh chế độ Demo"** giúp nhà tuyển dụng mở link là trải nghiệm được ngay toàn bộ app và **Executive BI / DA / DE Hub**.
 
 ---
 
