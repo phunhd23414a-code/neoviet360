@@ -21,3 +21,7 @@ agents/
 gsd-core/
 gsd-file-manifest.json
 gsd-install-state.json
+# Vercel CLI link + pulled env files (never commit)
+.vercel
+.env*
+!.env.example

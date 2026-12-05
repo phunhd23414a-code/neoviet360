@@ -2,6 +2,7 @@ const jwt = require("jsonwebtoken");
 const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
+const { getJwtSecret, JWT_ALGORITHM } = require("../config/jwt");
 const { DEMO_USER, checkDbAvailability } = require("../utils/dbHealth");
 
 const buildMockUserFromPayload = (payload = {}) => ({
@@ -24,7 +25,8 @@ const authGuard = asyncHandler(async (req, res, next) => {
 
   if (!token) throw httpError(401, "Missing bearer token");
 
-  const payload = jwt.verify(token, process.env.JWT_SECRET || "dev-only-secret-change-me");
+  // Pin the algorithm so a token cannot pick its own (e.g. "none" or an asymmetric confusion attack).
+  const payload = jwt.verify(token, getJwtSecret(), { algorithms: [JWT_ALGORITHM] });
 
   if (payload.mock === true) {
     const mockUser = buildMockUserFromPayload(payload);

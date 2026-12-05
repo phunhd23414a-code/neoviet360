@@ -5,6 +5,7 @@ const { OAuth2Client } = require("google-auth-library");
 const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
+const { getJwtSecret, JWT_ALGORITHM } = require("../config/jwt");
 const {
   DEMO_USERS,
   DEMO_PASSWORDS,
@@ -21,8 +22,8 @@ const signToken = (user, { mock = false } = {}) =>
       fullName: user.fullName || user.name,
       ...(mock ? { mock: true } : {})
     },
-    process.env.JWT_SECRET || "dev-only-secret-change-me",
-    { expiresIn: process.env.JWT_EXPIRES_IN || (mock ? "24h" : "7d") }
+    getJwtSecret(),
+    { algorithm: JWT_ALGORITHM, expiresIn: process.env.JWT_EXPIRES_IN || (mock ? "24h" : "7d") }
   );
 
 const publicUser = (user) => ({
