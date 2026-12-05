@@ -13,7 +13,7 @@
 #### B. Chạy Migration trên Production
 ```bash
 # Đặt DATABASE_URL tạm thời (production database)
-export DATABASE_URL="postgresql://postgres:[PASSWORD]@db.[PROJECT-REF].supabase.co:5432/postgres"
+export DATABASE_URL="postgresql://postgres:<YOUR-DB-PASSWORD>@db.[PROJECT-REF].supabase.co:5432/postgres"
 
 # Chạy migration
 npx prisma migrate deploy
@@ -52,7 +52,7 @@ vercel
 2. Thêm các biến:
 
 ```
-DATABASE_URL = postgresql://postgres:[PASSWORD]@db.[PROJECT-REF].supabase.co:5432/postgres
+DATABASE_URL = postgresql://postgres:<YOUR-DB-PASSWORD>@db.[PROJECT-REF].supabase.co:5432/postgres
 JWT_SECRET = [tạo chuỗi ngẫu nhiên 32+ ký tự: openssl rand -hex 32]
 JWT_EXPIRES_IN = 7d
 
