@@ -6,8 +6,6 @@
  */
 
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { generateText, Output } from "ai";
 import { z } from "zod";
 import {
   AI_BUDGETS,
@@ -24,6 +22,7 @@ import { inspectPrompt } from "../guardrails/injectionGuard";
 import { redactObject, redactText } from "../guardrails/piiRedactor";
 import { logAiEvent, newRequestId } from "../observability/logger";
 import { KbCitation, searchBankingKb, SearchKbOptions } from "../rag/pgvectorRetriever";
+import { loadGoogleAiProvider, loadVercelAiSdk } from "../sdkLoader";
 
 export const TriageReportSchema = z.object({
   risk_level: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]),
@@ -109,10 +108,14 @@ Rules:
 5. Answer in Vietnamese if the user question is in Vietnamese (or by default for NeoViet 360), otherwise match English.`;
 
 function createGeminiTriageSynthesizer(apiKey: string, preferredModel?: string): TriageSynthesizerFn {
-  const google = createGoogleGenerativeAI({ apiKey });
   const candidates = getGeminiModelChain(preferredModel);
 
   return async ({ prompt, deadlineMs }) => {
+    const [{ generateText, Output }, { createGoogleGenerativeAI }] = await Promise.all([
+      loadVercelAiSdk(),
+      loadGoogleAiProvider(),
+    ]);
+    const google = createGoogleGenerativeAI({ apiKey });
     let lastErr: unknown = new Error("No Gemini model available.");
     for (const modelName of candidates) {
       const remaining = deadlineMs - Date.now();

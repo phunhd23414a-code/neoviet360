@@ -10,8 +10,6 @@
  */
 
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { generateText, Output } from "ai";
 import { z } from "zod";
 import {
   AI_BUDGETS,
@@ -22,6 +20,7 @@ import {
 import { inspectPrompt } from "../guardrails/injectionGuard";
 import { redactText } from "../guardrails/piiRedactor";
 import { logAiEvent, newRequestId } from "../observability/logger";
+import { loadGoogleAiProvider, loadVercelAiSdk } from "../sdkLoader";
 import { formatSchemaForPrompt } from "./schemaCatalog";
 import { validateAndHardenSql } from "./sqlValidator";
 
@@ -108,10 +107,14 @@ Rules:
 ${formatSchemaForPrompt()}`;
 
 function createGeminiSqlGenerator(apiKey: string, preferredModel?: string): SqlGeneratorFn {
-  const google = createGoogleGenerativeAI({ apiKey });
   const candidates = getGeminiModelChain(preferredModel);
 
   return async ({ question, previousSql, errorFeedback, deadlineMs }) => {
+    const [{ generateText, Output }, { createGoogleGenerativeAI }] = await Promise.all([
+      loadVercelAiSdk(),
+      loadGoogleAiProvider(),
+    ]);
+    const google = createGoogleGenerativeAI({ apiKey });
     const prompt = errorFeedback
       ? `User question: ${question}\n\nYour previous SQL failed validation or PostgreSQL execution:\n${previousSql || ""}\n\nError:\n${errorFeedback}\n\nFix the SQL query strictly following the analytics.* schema.`
       : `User question: ${question}`;

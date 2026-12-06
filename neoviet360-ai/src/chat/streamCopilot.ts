@@ -10,8 +10,6 @@
  *   - `done`: final metadata (latency, tokens, model, cache_hit)
  */
 
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { stepCountIs, streamText, tool } from "ai";
 import { z } from "zod";
 import {
   defaultHitlStore,
@@ -28,6 +26,7 @@ import { redactText } from "../guardrails/piiRedactor";
 import { runGuardedNl2Sql, SqlExecutorFn } from "../nl2sql/nl2sqlGraph";
 import { logAiEvent, newRequestId } from "../observability/logger";
 import { searchBankingKb, SearchKbOptions } from "../rag/pgvectorRetriever";
+import { loadGoogleAiProvider, loadVercelAiSdk } from "../sdkLoader";
 
 export interface SseWriter {
   writeEvent: (event: string, data: Record<string, unknown>) => void;
@@ -151,6 +150,10 @@ export async function runStreamingCopilot(options: StreamCopilotOptions): Promis
     throw new Error("GEMINI_API_KEY is not configured on the server.");
   }
 
+  const [{ stepCountIs, streamText, tool }, { createGoogleGenerativeAI }] = await Promise.all([
+    loadVercelAiSdk(),
+    loadGoogleAiProvider(),
+  ]);
   const google = createGoogleGenerativeAI({ apiKey });
   const candidates = getGeminiModelChain(options.model);
   const kbSearchFn = options.kbSearch || ((opts: SearchKbOptions) => searchBankingKb(opts));

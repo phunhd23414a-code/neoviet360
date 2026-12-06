@@ -3,15 +3,111 @@ const path = require("path");
 const prisma = require("../config/prisma");
 const { checkDbAvailability, DEMO_USER } = require("../utils/dbHealth");
 
-let cachedAiModule = null;
+// Per-feature lazy loaders with STATIC string literals so Vercel's @vercel/nft
+// file tracer bundles every compiled AI module and its npm dependencies cleanly,
+// while keeping cold starts and /api/health instantaneous.
+let cachedConfig = null;
+let cachedKb = null;
+let cachedHitl = null;
+let cachedNl2Sql = null;
+let cachedTriage = null;
+let cachedStream = null;
 
-function loadAiModule() {
-  if (cachedAiModule) return cachedAiModule;
-  const distPath = path.resolve(__dirname, "../../../neoviet360-ai/dist/index.js");
-  if (!fs.existsSync(distPath)) return null;
-  // eslint-disable-next-line global-require, import/no-dynamic-require
-  cachedAiModule = require(distPath);
-  return cachedAiModule;
+function safeLoad(cacheGetter, cacheSetter, loaderFn) {
+  const existing = cacheGetter();
+  if (existing) return existing;
+  try {
+    const mod = loaderFn();
+    cacheSetter(mod);
+    return mod;
+  } catch (err) {
+    const code = err && typeof err === "object" && "code" in err ? err.code : "LOAD_ERROR";
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[ai.controller] Failed to load AI module (${code}): ${msg}`);
+    return null;
+  }
+}
+
+function loadConfigModule() {
+  return safeLoad(
+    () => cachedConfig,
+    (m) => {
+      cachedConfig = m;
+    },
+    () => require("../../../neoviet360-ai/dist/config")
+  );
+}
+
+function loadKbModule() {
+  return safeLoad(
+    () => cachedKb,
+    (m) => {
+      cachedKb = m;
+    },
+    () => require("../../../neoviet360-ai/dist/rag/pgvectorRetriever")
+  );
+}
+
+function loadHitlModule() {
+  return safeLoad(
+    () => cachedHitl,
+    (m) => {
+      cachedHitl = m;
+    },
+    () => require("../../../neoviet360-ai/dist/actions/hitlStore")
+  );
+}
+
+function loadNl2SqlModule() {
+  return safeLoad(
+    () => cachedNl2Sql,
+    (m) => {
+      cachedNl2Sql = m;
+    },
+    () => require("../../../neoviet360-ai/dist/nl2sql/nl2sqlGraph")
+  );
+}
+
+function loadTriageModule() {
+  return safeLoad(
+    () => cachedTriage,
+    (m) => {
+      cachedTriage = m;
+    },
+    () => require("../../../neoviet360-ai/dist/triage/triageAgent")
+  );
+}
+
+function loadStreamModule() {
+  return safeLoad(
+    () => cachedStream,
+    (m) => {
+      cachedStream = m;
+    },
+    () => require("../../../neoviet360-ai/dist/chat/streamCopilot")
+  );
+}
+
+function hasBuiltAiDist() {
+  return fs.existsSync(path.resolve(__dirname, "../../../neoviet360-ai/dist/index.js"));
+}
+
+function hasKbCorpus() {
+  const candidates = [
+    path.join(process.cwd(), "data", "ai", "kb_chunks.json"),
+    path.resolve(__dirname, "../../../data/ai/kb_chunks.json"),
+    path.join(process.cwd(), "data", "ai", "kb_index.json"),
+    path.resolve(__dirname, "../../../data/ai/kb_index.json")
+  ];
+  return candidates.some((p) => fs.existsSync(p));
+}
+
+function isGeminiKeyConfigured() {
+  const cfg = loadConfigModule();
+  if (cfg && typeof cfg.isAiConfigured === "function") {
+    return cfg.isAiConfigured();
+  }
+  return Boolean(String(process.env.GEMINI_API_KEY || "").trim());
 }
 
 // In-process sliding-window rate limiter so public deploys cannot drain the Gemini quota.
@@ -145,54 +241,54 @@ function buildPgVectorQuery() {
 }
 
 function getAiCapabilities() {
-  const mod = loadAiModule();
+  const distBuilt = hasBuiltAiDist();
   const hasKey = Boolean(String(process.env.GEMINI_API_KEY || "").trim());
-  const kbExists = Boolean(mod && fs.existsSync(mod.resolveKbIndexPath()));
-  const ready = Boolean(mod && hasKey);
+  const kbExists = hasKbCorpus();
+  const ready = Boolean(distBuilt && hasKey);
   return {
     ai_ready: ready,
     ai_nl2sql_ready: ready,
     ai_langgraph_ready: ready,
-    ai_pgvector_ready: Boolean(mod && kbExists),
+    ai_pgvector_ready: Boolean(distBuilt && kbExists),
     ai_triage_ready: ready,
     ai_stream_ready: ready,
-    ai_dist_loaded: Boolean(mod)
+    ai_dist_loaded: distBuilt
   };
 }
 
 async function nl2sqlHandler(req, res) {
-  const mod = loadAiModule();
-  if (!mod) {
-    return res.status(503).json({
-      ok: false,
-      message: "AI module is not built yet. Run `npm run build:ai`."
-    });
-  }
-
-  const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
-  if (question.length < 3 || question.length > 1000) {
-    return res.status(400).json({
-      ok: false,
-      message: "question must be a string between 3 and 1000 characters."
-    });
-  }
-
-  if (!mod.isAiConfigured()) {
-    return res.status(503).json({
-      ok: false,
-      message: "AI NL2SQL unavailable: GEMINI_API_KEY is not configured on the server."
-    });
-  }
-
-  if (!allowRate()) {
-    return res.status(429).json({
-      ok: false,
-      message: "AI rate limit reached; retry in a minute."
-    });
-  }
-
   try {
-    const result = await mod.runGuardedNl2Sql({
+    const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
+    if (question.length < 3 || question.length > 1000) {
+      return res.status(400).json({
+        ok: false,
+        message: "question must be a string between 3 and 1000 characters."
+      });
+    }
+
+    if (!isGeminiKeyConfigured()) {
+      return res.status(503).json({
+        ok: false,
+        message: "AI NL2SQL unavailable: GEMINI_API_KEY is not configured on the server."
+      });
+    }
+
+    if (!allowRate()) {
+      return res.status(429).json({
+        ok: false,
+        message: "AI rate limit reached; retry in a minute."
+      });
+    }
+
+    const nl2sqlMod = loadNl2SqlModule();
+    if (!nl2sqlMod) {
+      return res.status(503).json({
+        ok: false,
+        message: "AI NL2SQL module is unavailable. Run `npm run build:ai`."
+      });
+    }
+
+    const result = await nl2sqlMod.runGuardedNl2Sql({
       question,
       sqlExecutor: buildSqlExecutor()
     });
@@ -210,20 +306,22 @@ async function nl2sqlHandler(req, res) {
 }
 
 async function kbSearchHandler(req, res) {
-  const mod = loadAiModule();
-  if (!mod) {
-    return res.status(503).json({ ok: false, message: "AI module is not built yet." });
-  }
-  const q = typeof req.query?.q === "string" ? req.query.q.trim() : "";
-  const k = Math.max(1, Math.min(Number(req.query?.k || 4), 10));
-  const mode = ["hybrid", "vector", "fts"].includes(String(req.query?.mode || "hybrid"))
-    ? String(req.query?.mode || "hybrid")
-    : "hybrid";
-  if (q.length < 2 || q.length > 300) {
-    return res.status(400).json({ ok: false, message: "q must be 2-300 characters." });
-  }
   try {
-    const result = await mod.searchBankingKb({
+    const q = typeof req.query?.q === "string" ? req.query.q.trim() : "";
+    const k = Math.max(1, Math.min(Number(req.query?.k || 4), 10));
+    const mode = ["hybrid", "vector", "fts"].includes(String(req.query?.mode || "hybrid"))
+      ? String(req.query?.mode || "hybrid")
+      : "hybrid";
+    if (q.length < 2 || q.length > 300) {
+      return res.status(400).json({ ok: false, message: "q must be 2-300 characters." });
+    }
+
+    const kbMod = loadKbModule();
+    if (!kbMod) {
+      return res.status(503).json({ ok: false, message: "AI KB retriever module is unavailable." });
+    }
+
+    const result = await kbMod.searchBankingKb({
       query: q,
       k,
       mode,
@@ -237,47 +335,49 @@ async function kbSearchHandler(req, res) {
 }
 
 async function triageHandler(req, res) {
-  const mod = loadAiModule();
-  if (!mod) {
-    return res.status(503).json({ ok: false, message: "AI module is not built yet." });
-  }
-  if (!mod.isAiConfigured()) {
-    return res.status(503).json({
-      ok: false,
-      message: "AI Triage unavailable: GEMINI_API_KEY is not configured on the server."
-    });
-  }
-  if (!allowRate()) {
-    return res.status(429).json({ ok: false, message: "AI rate limit reached; retry in a minute." });
-  }
-
-  const snap = loadAnalyticsSnapshot();
-  const topAlerts = Array.isArray(snap?.anomalies?.top_alerts) ? snap.anomalies.top_alerts : [];
-  let alert = req.body?.alert && typeof req.body.alert === "object" ? req.body.alert : null;
-
-  if (!alert && req.body?.transaction_id) {
-    alert =
-      topAlerts.find(
-        (a) =>
-          String(a.transaction_id || a.id || "") === String(req.body.transaction_id)
-      ) || null;
-  }
-  if (!alert) {
-    alert = topAlerts[0] || {
-      transaction_id: "tx_demo_anomaly_01",
-      category: "TRAVEL",
-      amount: 28500000,
-      currency: "VND",
-      severity: "HIGH",
-      anomaly_score: 0.91
-    };
-  }
-
-  const userId = String(req.userId || req.user?.id || DEMO_USER.id);
-  const question = typeof req.body?.question === "string" ? req.body.question.trim() : undefined;
-
   try {
-    const result = await mod.runAnomalyTriage({
+    if (!isGeminiKeyConfigured()) {
+      return res.status(503).json({
+        ok: false,
+        message: "AI Triage unavailable: GEMINI_API_KEY is not configured on the server."
+      });
+    }
+    if (!allowRate()) {
+      return res.status(429).json({ ok: false, message: "AI rate limit reached; retry in a minute." });
+    }
+
+    const triageMod = loadTriageModule();
+    const kbMod = loadKbModule();
+    if (!triageMod || !kbMod) {
+      return res.status(503).json({ ok: false, message: "AI Triage module is unavailable." });
+    }
+
+    const snap = loadAnalyticsSnapshot();
+    const topAlerts = Array.isArray(snap?.anomalies?.top_alerts) ? snap.anomalies.top_alerts : [];
+    let alert = req.body?.alert && typeof req.body.alert === "object" ? req.body.alert : null;
+
+    if (!alert && req.body?.transaction_id) {
+      alert =
+        topAlerts.find(
+          (a) =>
+            String(a.transaction_id || a.id || "") === String(req.body.transaction_id)
+        ) || null;
+    }
+    if (!alert) {
+      alert = topAlerts[0] || {
+        transaction_id: "tx_demo_anomaly_01",
+        category: "TRAVEL",
+        amount: 28500000,
+        currency: "VND",
+        severity: "HIGH",
+        anomaly_score: 0.91
+      };
+    }
+
+    const userId = String(req.userId || req.user?.id || DEMO_USER.id);
+    const question = typeof req.body?.question === "string" ? req.body.question.trim() : undefined;
+
+    const result = await triageMod.runAnomalyTriage({
       userId,
       alert,
       question,
@@ -285,7 +385,7 @@ async function triageHandler(req, res) {
         ? { best_model: snap.forecast.best_model, horizon_months: snap.forecast.horizon_months }
         : undefined,
       kbSearch: (opts) =>
-        mod.searchBankingKb({
+        kbMod.searchBankingKb({
           ...opts,
           pgVectorQuery: buildPgVectorQuery()
         })
@@ -301,142 +401,168 @@ async function triageHandler(req, res) {
 }
 
 async function streamCopilotHandler(req, res) {
-  const mod = loadAiModule();
-  if (!mod) {
-    return res.status(503).json({ ok: false, message: "AI module is not built yet." });
-  }
-  const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
-  if (question.length < 2 || question.length > 1000) {
-    return res.status(400).json({ ok: false, message: "question must be 2-1000 characters." });
-  }
-  if (!mod.isAiConfigured()) {
-    return res.status(503).json({
-      ok: false,
-      message: "AI Copilot unavailable: GEMINI_API_KEY is not configured on the server."
-    });
-  }
-  if (!allowRate()) {
-    return res.status(429).json({ ok: false, message: "AI rate limit reached; retry in a minute." });
-  }
-
-  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-  if (typeof res.flushHeaders === "function") res.flushHeaders();
-
-  const writer = {
-    writeEvent(event, data) {
-      if (res.writableEnded) return;
-      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    }
-  };
-
-  const userId = String(req.userId || req.user?.id || DEMO_USER.id);
-  const history = Array.isArray(req.body?.history) ? req.body.history : [];
-
   try {
-    await mod.runStreamingCopilot({
-      question,
-      userId,
-      history,
-      sqlExecutor: buildSqlExecutor(),
-      kbSearch: (opts) =>
-        mod.searchBankingKb({
-          ...opts,
-          pgVectorQuery: buildPgVectorQuery()
-        }),
-      writer
-    });
+    const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
+    if (question.length < 2 || question.length > 1000) {
+      return res.status(400).json({ ok: false, message: "question must be 2-1000 characters." });
+    }
+    if (!isGeminiKeyConfigured()) {
+      return res.status(503).json({
+        ok: false,
+        message: "AI Copilot unavailable: GEMINI_API_KEY is not configured on the server."
+      });
+    }
+    if (!allowRate()) {
+      return res.status(429).json({ ok: false, message: "AI rate limit reached; retry in a minute." });
+    }
+
+    const streamMod = loadStreamModule();
+    const kbMod = loadKbModule();
+    if (!streamMod || !kbMod) {
+      return res.status(503).json({ ok: false, message: "AI Copilot module is unavailable." });
+    }
+
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+    const writer = {
+      writeEvent(event, data) {
+        if (res.writableEnded) return;
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      }
+    };
+
+    const userId = String(req.userId || req.user?.id || DEMO_USER.id);
+    const history = Array.isArray(req.body?.history) ? req.body.history : [];
+
+    try {
+      await streamMod.runStreamingCopilot({
+        question,
+        userId,
+        history,
+        sqlExecutor: buildSqlExecutor(),
+        kbSearch: (opts) =>
+          kbMod.searchBankingKb({
+            ...opts,
+            pgVectorQuery: buildPgVectorQuery()
+          }),
+        writer
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      writer.writeEvent("error", { message: `AI stream error: ${msg.slice(0, 180)}` });
+      writer.writeEvent("done", { ok: false });
+    } finally {
+      if (!res.writableEnded) res.end();
+    }
   } catch (err) {
+    if (res.headersSent) {
+      if (!res.writableEnded) res.end();
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
-    writer.writeEvent("error", { message: `AI stream error: ${msg.slice(0, 180)}` });
-    writer.writeEvent("done", { ok: false });
-  } finally {
-    if (!res.writableEnded) res.end();
+    return res.status(502).json({ ok: false, message: `AI stream init error: ${msg.slice(0, 180)}` });
   }
 }
 
 async function listActionsHandler(req, res) {
-  const mod = loadAiModule();
-  if (!mod) return res.status(503).json({ ok: false, message: "AI module not built." });
-  const userId = String(req.userId || req.user?.id || DEMO_USER.id);
-  return res.status(200).json({
-    ok: true,
-    actions: mod.defaultHitlStore.listForUser(userId)
-  });
+  try {
+    const hitlMod = loadHitlModule();
+    if (!hitlMod) return res.status(503).json({ ok: false, message: "AI HITL module not available." });
+    const userId = String(req.userId || req.user?.id || DEMO_USER.id);
+    return res.status(200).json({
+      ok: true,
+      actions: hitlMod.defaultHitlStore.listForUser(userId)
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return res.status(500).json({ ok: false, message: msg.slice(0, 180) });
+  }
 }
 
 async function confirmActionHandler(req, res) {
-  const mod = loadAiModule();
-  if (!mod) return res.status(503).json({ ok: false, message: "AI module not built." });
+  try {
+    const hitlMod = loadHitlModule();
+    if (!hitlMod) return res.status(503).json({ ok: false, message: "AI HITL module not available." });
 
-  const actionId = String(req.params.actionId || "").trim();
-  const actorUserId = String(req.userId || req.user?.id || "");
-  if (!actorUserId) {
-    return res.status(401).json({ ok: false, message: "Authentication required to confirm actions." });
-  }
-
-  const outcome = await mod.defaultHitlStore.confirmProposal(actionId, actorUserId, async (proposal) => {
-    const dbStatus = await checkDbAvailability();
-    if (!dbStatus.available || req.user?.mock) {
-      return {
-        mode: "demo_fallback",
-        executed_action: proposal.action_type,
-        target_id: proposal.target_id,
-        params: proposal.params,
-        message: `Confirmed ${proposal.action_type} on ${proposal.target_id} (demo mode).`
-      };
+    const actionId = String(req.params.actionId || "").trim();
+    const actorUserId = String(req.userId || req.user?.id || "");
+    if (!actorUserId) {
+      return res.status(401).json({ ok: false, message: "Authentication required to confirm actions." });
     }
 
-    if (proposal.action_type === "FREEZE_CARD") {
-      const card = await prisma.card.findFirst({
-        where: { userId: actorUserId, id: proposal.target_id }
-      });
-      if (card) {
-        const updated = await prisma.card.update({
-          where: { id: card.id },
-          data: { isFrozen: true }
+    const outcome = await hitlMod.defaultHitlStore.confirmProposal(actionId, actorUserId, async (proposal) => {
+      const dbStatus = await checkDbAvailability();
+      if (!dbStatus.available || req.user?.mock) {
+        return {
+          mode: "demo_fallback",
+          executed_action: proposal.action_type,
+          target_id: proposal.target_id,
+          params: proposal.params,
+          message: `Confirmed ${proposal.action_type} on ${proposal.target_id} (demo mode).`
+        };
+      }
+
+      if (proposal.action_type === "FREEZE_CARD") {
+        const card = await prisma.card.findFirst({
+          where: { userId: actorUserId, id: proposal.target_id }
         });
-        return { mode: "live_postgres", card_id: updated.id, isFrozen: updated.isFrozen };
+        if (card) {
+          const updated = await prisma.card.update({
+            where: { id: card.id },
+            data: { isFrozen: true }
+          });
+          return { mode: "live_postgres", card_id: updated.id, isFrozen: updated.isFrozen };
+        }
+        return { mode: "live_postgres", note: "Card not found in OLTP; security alert recorded." };
       }
-      return { mode: "live_postgres", note: "Card not found in OLTP; security alert recorded." };
-    }
 
-    if (proposal.action_type === "LOWER_BUDGET_LIMIT" && Number(proposal.params?.limitAmount) > 0) {
-      const budget = await prisma.budget.findFirst({
-        where: { userId: actorUserId, category: proposal.target_id }
-      });
-      if (budget) {
-        const updated = await prisma.budget.update({
-          where: { id: budget.id },
-          data: { limitAmount: Number(proposal.params.limitAmount) }
+      if (proposal.action_type === "LOWER_BUDGET_LIMIT" && Number(proposal.params?.limitAmount) > 0) {
+        const budget = await prisma.budget.findFirst({
+          where: { userId: actorUserId, category: proposal.target_id }
         });
-        return { mode: "live_postgres", budget_id: updated.id, limitAmount: Number(updated.limitAmount) };
+        if (budget) {
+          const updated = await prisma.budget.update({
+            where: { id: budget.id },
+            data: { limitAmount: Number(proposal.params.limitAmount) }
+          });
+          return { mode: "live_postgres", budget_id: updated.id, limitAmount: Number(updated.limitAmount) };
+        }
       }
-    }
 
-    await prisma.notification.create({
-      data: {
-        userId: actorUserId,
-        type: "SECURITY",
-        title: `HITL Confirmed: ${proposal.action_type}`,
-        message: `${proposal.reason} (target: ${proposal.target_id})`
-      }
+      await prisma.notification.create({
+        data: {
+          userId: actorUserId,
+          type: "SECURITY",
+          title: `HITL Confirmed: ${proposal.action_type}`,
+          message: `${proposal.reason} (target: ${proposal.target_id})`
+        }
+      });
+      return { mode: "live_postgres", logged_notification: true };
     });
-    return { mode: "live_postgres", logged_notification: true };
-  });
 
-  return res.status(outcome.statusCode).json(outcome);
+    return res.status(outcome.statusCode).json(outcome);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return res.status(500).json({ ok: false, message: msg.slice(0, 180) });
+  }
 }
 
 async function rejectActionHandler(req, res) {
-  const mod = loadAiModule();
-  if (!mod) return res.status(503).json({ ok: false, message: "AI module not built." });
-  const actionId = String(req.params.actionId || "").trim();
-  const actorUserId = String(req.userId || req.user?.id || "");
-  const outcome = mod.defaultHitlStore.rejectProposal(actionId, actorUserId);
-  return res.status(outcome.statusCode).json(outcome);
+  try {
+    const hitlMod = loadHitlModule();
+    if (!hitlMod) return res.status(503).json({ ok: false, message: "AI HITL module not available." });
+    const actionId = String(req.params.actionId || "").trim();
+    const actorUserId = String(req.userId || req.user?.id || "");
+    const outcome = hitlMod.defaultHitlStore.rejectProposal(actionId, actorUserId);
+    return res.status(outcome.statusCode).json(outcome);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return res.status(500).json({ ok: false, message: msg.slice(0, 180) });
+  }
 }
 
 module.exports = {

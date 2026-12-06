@@ -3,6 +3,9 @@
   "private": true,
   "version": "1.0.0",
   "description": "NeoViet 360 frontend and serverless backend",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "postinstall": "prisma generate --schema=neoviet360-backend/prisma/schema.prisma",
     "build:ai": "tsc -p neoviet360-ai/tsconfig.json",

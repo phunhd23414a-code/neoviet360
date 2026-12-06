@@ -8,7 +8,11 @@
  *  4. Enforces `LIMIT <= maxLimit` (default 200) on the outermost query.
  */
 
-import { Parser } from "node-sql-parser";
+// Load only the 300 KB PostgreSQL dialect parser instead of all 12 SQL dialects (~30 MB).
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { Parser } = require("node-sql-parser/build/postgresql") as {
+  Parser: new () => { astify: (sql: string, opt?: { database?: string }) => unknown };
+};
 import {
   ALLOWED_ANALYTICS_TABLES,
   FORBIDDEN_COLUMNS,

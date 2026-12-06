@@ -114,28 +114,32 @@ app.get("/", (req, res) => {
   });
 });
 
-const healthHandler = async (req, res) => {
-  const force = req.query.force === "true";
-  const shouldWake = req.query.wake === "true";
-  const dbStatus = await checkDbAvailability({ force });
+const healthHandler = async (req, res, next) => {
+  try {
+    const force = req.query.force === "true";
+    const shouldWake = req.query.wake === "true";
+    const dbStatus = await checkDbAvailability({ force });
 
-  let wakeResult = null;
-  if (!dbStatus.available && shouldWake) {
-    wakeResult = await triggerSupabaseRestore();
+    let wakeResult = null;
+    if (!dbStatus.available && shouldWake) {
+      wakeResult = await triggerSupabaseRestore();
+    }
+
+    return res.status(200).json({
+      ok: true,
+      service: "neoviet360-backend",
+      db: dbStatus.available ? "connected" : "demo_fallback",
+      dbLatencyMs: dbStatus.latencyMs,
+      mode: dbStatus.available ? "live" : "demo",
+      ...getAiCapabilities(),
+      wakeTriggered: Boolean(wakeResult?.triggered),
+      ...(wakeResult ? { wake: wakeResult } : {}),
+      timestamp: new Date().toISOString(),
+      environment: process.env.NODE_ENV || "development"
+    });
+  } catch (err) {
+    return next(err);
   }
-
-  return res.status(200).json({
-    ok: true,
-    service: "neoviet360-backend",
-    db: dbStatus.available ? "connected" : "demo_fallback",
-    dbLatencyMs: dbStatus.latencyMs,
-    mode: dbStatus.available ? "live" : "demo",
-    ...getAiCapabilities(),
-    wakeTriggered: Boolean(wakeResult?.triggered),
-    ...(wakeResult ? { wake: wakeResult } : {}),
-    timestamp: new Date().toISOString(),
-    environment: process.env.NODE_ENV || "development"
-  });
 };
 
 app.get("/health", healthHandler);
