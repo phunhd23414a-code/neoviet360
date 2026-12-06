@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const prisma = require("../config/prisma");
 const { checkDbAvailability, DEMO_USER } = require("../utils/dbHealth");
+const { seedPgVectorCorpus } = require("../utils/pgvectorSeed");
 
 // Per-feature lazy loaders with STATIC string literals so Vercel's @vercel/nft
 // file tracer bundles every compiled AI module and its npm dependencies cleanly,
@@ -181,7 +182,8 @@ function buildPgVectorQuery() {
 
     if (mode === "fts" || !embeddingLiteral) {
       return prisma.$queryRawUnsafe(
-        `SELECT chunk_id, doc_id, title, section, category, content,
+        `SELECT chunk_id, doc_id, doc_number, title, section, citation, category, kind, url, status_note, content,
+                (SELECT COUNT(*)::int FROM analytics.ai_knowledge_chunks) AS corpus_size,
                 ts_rank_cd(tsv, plainto_tsquery('simple', $1))::float8 AS score,
                 NULL::int AS vector_rank,
                 ROW_NUMBER() OVER (ORDER BY ts_rank_cd(tsv, plainto_tsquery('simple', $1)) DESC)::int AS fts_rank
@@ -196,7 +198,8 @@ function buildPgVectorQuery() {
 
     if (mode === "vector") {
       return prisma.$queryRawUnsafe(
-        `SELECT chunk_id, doc_id, title, section, category, content,
+        `SELECT chunk_id, doc_id, doc_number, title, section, citation, category, kind, url, status_note, content,
+                (SELECT COUNT(*)::int FROM analytics.ai_knowledge_chunks) AS corpus_size,
                 (1 - (embedding <=> $1::vector))::float8 AS score,
                 ROW_NUMBER() OVER (ORDER BY embedding <=> $1::vector ASC)::int AS vector_rank,
                 NULL::int AS fts_rank
@@ -209,22 +212,23 @@ function buildPgVectorQuery() {
       );
     }
 
-    // Hybrid RRF in PostgreSQL: pgvector cosine distance + tsvector full-text rank
+    // Hybrid RRF in PostgreSQL: weighted 1.5x pgvector cosine rank + 1.0x tsvector FTS rank
     return prisma.$queryRawUnsafe(
       `WITH vec AS (
          SELECT chunk_id, ROW_NUMBER() OVER (ORDER BY embedding <=> $1::vector ASC)::int AS v_rank
          FROM analytics.ai_knowledge_chunks
          WHERE embedding IS NOT NULL
-         LIMIT 20
+         LIMIT 40
        ),
        fts AS (
          SELECT chunk_id, ROW_NUMBER() OVER (ORDER BY ts_rank_cd(tsv, plainto_tsquery('simple', $2)) DESC)::int AS f_rank
          FROM analytics.ai_knowledge_chunks
          WHERE tsv @@ plainto_tsquery('simple', $2)
-         LIMIT 20
+         LIMIT 40
        )
-       SELECT c.chunk_id, c.doc_id, c.title, c.section, c.category, c.content,
-              (COALESCE(1.0 / (60 + v.v_rank), 0) + COALESCE(1.0 / (60 + f.f_rank), 0))::float8 AS score,
+       SELECT c.chunk_id, c.doc_id, c.doc_number, c.title, c.section, c.citation, c.category, c.kind, c.url, c.status_note, c.content,
+              (SELECT COUNT(*)::int FROM analytics.ai_knowledge_chunks) AS corpus_size,
+              (COALESCE(1.5 / (60 + v.v_rank), 0) + COALESCE(1.0 / (60 + f.f_rank), 0))::float8 AS score,
               v.v_rank AS vector_rank,
               f.f_rank AS fts_rank
        FROM analytics.ai_knowledge_chunks c
@@ -565,10 +569,35 @@ async function rejectActionHandler(req, res) {
   }
 }
 
+async function bootstrapKbHandler(req, res) {
+  try {
+    const email = String(req.user?.email || "").toLowerCase();
+    if (email !== "admin@neoviet360.vn" || req.user?.mock) {
+      return res.status(403).json({
+        ok: false,
+        message: "Admin database session required to bootstrap pgvector corpus."
+      });
+    }
+    const dbStatus = await checkDbAvailability({ force: true });
+    if (!dbStatus.available) {
+      return res.status(503).json({
+        ok: false,
+        message: "PostgreSQL database is currently unavailable."
+      });
+    }
+    const result = await seedPgVectorCorpus(prisma, { force: Boolean(req.body?.force) });
+    return res.status(200).json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return res.status(500).json({ ok: false, message: `pgvector bootstrap failed: ${msg.slice(0, 200)}` });
+  }
+}
+
 module.exports = {
   getAiCapabilities,
   nl2sqlHandler,
   kbSearchHandler,
+  bootstrapKbHandler,
   triageHandler,
   streamCopilotHandler,
   listActionsHandler,

@@ -3,6 +3,7 @@ const authGuard = require("../middleware/authGuard");
 const {
   nl2sqlHandler,
   kbSearchHandler,
+  bootstrapKbHandler,
   triageHandler,
   streamCopilotHandler,
   listActionsHandler,
@@ -26,7 +27,8 @@ router.get("/kb/search", kbSearchHandler);
 router.post("/triage", optionalAuth, triageHandler);
 router.post("/stream", optionalAuth, streamCopilotHandler);
 
-// Human-in-the-Loop state mutations strictly require a verified JWT session.
+// Human-in-the-Loop state mutations & admin pgvector bootstrap strictly require a verified JWT session.
+router.post("/kb/bootstrap", authGuard, bootstrapKbHandler);
 router.get("/actions", authGuard, listActionsHandler);
 router.post("/actions/:actionId/confirm", authGuard, confirmActionHandler);
 router.post("/actions/:actionId/reject", authGuard, rejectActionHandler);

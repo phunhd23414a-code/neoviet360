@@ -300,7 +300,7 @@ const InsightsPage = {
           </div>
         </div>
 
-        <div class="flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="BI Hub tabs">${tabsHtml}</div>
+        <div class="flex flex-wrap gap-2 pb-1" role="tablist" aria-label="BI Hub tabs">${tabsHtml}</div>
 
         <div id="insights-tab-content" class="space-y-6"></div>
       </div>`;

@@ -76,6 +76,7 @@ export type PgVectorQueryFn = (
     kind?: string;
     url?: string | null;
     status_note?: string | null;
+    corpus_size?: number | null;
     content: string;
     score: number;
     vector_rank: number | null;
@@ -264,7 +265,7 @@ export async function searchBankingKb(options: SearchKbOptions): Promise<KbSearc
           mode_requested: mode,
           mode_used: effectiveMode,
           backend: "pgvector_postgres",
-          corpus_size: pgRows.length,
+          corpus_size: Number(pgRows[0]?.corpus_size || pgRows.length),
           latency_ms: Date.now() - t0,
           hits: pgRows.slice(0, k).map((r, idx) => ({
             ref: idx + 1,
