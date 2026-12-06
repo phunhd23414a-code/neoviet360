@@ -11,6 +11,9 @@ const aiClient = (() => {
 
   const authHeaders = () => {
     const token =
+      (window.api && window.api.token) ||
+      sessionStorage.getItem('neoviet_token') ||
+      sessionStorage.getItem('neoviet_access_token') ||
       localStorage.getItem('neoviet_access_token') ||
       localStorage.getItem('neoviet_token') ||
       localStorage.getItem('token') ||

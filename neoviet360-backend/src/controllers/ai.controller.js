@@ -140,9 +140,37 @@ function loadSnapshotRowsForFallback(sql) {
   const snap = loadAnalyticsSnapshot();
   if (!snap) return [];
   const lower = String(sql || "").toLowerCase();
-  if (lower.includes("category")) return Array.isArray(snap.category_breakdown) ? snap.category_breakdown.slice(0, 20) : [];
-  if (lower.includes("currency") || lower.includes("fx")) return Array.isArray(snap.fx_breakdown) ? snap.fx_breakdown.slice(0, 20) : [];
-  if (lower.includes("monthly") || lower.includes("month")) return Array.isArray(snap.monthly_spending) ? snap.monthly_spending.slice(0, 24) : [];
+  const limMatch = lower.match(/\blimit\s+(\d+)/);
+  const limit = limMatch ? Math.max(1, Math.min(Number(limMatch[1]), 50)) : 20;
+
+  if (lower.includes("category")) {
+    const list = Array.isArray(snap.category_breakdown) ? snap.category_breakdown : [];
+    return list.slice(0, limit);
+  }
+  if (lower.includes("currency") || lower.includes("fx")) {
+    const list = Array.isArray(snap.fx_breakdown) ? snap.fx_breakdown : [];
+    return list.slice(0, limit);
+  }
+  if (lower.includes("monthly") || lower.includes("month") || lower.includes("cashflow")) {
+    const list = Array.isArray(snap.monthly_spending) ? snap.monthly_spending : [];
+    return list.slice(0, limit);
+  }
+  if (lower.includes("segment") || lower.includes("dim_user")) {
+    const list = Array.isArray(snap.user_segments?.groups)
+      ? snap.user_segments.groups
+      : Array.isArray(snap.user_segments)
+        ? snap.user_segments
+        : [];
+    if (list.length > 0) return list.slice(0, limit);
+  }
+  if (lower.includes("cohort")) {
+    const list = Array.isArray(snap.cohort_retention?.cohorts) ? snap.cohort_retention.cohorts : [];
+    if (list.length > 0) return list.slice(0, limit);
+  }
+  if (lower.includes("anomal")) {
+    const list = Array.isArray(snap.anomalies?.top_alerts) ? snap.anomalies.top_alerts : [];
+    if (list.length > 0) return list.slice(0, limit);
+  }
   return snap.summary ? [snap.summary] : [];
 }
 
@@ -167,8 +195,28 @@ function buildSqlExecutor() {
       { timeout: 4500 }
     );
 
+    const arr = Array.isArray(rows) ? rows : [];
+    // If live analytics.* Star Schema tables have not been populated by ETL yet (0 rows in fact_transaction),
+    // transparently serve the precomputed analytics_snapshot.json tables while keeping AST validation live.
+    if (arr.length === 0) {
+      try {
+        const probe = await prisma.$queryRawUnsafe(
+          "SELECT EXISTS(SELECT 1 FROM analytics.fact_transaction LIMIT 1) AS has_rows"
+        );
+        if (!probe?.[0]?.has_rows) {
+          return {
+            rows: loadSnapshotRowsForFallback(validatedSql),
+            executionMode: "snapshot_fallback",
+            latencyMs: Date.now() - t0
+          };
+        }
+      } catch {
+        // Ignore probe failure and return live empty result
+      }
+    }
+
     return {
-      rows: Array.isArray(rows) ? rows : [],
+      rows: arr,
       executionMode: "live_postgres",
       latencyMs: Date.now() - t0
     };
