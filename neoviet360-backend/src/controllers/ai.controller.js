@@ -1,0 +1,451 @@
+const fs = require("fs");
+const path = require("path");
+const prisma = require("../config/prisma");
+const { checkDbAvailability, DEMO_USER } = require("../utils/dbHealth");
+
+let cachedAiModule = null;
+
+function loadAiModule() {
+  if (cachedAiModule) return cachedAiModule;
+  const distPath = path.resolve(__dirname, "../../../neoviet360-ai/dist/index.js");
+  if (!fs.existsSync(distPath)) return null;
+  // eslint-disable-next-line global-require, import/no-dynamic-require
+  cachedAiModule = require(distPath);
+  return cachedAiModule;
+}
+
+// In-process sliding-window rate limiter so public deploys cannot drain the Gemini quota.
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_CALLS = Math.max(1, Number(process.env.AI_SQL_MAX_PER_MIN || 20));
+const rateHits = [];
+
+function allowRate() {
+  const now = Date.now();
+  while (rateHits.length > 0 && now - rateHits[0] >= RATE_WINDOW_MS) {
+    rateHits.shift();
+  }
+  if (rateHits.length >= RATE_MAX_CALLS) return false;
+  rateHits.push(now);
+  return true;
+}
+
+function loadAnalyticsSnapshot() {
+  const candidates = [
+    path.join(process.cwd(), "data", "analytics_snapshot.json"),
+    path.resolve(__dirname, "../../../data/analytics_snapshot.json")
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) return null;
+  return JSON.parse(fs.readFileSync(filePath, "utf8"));
+}
+
+function loadSnapshotRowsForFallback(sql) {
+  const snap = loadAnalyticsSnapshot();
+  if (!snap) return [];
+  const lower = String(sql || "").toLowerCase();
+  if (lower.includes("category")) return Array.isArray(snap.category_breakdown) ? snap.category_breakdown.slice(0, 20) : [];
+  if (lower.includes("currency") || lower.includes("fx")) return Array.isArray(snap.fx_breakdown) ? snap.fx_breakdown.slice(0, 20) : [];
+  if (lower.includes("monthly") || lower.includes("month")) return Array.isArray(snap.monthly_spending) ? snap.monthly_spending.slice(0, 24) : [];
+  return snap.summary ? [snap.summary] : [];
+}
+
+function buildSqlExecutor() {
+  return async (validatedSql) => {
+    const t0 = Date.now();
+    const dbStatus = await checkDbAvailability();
+    if (!dbStatus.available) {
+      return {
+        rows: loadSnapshotRowsForFallback(validatedSql),
+        executionMode: "snapshot_fallback",
+        latencyMs: Date.now() - t0
+      };
+    }
+
+    const rows = await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL TRANSACTION READ ONLY");
+        await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '3000ms'");
+        return tx.$queryRawUnsafe(validatedSql);
+      },
+      { timeout: 4500 }
+    );
+
+    return {
+      rows: Array.isArray(rows) ? rows : [],
+      executionMode: "live_postgres",
+      latencyMs: Date.now() - t0
+    };
+  };
+}
+
+function buildPgVectorQuery() {
+  return async (embeddingLiteral, queryText, k, mode) => {
+    const dbStatus = await checkDbAvailability();
+    if (!dbStatus.available) return [];
+
+    if (mode === "fts" || !embeddingLiteral) {
+      return prisma.$queryRawUnsafe(
+        `SELECT chunk_id, doc_id, title, section, category, content,
+                ts_rank_cd(tsv, plainto_tsquery('simple', $1))::float8 AS score,
+                NULL::int AS vector_rank,
+                ROW_NUMBER() OVER (ORDER BY ts_rank_cd(tsv, plainto_tsquery('simple', $1)) DESC)::int AS fts_rank
+         FROM analytics.ai_knowledge_chunks
+         WHERE tsv @@ plainto_tsquery('simple', $1)
+         ORDER BY score DESC
+         LIMIT $2`,
+        queryText,
+        k
+      );
+    }
+
+    if (mode === "vector") {
+      return prisma.$queryRawUnsafe(
+        `SELECT chunk_id, doc_id, title, section, category, content,
+                (1 - (embedding <=> $1::vector))::float8 AS score,
+                ROW_NUMBER() OVER (ORDER BY embedding <=> $1::vector ASC)::int AS vector_rank,
+                NULL::int AS fts_rank
+         FROM analytics.ai_knowledge_chunks
+         WHERE embedding IS NOT NULL
+         ORDER BY embedding <=> $1::vector ASC
+         LIMIT $2`,
+        embeddingLiteral,
+        k
+      );
+    }
+
+    // Hybrid RRF in PostgreSQL: pgvector cosine distance + tsvector full-text rank
+    return prisma.$queryRawUnsafe(
+      `WITH vec AS (
+         SELECT chunk_id, ROW_NUMBER() OVER (ORDER BY embedding <=> $1::vector ASC)::int AS v_rank
+         FROM analytics.ai_knowledge_chunks
+         WHERE embedding IS NOT NULL
+         LIMIT 20
+       ),
+       fts AS (
+         SELECT chunk_id, ROW_NUMBER() OVER (ORDER BY ts_rank_cd(tsv, plainto_tsquery('simple', $2)) DESC)::int AS f_rank
+         FROM analytics.ai_knowledge_chunks
+         WHERE tsv @@ plainto_tsquery('simple', $2)
+         LIMIT 20
+       )
+       SELECT c.chunk_id, c.doc_id, c.title, c.section, c.category, c.content,
+              (COALESCE(1.0 / (60 + v.v_rank), 0) + COALESCE(1.0 / (60 + f.f_rank), 0))::float8 AS score,
+              v.v_rank AS vector_rank,
+              f.f_rank AS fts_rank
+       FROM analytics.ai_knowledge_chunks c
+       LEFT JOIN vec v ON v.chunk_id = c.chunk_id
+       LEFT JOIN fts f ON f.chunk_id = c.chunk_id
+       WHERE v.v_rank IS NOT NULL OR f.f_rank IS NOT NULL
+       ORDER BY score DESC
+       LIMIT $3`,
+      embeddingLiteral,
+      queryText,
+      k
+    );
+  };
+}
+
+function getAiCapabilities() {
+  const mod = loadAiModule();
+  const hasKey = Boolean(String(process.env.GEMINI_API_KEY || "").trim());
+  const kbExists = Boolean(mod && fs.existsSync(mod.resolveKbIndexPath()));
+  const ready = Boolean(mod && hasKey);
+  return {
+    ai_ready: ready,
+    ai_nl2sql_ready: ready,
+    ai_langgraph_ready: ready,
+    ai_pgvector_ready: Boolean(mod && kbExists),
+    ai_triage_ready: ready,
+    ai_stream_ready: ready,
+    ai_dist_loaded: Boolean(mod)
+  };
+}
+
+async function nl2sqlHandler(req, res) {
+  const mod = loadAiModule();
+  if (!mod) {
+    return res.status(503).json({
+      ok: false,
+      message: "AI module is not built yet. Run `npm run build:ai`."
+    });
+  }
+
+  const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
+  if (question.length < 3 || question.length > 1000) {
+    return res.status(400).json({
+      ok: false,
+      message: "question must be a string between 3 and 1000 characters."
+    });
+  }
+
+  if (!mod.isAiConfigured()) {
+    return res.status(503).json({
+      ok: false,
+      message: "AI NL2SQL unavailable: GEMINI_API_KEY is not configured on the server."
+    });
+  }
+
+  if (!allowRate()) {
+    return res.status(429).json({
+      ok: false,
+      message: "AI rate limit reached; retry in a minute."
+    });
+  }
+
+  try {
+    const result = await mod.runGuardedNl2Sql({
+      question,
+      sqlExecutor: buildSqlExecutor()
+    });
+    if (result.blocked) {
+      return res.status(400).json(result);
+    }
+    return res.status(200).json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return res.status(502).json({
+      ok: false,
+      message: `AI upstream error: ${msg.slice(0, 180)}`
+    });
+  }
+}
+
+async function kbSearchHandler(req, res) {
+  const mod = loadAiModule();
+  if (!mod) {
+    return res.status(503).json({ ok: false, message: "AI module is not built yet." });
+  }
+  const q = typeof req.query?.q === "string" ? req.query.q.trim() : "";
+  const k = Math.max(1, Math.min(Number(req.query?.k || 4), 10));
+  const mode = ["hybrid", "vector", "fts"].includes(String(req.query?.mode || "hybrid"))
+    ? String(req.query?.mode || "hybrid")
+    : "hybrid";
+  if (q.length < 2 || q.length > 300) {
+    return res.status(400).json({ ok: false, message: "q must be 2-300 characters." });
+  }
+  try {
+    const result = await mod.searchBankingKb({
+      query: q,
+      k,
+      mode,
+      pgVectorQuery: buildPgVectorQuery()
+    });
+    return res.status(200).json({ ok: true, ...result });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return res.status(502).json({ ok: false, message: msg.slice(0, 180) });
+  }
+}
+
+async function triageHandler(req, res) {
+  const mod = loadAiModule();
+  if (!mod) {
+    return res.status(503).json({ ok: false, message: "AI module is not built yet." });
+  }
+  if (!mod.isAiConfigured()) {
+    return res.status(503).json({
+      ok: false,
+      message: "AI Triage unavailable: GEMINI_API_KEY is not configured on the server."
+    });
+  }
+  if (!allowRate()) {
+    return res.status(429).json({ ok: false, message: "AI rate limit reached; retry in a minute." });
+  }
+
+  const snap = loadAnalyticsSnapshot();
+  const topAlerts = Array.isArray(snap?.anomalies?.top_alerts) ? snap.anomalies.top_alerts : [];
+  let alert = req.body?.alert && typeof req.body.alert === "object" ? req.body.alert : null;
+
+  if (!alert && req.body?.transaction_id) {
+    alert =
+      topAlerts.find(
+        (a) =>
+          String(a.transaction_id || a.id || "") === String(req.body.transaction_id)
+      ) || null;
+  }
+  if (!alert) {
+    alert = topAlerts[0] || {
+      transaction_id: "tx_demo_anomaly_01",
+      category: "TRAVEL",
+      amount: 28500000,
+      currency: "VND",
+      severity: "HIGH",
+      anomaly_score: 0.91
+    };
+  }
+
+  const userId = String(req.userId || req.user?.id || DEMO_USER.id);
+  const question = typeof req.body?.question === "string" ? req.body.question.trim() : undefined;
+
+  try {
+    const result = await mod.runAnomalyTriage({
+      userId,
+      alert,
+      question,
+      forecastContext: snap?.forecast
+        ? { best_model: snap.forecast.best_model, horizon_months: snap.forecast.horizon_months }
+        : undefined,
+      kbSearch: (opts) =>
+        mod.searchBankingKb({
+          ...opts,
+          pgVectorQuery: buildPgVectorQuery()
+        })
+    });
+    if (result.blocked) {
+      return res.status(400).json(result);
+    }
+    return res.status(200).json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return res.status(502).json({ ok: false, message: `AI triage error: ${msg.slice(0, 180)}` });
+  }
+}
+
+async function streamCopilotHandler(req, res) {
+  const mod = loadAiModule();
+  if (!mod) {
+    return res.status(503).json({ ok: false, message: "AI module is not built yet." });
+  }
+  const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
+  if (question.length < 2 || question.length > 1000) {
+    return res.status(400).json({ ok: false, message: "question must be 2-1000 characters." });
+  }
+  if (!mod.isAiConfigured()) {
+    return res.status(503).json({
+      ok: false,
+      message: "AI Copilot unavailable: GEMINI_API_KEY is not configured on the server."
+    });
+  }
+  if (!allowRate()) {
+    return res.status(429).json({ ok: false, message: "AI rate limit reached; retry in a minute." });
+  }
+
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+  const writer = {
+    writeEvent(event, data) {
+      if (res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    }
+  };
+
+  const userId = String(req.userId || req.user?.id || DEMO_USER.id);
+  const history = Array.isArray(req.body?.history) ? req.body.history : [];
+
+  try {
+    await mod.runStreamingCopilot({
+      question,
+      userId,
+      history,
+      sqlExecutor: buildSqlExecutor(),
+      kbSearch: (opts) =>
+        mod.searchBankingKb({
+          ...opts,
+          pgVectorQuery: buildPgVectorQuery()
+        }),
+      writer
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    writer.writeEvent("error", { message: `AI stream error: ${msg.slice(0, 180)}` });
+    writer.writeEvent("done", { ok: false });
+  } finally {
+    if (!res.writableEnded) res.end();
+  }
+}
+
+async function listActionsHandler(req, res) {
+  const mod = loadAiModule();
+  if (!mod) return res.status(503).json({ ok: false, message: "AI module not built." });
+  const userId = String(req.userId || req.user?.id || DEMO_USER.id);
+  return res.status(200).json({
+    ok: true,
+    actions: mod.defaultHitlStore.listForUser(userId)
+  });
+}
+
+async function confirmActionHandler(req, res) {
+  const mod = loadAiModule();
+  if (!mod) return res.status(503).json({ ok: false, message: "AI module not built." });
+
+  const actionId = String(req.params.actionId || "").trim();
+  const actorUserId = String(req.userId || req.user?.id || "");
+  if (!actorUserId) {
+    return res.status(401).json({ ok: false, message: "Authentication required to confirm actions." });
+  }
+
+  const outcome = await mod.defaultHitlStore.confirmProposal(actionId, actorUserId, async (proposal) => {
+    const dbStatus = await checkDbAvailability();
+    if (!dbStatus.available || req.user?.mock) {
+      return {
+        mode: "demo_fallback",
+        executed_action: proposal.action_type,
+        target_id: proposal.target_id,
+        params: proposal.params,
+        message: `Confirmed ${proposal.action_type} on ${proposal.target_id} (demo mode).`
+      };
+    }
+
+    if (proposal.action_type === "FREEZE_CARD") {
+      const card = await prisma.card.findFirst({
+        where: { userId: actorUserId, id: proposal.target_id }
+      });
+      if (card) {
+        const updated = await prisma.card.update({
+          where: { id: card.id },
+          data: { isFrozen: true }
+        });
+        return { mode: "live_postgres", card_id: updated.id, isFrozen: updated.isFrozen };
+      }
+      return { mode: "live_postgres", note: "Card not found in OLTP; security alert recorded." };
+    }
+
+    if (proposal.action_type === "LOWER_BUDGET_LIMIT" && Number(proposal.params?.limitAmount) > 0) {
+      const budget = await prisma.budget.findFirst({
+        where: { userId: actorUserId, category: proposal.target_id }
+      });
+      if (budget) {
+        const updated = await prisma.budget.update({
+          where: { id: budget.id },
+          data: { limitAmount: Number(proposal.params.limitAmount) }
+        });
+        return { mode: "live_postgres", budget_id: updated.id, limitAmount: Number(updated.limitAmount) };
+      }
+    }
+
+    await prisma.notification.create({
+      data: {
+        userId: actorUserId,
+        type: "SECURITY",
+        title: `HITL Confirmed: ${proposal.action_type}`,
+        message: `${proposal.reason} (target: ${proposal.target_id})`
+      }
+    });
+    return { mode: "live_postgres", logged_notification: true };
+  });
+
+  return res.status(outcome.statusCode).json(outcome);
+}
+
+async function rejectActionHandler(req, res) {
+  const mod = loadAiModule();
+  if (!mod) return res.status(503).json({ ok: false, message: "AI module not built." });
+  const actionId = String(req.params.actionId || "").trim();
+  const actorUserId = String(req.userId || req.user?.id || "");
+  const outcome = mod.defaultHitlStore.rejectProposal(actionId, actorUserId);
+  return res.status(outcome.statusCode).json(outcome);
+}
+
+module.exports = {
+  getAiCapabilities,
+  nl2sqlHandler,
+  kbSearchHandler,
+  triageHandler,
+  streamCopilotHandler,
+  listActionsHandler,
+  confirmActionHandler,
+  rejectActionHandler
+};

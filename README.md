@@ -127,6 +127,31 @@ If the files are missing, the pipeline skips the benchmarks (`available: false`)
 | `GET /api/analytics/anomalies` | Isolation Forest anomaly metrics & top risk-scored alerts (`?limit=20&severity=HIGH`) |
 | `GET /api/analytics/forecast` | Baseline vs ML forecasting benchmarks, feature importance & 3-month outlook |
 | `GET /api/analytics/user-segments` | K-Means customer clusters, silhouette benchmarks & BA recommendations |
+| `POST /api/ai/sql` | Guarded Text-to-SQL (`LangGraph.js StateGraph` + `Vercel AI SDK` + `node-sql-parser` PostgreSQL AST sandbox over `analytics.*`, read-only TX + 1-turn self-repair + Chart.js spec) |
+| `GET /api/ai/kb/search` | Hybrid `pgvector` + PostgreSQL FTS RAG search (`mode=vector\|hybrid\|fts`) over 743 chunks (8 official Vietnamese banking laws + 4 SOPs) |
+| `POST /api/ai/triage` | Human-in-the-Loop Anomaly Triage (`LangGraph.js` + Zod Structured Output + Isolation Forest + SOP/law citations + `PENDING` action proposals) |
+| `POST /api/ai/stream` | SSE Streaming Copilot (`Vercel AI SDK streamText` + tool calling + PII redaction + prompt-injection filter + TTL cache) |
+| `POST /api/ai/actions/:actionId/confirm` | JWT-authenticated HITL confirmation executing `FREEZE_CARD` or `LOWER_BUDGET_LIMIT` (owner-bound, 5-min TTL, idempotent) |
+
+---
+
+## AI Layer (`neoviet360-ai/` — TypeScript on Vercel Serverless)
+
+The `neoviet360-ai/` TypeScript package compiles to CommonJS (`npm run build:ai`) and runs directly inside the Express serverless function (`api/index.js`) with zero external AI servers:
+
+- **Guardrails & Privacy (`src/guardrails/`):**
+  - `piiRedactor.ts`: masks 16-digit card numbers, `NV/GB/AL` account numbers, emails, and Vietnamese phone numbers before any prompt leaves the server; cards stay masked as `****XXXX` on rehydration.
+  - `injectionGuard.ts`: blocks prompt-injection overrides, sensitive table/secret exfiltration (`public.users`, `password_hash`, `.env`), SQL mutation commands, and HITL bypass attempts pre-LLM.
+  - `logger.ts`: one-line structured JSON logs with automatic secret-key masking.
+- **Guarded NL2SQL (`src/nl2sql/`):**
+  - `LangGraph.js StateGraph` (`generate_sql → validate_ast → execute_sql`, with conditional `repair_sql` loop up to 1 retry) backed by Vercel AI SDK `generateText` + Zod `Output.object`.
+  - `node-sql-parser` enforces a single `SELECT` statement over the 7 whitelisted `analytics.*` tables, blocks PII columns and dangerous PostgreSQL functions, and caps `LIMIT <= 200`. Live queries run inside `SET LOCAL TRANSACTION READ ONLY` (`statement_timeout = 3000ms`), falling back to `data/analytics_snapshot.json` when Supabase Free is paused.
+- **Banking Regulation & SOP RAG (`src/rag/pgvectorRetriever.ts`, `analytics/sql/11_pgvector_ai_knowledge.sql`):**
+  - **743 chunks** embedded with `gemini-embedding-001` (768d, L2-normalized): **719 legal chunks** parsed by `Điều / khoản` from 8 official Vietnamese Government Gazette / SBV documents (`32/2024/QH15`, `52/2024/NĐ-CP`, `40/2024/TT-NHNN`, `18/2024/TT-NHNN`, `17/2024/TT-NHNN`, `50/2024/TT-NHNN`, `15/2024/TT-NHNN`, `20/2022/TT-NHNN`, provenance in [`data/ai/sources.json`](data/ai/sources.json)) + **24 internal SOP chunks** (`data/ai/banking_kb/*.md`).
+  - Queries Supabase `pgvector` (HNSW cosine) + PostgreSQL `tsvector` FTS RRF when DB is awake, with an in-memory fallback over compact float16 binary vectors (`data/ai/kb_vectors.f16`, 1.1 MB).
+- **Human-in-the-Loop Triage & SSE Streaming (`src/triage/`, `src/actions/`, `src/chat/`):**
+  - LLMs never mutate banking records directly; recommended `FREEZE_CARD` / `LOWER_BUDGET_LIMIT` actions create short-lived `PENDING` proposals executed only after JWT-verified owner confirmation.
+  - Full measured evaluation results (RAG `Hit@1 95.8% / Hit@3 100% / MRR@10 0.979`, NL2SQL `100% AST valid` & `100% adversarial block rate`, p50 `1.11 s`): [`docs/ai-eval-report.md`](docs/ai-eval-report.md).
 
 ---
 
@@ -157,6 +182,10 @@ node tests/backend-root.test.js
 node tests/cors-origin.test.js
 node tests/login-default-credentials.test.js
 node tests/modal-contract.test.js
+
+# AI layer tests (TypeScript guardrails, AST validator, LangGraph NL2SQL, HITL, offline RAG regression)
+npm run build:ai
+for f in tests/ai/*.test.js; do node "$f"; done
 
 # Python DE, DQ & ML pipeline tests
 python -m unittest discover -s tests/python -v

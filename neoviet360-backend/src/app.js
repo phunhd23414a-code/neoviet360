@@ -11,6 +11,8 @@ const featuresRoutes = require("./routes/features.routes");
 const externalRoutes = require("./routes/external.routes");
 const paymentRoutes = require("./routes/payment.routes");
 const analyticsRoutes = require("./routes/analytics.routes");
+const aiRoutes = require("./routes/ai.routes");
+const { getAiCapabilities } = require("./controllers/ai.controller");
 const { errorHandler } = require("./middleware/errorHandler");
 const { checkDbAvailability, triggerSupabaseRestore } = require("./utils/dbHealth");
 
@@ -102,7 +104,12 @@ app.get("/", (req, res) => {
       "/api/analytics/cohort-retention",
       "/api/analytics/anomalies",
       "/api/analytics/forecast",
-      "/api/analytics/user-segments"
+      "/api/analytics/user-segments",
+      "/api/ai/sql",
+      "/api/ai/kb/search",
+      "/api/ai/triage",
+      "/api/ai/stream",
+      "/api/ai/actions/:actionId/confirm"
     ]
   });
 });
@@ -123,6 +130,7 @@ const healthHandler = async (req, res) => {
     db: dbStatus.available ? "connected" : "demo_fallback",
     dbLatencyMs: dbStatus.latencyMs,
     mode: dbStatus.available ? "live" : "demo",
+    ...getAiCapabilities(),
     wakeTriggered: Boolean(wakeResult?.triggered),
     ...(wakeResult ? { wake: wakeResult } : {}),
     timestamp: new Date().toISOString(),
@@ -164,6 +172,7 @@ app.use("/api/accounts", accountsRoutes);
 app.use("/api/transactions", transactionsRoutes);
 app.use("/api/transfer", transferRoutes);
 app.use("/api/analytics", analyticsRoutes);
+app.use("/api/ai", aiRoutes);
 app.use("/api", featuresRoutes);
 app.use("/api", externalRoutes);
 app.use("/api/payment", paymentRoutes);

@@ -42,9 +42,12 @@ jobs:
       - name: Install dependencies & generate Prisma Client
         run: npm ci
 
-      - name: Run JavaScript test suite
+      - name: Build TypeScript AI layer
+        run: npm run build:ai
+
+      - name: Run JavaScript & AI test suites
         run: |
-          for test_file in tests/*.test.js; do
+          for test_file in tests/*.test.js tests/ai/*.test.js; do
             echo "=== Running $test_file ==="
             node "$test_file"
           done

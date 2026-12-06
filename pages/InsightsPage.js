@@ -11,6 +11,7 @@ const InsightsPage = {
   TABS: [
     { id: 'overview', icon: 'layout-dashboard', label: 'Tổng quan & Dòng tiền', tag: 'BA / DA' },
     { id: 'ml', icon: 'brain-circuit', label: 'Dự báo & Bất thường', tag: 'ML / DS' },
+    { id: 'ai_copilot', icon: 'sparkles', label: 'AI Copilot · NL2SQL · RAG', tag: 'GenAI' },
     { id: 'segments', icon: 'users', label: 'Phân khúc & Retention', tag: 'BA' },
     { id: 'engineering', icon: 'database', label: 'Data Engineering & Quality', tag: 'DE' },
     { id: 'markets', icon: 'globe', label: 'Thị trường & AI Coach', tag: 'Classic' }
@@ -333,6 +334,7 @@ const InsightsPage = {
       const d = InsightsPage._data || InsightsPage._normalize({});
       if (valid === 'overview') InsightsPage.renderOverview(el, d);
       else if (valid === 'ml') InsightsPage.renderML(el, d);
+      else if (valid === 'ai_copilot' && typeof AiCopilotPanel !== 'undefined') AiCopilotPanel.render(el, d);
       else if (valid === 'segments') InsightsPage.renderSegments(el, d);
       else if (valid === 'engineering') InsightsPage.renderEngineering(el, d);
       else InsightsPage.renderMarkets(el);
@@ -591,7 +593,7 @@ const InsightsPage = {
         <div class="overflow-x-auto max-h-[480px] overflow-y-auto">
           <table class="w-full text-[12px] text-ai-muted">
             <thead class="sticky top-0 bg-[rgba(15,23,42,0.95)]"><tr class="text-[10px] font-mono uppercase tracking-wider text-left border-b border-white/10">
-              <th class="py-2 pr-3">Thời gian / User</th><th class="py-2 pr-3">Danh mục</th><th class="py-2 pr-3 text-right">Số tiền</th><th class="py-2 pr-3">Risk</th><th class="py-2 pr-3">Mức độ</th><th class="py-2">Lý do</th>
+              <th class="py-2 pr-3">Thời gian / User</th><th class="py-2 pr-3">Danh mục</th><th class="py-2 pr-3 text-right">Số tiền</th><th class="py-2 pr-3">Risk</th><th class="py-2 pr-3">Mức độ</th><th class="py-2 pr-3">Lý do</th><th class="py-2 text-right">AI Triage</th>
             </tr></thead>
             <tbody id="ins-anomaly-body"></tbody>
           </table>
@@ -666,7 +668,8 @@ const InsightsPage = {
       return 'bg-status-highlight/15 text-status-highlight border-status-highlight/30';
     };
 
-    body.innerHTML = rows.length ? rows.slice(0, 100).map((a) => {
+    InsightsPage._filteredAnomalies = rows.slice(0, 100);
+    body.innerHTML = rows.length ? InsightsPage._filteredAnomalies.map((a, idx) => {
       const risk = Math.max(0, Math.min(100, P._ratioPct(a.risk_score)));
       const riskColor = risk >= 80 ? 'bg-status-alert' : risk >= 50 ? 'bg-yellow-400' : 'bg-status-highlight';
       const orig = a.amount_original !== undefined && a.currency && a.currency !== 'VND'
@@ -678,9 +681,22 @@ const InsightsPage = {
           <td class="py-2.5 pr-3 text-right"><div class="font-mono text-white font-semibold">${P._vnd(a.amount_vnd)}</div>${orig}<div class="text-[10px] font-mono">${E(a.currency || 'VND')}</div></td>
           <td class="py-2.5 pr-3 min-w-[90px]"><div class="font-mono text-white text-[11px] mb-1">${risk.toFixed(0)}</div><div class="h-1.5 bg-white/10 rounded-full overflow-hidden"><div class="h-full ${riskColor}" style="width:${risk}%"></div></div></td>
           <td class="py-2.5 pr-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${sevBadge(a.severity)}">${E(a.severity)}</span></td>
-          <td class="py-2.5 text-[11px] leading-relaxed min-w-[240px]">${E(a.reason)}</td>
+          <td class="py-2.5 pr-3 text-[11px] leading-relaxed min-w-[220px]">${E(a.reason)}</td>
+          <td class="py-2.5 text-right whitespace-nowrap">
+            <button type="button" onclick="InsightsPage.triageAnomaly(${idx})"
+              class="px-2.5 py-1 rounded-lg bg-status-highlight/15 hover:bg-status-highlight/25 border border-status-highlight/30 text-status-highlight text-[10px] font-bold">
+              Điều tra AI
+            </button>
+          </td>
         </tr>`;
-    }).join('') : `<tr><td colspan="6">${P._empty('Không có giao dịch phù hợp bộ lọc')}</td></tr>`;
+    }).join('') : `<tr><td colspan="7">${P._empty('Không có giao dịch phù hợp bộ lọc')}</td></tr>`;
+  },
+
+  triageAnomaly: (idx) => {
+    const row = (InsightsPage._filteredAnomalies || [])[idx];
+    if (row && typeof AiCopilotPanel !== 'undefined') {
+      AiCopilotPanel.investigateAnomaly(row);
+    }
   },
 
   // ---------------------------------------------------------------------------

@@ -70,4 +70,12 @@ src/models/train_all.py  (Ridge/RF/GB Forecasting, Isolation Forest Anomaly, K-M
 ## 4. Separation of Responsibilities in PostgreSQL
 
 - **`public` schema (OLTP)**: 19 Prisma-managed operational tables (`users`, `accounts`, `transactions`, `budgets`, `savings_goals`, `loans`, `cards`, `bills`, `split_bills`, `notifications`, `rewards`, `fx_rates`, `crypto_prices`, `chat_history`, `carbon_tracks`, `topups`, `ewallet_transactions`, `qr_pay_transactions`, `scheduled_payments`).
-- **`analytics` schema (OLAP)**: Staging tables (`staging_synthetic_users`, `staging_synthetic_transactions`) and dimensional star schema (`dim_date`, `dim_user`, `dim_category`, `dim_account`, `fact_transaction`, `fact_daily_cashflow`, `fact_monthly_spending`) refreshed via `analytics/sql/99_refresh_analytics.sql`.
+- **`analytics` schema (OLAP)**: Staging tables (`staging_synthetic_users`, `staging_synthetic_transactions`), dimensional star schema (`dim_date`, `dim_user`, `dim_category`, `dim_account`, `fact_transaction`, `fact_daily_cashflow`, `fact_monthly_spending`) refreshed via `analytics/sql/99_refresh_analytics.sql`, and `analytics.ai_knowledge_chunks` (`vector(768)` HNSW + `tsvector` GIN) via `analytics/sql/11_pgvector_ai_knowledge.sql`.
+
+## 5. TypeScript AI Layer (`neoviet360-ai/`)
+
+- Compiled to CommonJS (`npm run build:ai`) and packaged into `api/index.js` via `vercel.json` (`includeFiles`).
+- **Guardrails**: `piiRedactor.ts` + `injectionGuard.ts` run before every LLM call; `logger.ts` outputs structured JSON with secret-key redaction.
+- **Guarded NL2SQL**: `LangGraph.js StateGraph` (`generate_sql -> validate_ast -> execute_sql`, with 1-turn `repair_sql`) + `Vercel AI SDK` (`generateText` + Zod `Output.object`) + `node-sql-parser` PostgreSQL AST sandbox (`SELECT`-only over 7 `analytics.*` tables, `LIMIT <= 200`, read-only TX `3000ms`).
+- **Banking Regulation & SOP RAG**: 743 chunks (8 official Vietnamese Government Gazette/SBV laws + 4 internal SOPs) embedded with `gemini-embedding-001` (768d), served via Supabase `pgvector` + FTS or committed float16 binary fallback (`data/ai/kb_vectors.f16`, 1.1 MB).
+- **HITL Triage & SSE Streaming**: `POST /api/ai/triage` and `POST /api/ai/stream` (`streamText`) register `PENDING` proposals in `hitlStore.ts`; mutations execute only on JWT-authenticated `POST /api/ai/actions/:actionId/confirm`. Evaluation metrics: `docs/ai-eval-report.md`.

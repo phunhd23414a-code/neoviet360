@@ -5,7 +5,8 @@
   "outputDirectory": "dist",
   "functions": {
     "api/index.js": {
-      "includeFiles": "{neoviet360-backend/**,data/analytics_snapshot.json}"
+      "maxDuration": 30,
+      "includeFiles": "{neoviet360-backend/**,neoviet360-ai/dist/**,data/analytics_snapshot.json,data/ai/**}"
     }
   },
   "rewrites": [
