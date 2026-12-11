@@ -593,9 +593,9 @@ async function rejectActionHandler(req, res) {
 
 async function bootstrapKbHandler(req, res) {
   try {
-    const email = String(req.user?.email || "").toLowerCase();
-    const adminEmail = String(process.env.ADMIN_EMAIL || "admin@neoviet360.vn").trim().toLowerCase();
-    if (email !== adminEmail || req.user?.mock) {
+    const email = String(req.user?.email || "").trim().toLowerCase();
+    const adminEmail = String(process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+    if (!adminEmail || email !== adminEmail || req.user?.mock) {
       return res.status(403).json({
         ok: false,
         message: "Admin database session required to bootstrap pgvector corpus."
