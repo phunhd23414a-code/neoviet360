@@ -24,9 +24,12 @@ const FxExchangePage = {
 
     container.innerHTML = `
       <div class="max-w-4xl mx-auto w-full pt-4 animate__animated animate__fadeIn">
-        <div class="flex items-center gap-3 mb-8">
-          ${BackButton.render()}
-          <h2 class="text-xl font-bold text-white tracking-wide">Chuyển đổi ngoại tệ</h2>
+        <div class="flex items-center justify-between gap-3 mb-8">
+          <div class="flex items-center gap-3">
+            ${BackButton.render()}
+            <h2 class="text-xl font-bold text-white tracking-wide">Chuyển đổi ngoại tệ</h2>
+          </div>
+          <span data-simulation-badge class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-status-warning/15 text-status-warning border border-status-warning/40">Mô phỏng</span>
         </div>
         
         <div class="grid grid-cols-1 md:grid-cols-2 gap-8">

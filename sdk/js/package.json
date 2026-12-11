@@ -1,0 +1,12 @@
+{
+  "name": "@neoviet360/payments-sdk",
+  "version": "1.0.0",
+  "description": "Zero-dependency JavaScript/TypeScript SDK for NeoViet360 VietQR Payment Collection & SePay Webhook Verification",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {}
+}

@@ -13,6 +13,18 @@ const {
   triggerSupabaseRestore
 } = require("../utils/dbHealth");
 
+const STEP_UP_TTL_SECONDS = 300;
+const DEMO_REGISTERED_PASSWORDS = new Map();
+const MAX_DEMO_REGISTERED_ENTRIES = 500;
+
+function rememberDemoPasswordHash(userId, hash) {
+  if (DEMO_REGISTERED_PASSWORDS.size >= MAX_DEMO_REGISTERED_ENTRIES) {
+    const oldestKey = DEMO_REGISTERED_PASSWORDS.keys().next().value;
+    DEMO_REGISTERED_PASSWORDS.delete(oldestKey);
+  }
+  DEMO_REGISTERED_PASSWORDS.set(userId, hash);
+}
+
 const signToken = (user, { mock = false } = {}) =>
   jwt.sign(
     {
@@ -26,6 +38,39 @@ const signToken = (user, { mock = false } = {}) =>
     { algorithm: JWT_ALGORITHM, expiresIn: process.env.JWT_EXPIRES_IN || (mock ? "24h" : "7d") }
   );
 
+const signStepUpToken = (userId, purpose = "transfer") =>
+  jwt.sign(
+    {
+      sub: userId,
+      purpose,
+      type: "step_up"
+    },
+    getJwtSecret(),
+    { algorithm: JWT_ALGORITHM, expiresIn: STEP_UP_TTL_SECONDS }
+  );
+
+const verifyStepUpToken = (token, { userId, purpose = "transfer" } = {}) => {
+  if (!token || typeof token !== "string") {
+    throw httpError(403, "Yêu cầu xác thực mật khẩu trước khi chuyển tiền.");
+  }
+  let payload;
+  try {
+    payload = jwt.verify(token.trim(), getJwtSecret(), { algorithms: [JWT_ALGORITHM] });
+  } catch {
+    throw httpError(403, "Mã xác thực chuyển tiền không hợp lệ hoặc đã hết hạn. Vui lòng xác nhận lại mật khẩu.");
+  }
+  if (
+    !payload ||
+    payload.type !== "step_up" ||
+    payload.purpose !== purpose ||
+    !userId ||
+    payload.sub !== userId
+  ) {
+    throw httpError(403, "Mã xác thực chuyển tiền không khớp người dùng hoặc mục đích giao dịch.");
+  }
+  return payload;
+};
+
 const publicUser = (user) => ({
   id: user.id,
   email: user.email,
@@ -33,6 +78,12 @@ const publicUser = (user) => ({
   fullName: user.fullName || user.name,
   avatar: user.avatar || null,
   provider: user.provider || "LOCAL",
+  hasPassword:
+    user.hasPassword !== undefined
+      ? Boolean(user.hasPassword)
+      : user.mock
+        ? (user.provider || "LOCAL") === "LOCAL"
+        : Boolean(user.passwordHash),
   phone: user.phone || null,
   kycStatus: user.kycStatus || "VERIFIED",
   tier: user.tier || "Thành viên",
@@ -64,11 +115,14 @@ const register = asyncHandler(async (req, res) => {
       fullName: displayName,
       avatar: null,
       provider: "LOCAL",
+      hasPassword: true,
       phone: "0909123456",
       kycStatus: "VERIFIED",
       tier: "Thành viên",
       createdAt: new Date().toISOString()
     };
+    const demoPasswordHash = await bcrypt.hash(password, 10);
+    rememberDemoPasswordHash(demoUser.id, demoPasswordHash);
 
     return res.status(201).json({
       token: signToken(demoUser, { mock: true }),
@@ -110,11 +164,14 @@ const register = asyncHandler(async (req, res) => {
       fullName: displayName,
       avatar: null,
       provider: "LOCAL",
+      hasPassword: true,
       phone: "0909123456",
       kycStatus: "VERIFIED",
       tier: "Thành viên",
       createdAt: new Date().toISOString()
     };
+    const demoPasswordHash = await bcrypt.hash(password, 10);
+    rememberDemoPasswordHash(demoUser.id, demoPasswordHash);
     return res.status(201).json({
       token: signToken(demoUser, { mock: true }),
       user: publicUser(demoUser),
@@ -187,6 +244,57 @@ const me = asyncHandler(async (req, res) => {
   res.json({
     user: publicUser(req.user),
     mode: req.user?.mock ? "demo" : "live"
+  });
+});
+
+const verifyPassword = asyncHandler(async (req, res) => {
+  const { password } = req.body || {};
+  if (!password || typeof password !== "string") {
+    throw httpError(400, "Vui lòng nhập mật khẩu để xác nhận.");
+  }
+
+  // Demo/mock session verification
+  if (req.user?.mock) {
+    const emailKey = String(req.user.email || "").toLowerCase();
+    const expectedDemoPassword = DEMO_PASSWORDS[emailKey];
+    if (expectedDemoPassword !== undefined) {
+      if (expectedDemoPassword !== password) {
+        throw httpError(401, "Mật khẩu xác nhận không chính xác.");
+      }
+    } else if (DEMO_REGISTERED_PASSWORDS.has(req.user.id)) {
+      const storedHash = DEMO_REGISTERED_PASSWORDS.get(req.user.id);
+      const okDemo = await bcrypt.compare(password, storedHash);
+      if (!okDemo) {
+        throw httpError(401, "Mật khẩu xác nhận không chính xác.");
+      }
+    }
+    // DB-outage fallback sessions without a local cached hash succeed in demo fallback mode
+    return res.json({
+      ok: true,
+      verified: true,
+      mode: "demo",
+      stepUpToken: signStepUpToken(req.userId, "transfer"),
+      expiresInSeconds: STEP_UP_TTL_SECONDS
+    });
+  }
+
+  const user = await prisma.user.findUnique({ where: { id: req.userId } });
+  if (!user) throw httpError(401, "Người dùng không tồn tại.");
+  if (!user.passwordHash) {
+    throw httpError(400, "Tài khoản đăng nhập qua OAuth chưa thiết lập mật khẩu cục bộ.");
+  }
+
+  const ok = await bcrypt.compare(password, user.passwordHash);
+  if (!ok) {
+    throw httpError(401, "Mật khẩu xác nhận không chính xác.");
+  }
+
+  return res.json({
+    ok: true,
+    verified: true,
+    mode: "live",
+    stepUpToken: signStepUpToken(user.id, "transfer"),
+    expiresInSeconds: STEP_UP_TTL_SECONDS
   });
 });
 
@@ -294,10 +402,14 @@ module.exports = {
   register,
   login,
   me,
+  verifyPassword,
   googleStart,
   googleCallback,
   zaloStart,
   zaloCallback,
   signToken,
+  signStepUpToken,
+  verifyStepUpToken,
+  STEP_UP_TTL_SECONDS,
   publicUser
 };

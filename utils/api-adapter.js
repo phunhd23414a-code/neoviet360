@@ -166,6 +166,7 @@ class APIAdapter {
       method,
       headers: {
         'Content-Type': 'application/json',
+        ...(requestOptions.headers || {})
       },
       ...(controller ? { signal: controller.signal } : {})
     };
@@ -183,7 +184,9 @@ class APIAdapter {
     }
 
     const isAuthCredentialEndpoint =
-      endpoint.startsWith('/api/auth/login') || endpoint.startsWith('/api/auth/register');
+      endpoint.startsWith('/api/auth/login') ||
+      endpoint.startsWith('/api/auth/register') ||
+      endpoint.startsWith('/api/auth/verify-password');
 
     try {
       const response = await fetch(url, options);
@@ -303,6 +306,9 @@ class APIAdapter {
 
     getMe: () => this.request('GET', '/api/auth/me'),
 
+    verifyPassword: (password) =>
+      this.request('POST', '/api/auth/verify-password', { password }),
+
     logout: () => {
       this.clearAuth();
       return Promise.resolve();
@@ -338,7 +344,44 @@ class APIAdapter {
 
   // Transfer API
   transfer = {
-    execute: (data) => this.request('POST', '/api/transfer', data),
+    execute: (data, opts = {}) => this.request('POST', '/api/transfer', data, opts),
+  };
+
+  // VietQR Merchant Collection & Reconciliation APIs (JWT Console)
+  collect = {
+    getMerchant: () => this.request('GET', '/api/v1/merchants/me'),
+
+    saveMerchant: (data) => this.request('PUT', '/api/v1/merchants/me', data),
+
+    rotateWebhookSecret: () => this.request('POST', '/api/v1/merchants/me/webhook-secret/rotate', {}),
+
+    listApiKeys: () => this.request('GET', '/api/v1/merchants/me/api-keys'),
+
+    createApiKey: (data) => this.request('POST', '/api/v1/merchants/me/api-keys', data),
+
+    revokeApiKey: (keyId) => this.request('DELETE', `/api/v1/merchants/me/api-keys/${encodeURIComponent(keyId)}`),
+
+    createIntent: (data, idempotencyKey) =>
+      this.request('POST', '/api/v1/merchants/me/payment-intents', data, {
+        headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}
+      }),
+
+    getIntent: (id) => this.request('GET', `/api/v1/merchants/me/payment-intents/${encodeURIComponent(id)}`),
+
+    listIntents: (params = {}) =>
+      this.request('GET', `/api/v1/merchants/me/payment-intents${buildQuery(params)}`),
+
+    cancelIntent: (id) =>
+      this.request('POST', `/api/v1/merchants/me/payment-intents/${encodeURIComponent(id)}/cancel`, {}),
+
+    getReconciliation: (date) =>
+      this.request('GET', `/api/v1/merchants/me/reconciliation${buildQuery({ date })}`),
+
+    manualMatch: (bankEventId, data) =>
+      this.request('POST', `/api/v1/merchants/me/unmatched/${encodeURIComponent(bankEventId)}/match`, data),
+
+    simulateBankEvent: (data) =>
+      this.request('POST', '/api/v1/merchants/me/simulate-bank-event', data),
   };
 
   // Topup APIs

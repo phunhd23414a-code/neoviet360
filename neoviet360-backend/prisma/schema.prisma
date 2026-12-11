@@ -129,6 +129,7 @@ model User {
   qrPayTxs       QrPayTransaction[]
   scheduledPmts  ScheduledPayment[]
   idempotencyKeys IdempotencyKey[]
+  merchant       Merchant?
 
   @@map("users")
 }
@@ -450,6 +451,7 @@ model IdempotencyKey {
   userId       String   @map("user_id")
   method       String
   path         String
+  requestHash  String?  @map("request_hash")
   statusCode   Int      @map("status_code")
   responseBody Json     @map("response_body")
   createdAt    DateTime @default(now()) @map("created_at")
@@ -459,4 +461,167 @@ model IdempotencyKey {
   @@unique([userId, key])
   @@index([createdAt])
   @@map("idempotency_keys")
+}
+
+// ==================== VIETQR MERCHANT COLLECTION & LEDGER ====================
+
+enum PaymentIntentStatus {
+  CREATED
+  UNDERPAID
+  PAID
+  OVERPAID
+  EXPIRED
+  CANCELLED
+}
+
+enum LedgerAccountType {
+  ASSET
+  LIABILITY
+  REVENUE
+  EXPENSE
+  EQUITY
+}
+
+model Merchant {
+  id                     String          @id @default(cuid())
+  userId                 String          @unique @map("user_id")
+  name                   String
+  bankBin                String          @map("bank_bin")
+  accountNumber          String          @map("account_number")
+  accountName            String          @map("account_name")
+  webhookSecretHash      String?         @map("webhook_secret_hash")
+  webhookSecretEncrypted String?         @map("webhook_secret_encrypted")
+  createdAt              DateTime        @default(now()) @map("created_at")
+  updatedAt              DateTime        @updatedAt @map("updated_at")
+
+  user                   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  apiKeys                ApiKey[]
+  paymentIntents         PaymentIntent[]
+  bankEvents             BankEvent[]
+  ledgerAccounts         LedgerAccount[]
+  ledgerEntries          LedgerEntry[]
+
+  @@map("merchants")
+}
+
+model ApiKey {
+  id         String    @id @default(cuid())
+  merchantId String    @map("merchant_id")
+  name       String
+  keyPrefix  String    @map("key_prefix")
+  keyHash    String    @unique @map("key_hash")
+  scopes     String[]
+  lastUsedAt DateTime? @map("last_used_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  merchant   Merchant  @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@map("api_keys")
+}
+
+model PaymentIntent {
+  id                String              @id @default(cuid())
+  merchantId        String              @map("merchant_id")
+  amountVnd         BigInt              @map("amount_vnd")
+  receivedAmountVnd BigInt              @default(0) @map("received_amount_vnd")
+  currency          String              @default("VND")
+  referenceCode     String              @unique @map("reference_code")
+  status            PaymentIntentStatus @default(CREATED)
+  description       String?
+  qrPayload         String              @map("qr_payload")
+  expiresAt         DateTime            @map("expires_at")
+  paidAt            DateTime?           @map("paid_at")
+  cancelledAt       DateTime?           @map("cancelled_at")
+  metadata          Json?
+  createdAt         DateTime            @default(now()) @map("created_at")
+  updatedAt         DateTime            @updatedAt @map("updated_at")
+
+  merchant          Merchant            @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  bankEvents        BankEvent[]
+
+  @@index([merchantId, createdAt])
+  @@index([merchantId, status])
+  @@map("payment_intents")
+}
+
+model BankEvent {
+  id              String         @id @default(cuid())
+  merchantId      String         @map("merchant_id")
+  provider        String         @default("SEPAY")
+  providerEventId String         @map("provider_event_id")
+  transferType    String         @default("in") @map("transfer_type")
+  amountVnd       BigInt         @map("amount_vnd")
+  content         String
+  gateway         String?
+  accountNumber   String?        @map("account_number")
+  referenceCode   String?        @map("reference_code")
+  rawPayload      Json           @map("raw_payload")
+  receivedAt      DateTime       @map("received_at")
+  matchedIntentId String?        @map("matched_intent_id")
+  matchStatus     String         @default("UNMATCHED") @map("match_status")
+  matchedAt       DateTime?      @map("matched_at")
+  matchedByUserId String?        @map("matched_by_user_id")
+  matchNote       String?        @map("match_note")
+  createdAt       DateTime       @default(now()) @map("created_at")
+
+  merchant        Merchant       @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  matchedIntent   PaymentIntent? @relation(fields: [matchedIntentId], references: [id], onDelete: SetNull)
+
+  @@unique([merchantId, provider, providerEventId])
+  @@index([merchantId, receivedAt])
+  @@index([merchantId, matchStatus])
+  @@index([matchedIntentId])
+  @@map("bank_events")
+}
+
+model LedgerAccount {
+  id         String            @id @default(cuid())
+  merchantId String            @map("merchant_id")
+  code       String
+  name       String
+  type       LedgerAccountType
+  currency   String            @default("VND")
+  createdAt  DateTime          @default(now()) @map("created_at")
+
+  merchant   Merchant          @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  lines      LedgerLine[]
+
+  @@unique([merchantId, code])
+  @@index([merchantId])
+  @@map("ledger_accounts")
+}
+
+model LedgerEntry {
+  id            String       @id @default(cuid())
+  merchantId    String       @map("merchant_id")
+  entryType     String       @map("entry_type")
+  referenceType String       @map("reference_type")
+  referenceId   String       @map("reference_id")
+  description   String?
+  metadata      Json?
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  merchant      Merchant     @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  lines         LedgerLine[]
+
+  @@index([merchantId, createdAt])
+  @@index([referenceType, referenceId])
+  @@map("ledger_entries")
+}
+
+model LedgerLine {
+  id        String        @id @default(cuid())
+  entryId   String        @map("entry_id")
+  accountId String        @map("account_id")
+  amountVnd BigInt        @map("amount_vnd")
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  entry     LedgerEntry   @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  account   LedgerAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([entryId])
+  @@index([accountId, createdAt])
+  @@map("ledger_lines")
 }

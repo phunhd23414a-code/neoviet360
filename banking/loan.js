@@ -3,12 +3,15 @@ const LoanPage = {
   render: (container) => {
     container.innerHTML = `
       <div class="max-w-3xl mx-auto w-full pt-4 animate__animated animate__fadeIn pb-24 md:pb-8">
-        <div class="flex items-center gap-3 mb-8">
-          ${BackButton.render()}
-          <div>
-            <h2 class="text-xl font-bold text-white tracking-wide">Vay Tiêu Dùng & Trả Góp (BNPL)</h2>
-            <p class="text-[12px] text-ai-muted mt-1">Duyệt hạn mức siêu tốc - Mua trước trả sau</p>
+        <div class="flex items-center justify-between gap-3 mb-8">
+          <div class="flex items-center gap-3">
+            ${BackButton.render()}
+            <div>
+              <h2 class="text-xl font-bold text-white tracking-wide">Vay Tiêu Dùng & Trả Góp (BNPL)</h2>
+              <p class="text-[12px] text-ai-muted mt-1">Duyệt hạn mức siêu tốc - Mua trước trả sau</p>
+            </div>
           </div>
+          <span data-simulation-badge class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-status-warning/15 text-status-warning border border-status-warning/40 shrink-0">Mô phỏng</span>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-12 gap-6">

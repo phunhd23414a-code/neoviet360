@@ -2,6 +2,7 @@
 const PaymentsPage = {
   render: (container) => {
     const methods = [
+      { id: 'collect', icon: 'store', label: 'Thu tiền VietQR (Cửa hàng)', desc: 'Tạo mã VietQR động, nhận báo có SePay & đối soát sổ cái kép', theme: 'text-status-success', glow: 'shadow-[0_0_20px_rgba(0,230,118,0.15)]' },
       { id: 'transfer', icon: 'send', label: 'Chuyển khoản liên ngân hàng', desc: 'Kết nối mạng lưới VCB Digibank toàn quốc', theme: 'text-status-highlight', glow: 'shadow-[0_0_20px_rgba(0,245,255,0.15)]' },
       { id: 'qr-pay', icon: 'qr-code', label: 'Quét mã VNPAY QR', desc: 'Thanh toán tức thời qua cổng quang học AI', theme: 'text-status-success', glow: 'shadow-[0_0_20px_rgba(0,230,118,0.15)]' },
       { id: 'bill-pay', icon: 'receipt', label: 'Thanh toán hóa đơn', desc: 'Tự động quét cước EVN, Nước, Internet', theme: 'text-status-warning', glow: 'shadow-[0_0_20px_rgba(255,184,0,0.15)]' },

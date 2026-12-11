@@ -12,6 +12,7 @@ const externalRoutes = require("./routes/external.routes");
 const paymentRoutes = require("./routes/payment.routes");
 const analyticsRoutes = require("./routes/analytics.routes");
 const aiRoutes = require("./routes/ai.routes");
+const paymentsV1Routes = require("./routes/paymentsV1.routes");
 const { getAiCapabilities } = require("./controllers/ai.controller");
 const { errorHandler } = require("./middleware/errorHandler");
 const { createRateLimiter, getClientIp } = require("./middleware/rateLimit");
@@ -59,13 +60,20 @@ app.use(cors({
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Idempotency-Key"]
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Idempotency-Key", "X-SePay-Signature", "X-SePay-Timestamp", "X-Step-Up-Token"]
 }));
 
 // Handle preflight OPTIONS requests
 app.options("*", cors());
 
-app.use(express.json({ limit: "2mb" }));
+app.use(
+  express.json({
+    limit: "2mb",
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    }
+  })
+);
 
 app.get("/", (req, res) => {
   res.json({
@@ -113,7 +121,11 @@ app.get("/", (req, res) => {
       "/api/ai/kb/search",
       "/api/ai/triage",
       "/api/ai/stream",
-      "/api/ai/actions/:actionId/confirm"
+      "/api/ai/actions/:actionId/confirm",
+      "/api/v1/payment-intents",
+      "/api/v1/reconciliation",
+      "/api/v1/webhooks/sepay/:merchantId",
+      "/api/v1/merchants/me"
     ]
   });
 });
@@ -182,6 +194,7 @@ app.use("/api/transactions", transactionsRoutes);
 app.use("/api/transfer", transferRoutes);
 app.use("/api/analytics", analyticsRoutes);
 app.use("/api/ai", aiRoutes);
+app.use("/api/v1", paymentsV1Routes);
 app.use("/api", featuresRoutes);
 app.use("/api", externalRoutes);
 app.use("/api/payment", paymentRoutes);

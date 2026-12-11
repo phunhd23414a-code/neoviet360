@@ -4,62 +4,19 @@ const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const { shouldUseDemoFallback } = require("../utils/dbHealth");
 const { validateBody, transferSchema } = require("../validation/schemas");
-
-const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
-const IDEMPOTENCY_MAX_ENTRIES = 1000;
-const memoryIdempotencyStore = new Map();
-
-function _resetIdempotencyCache() {
-  memoryIdempotencyStore.clear();
-}
-
-function isIdempotencyTableMissing(err) {
-  if (!err) return false;
-  if (err.code === "P2021" || err.code === "P2022") return true;
-  const msg = String(err.message || "");
-  return /idempotency_keys.*does not exist|42P01|no such table/i.test(msg);
-}
-
-function getMemoryIdempotency(cacheKey) {
-  const entry = memoryIdempotencyStore.get(cacheKey);
-  if (!entry) return null;
-  if (Date.now() - entry.createdAt > IDEMPOTENCY_TTL_MS) {
-    memoryIdempotencyStore.delete(cacheKey);
-    return null;
-  }
-  return entry;
-}
-
-function setMemoryIdempotency(cacheKey, statusCode, responseBody) {
-  if (memoryIdempotencyStore.size >= IDEMPOTENCY_MAX_ENTRIES) {
-    const oldestKey = memoryIdempotencyStore.keys().next().value;
-    if (oldestKey !== undefined) memoryIdempotencyStore.delete(oldestKey);
-  }
-  memoryIdempotencyStore.set(cacheKey, {
-    statusCode,
-    responseBody,
-    createdAt: Date.now()
-  });
-}
-
-function extractIdempotencyKey(req) {
-  const raw = req.headers["idempotency-key"];
-  if (raw === undefined) return null;
-  const key = String(raw).trim();
-  if (!key || key.length > 128) {
-    throw httpError(400, "Idempotency-Key header must be 1 to 128 characters");
-  }
-  return key;
-}
-
-function serializeTransaction(txObj) {
-  return JSON.parse(
-    JSON.stringify(txObj, (_k, value) => {
-      if (value instanceof Prisma.Decimal) return value.toString();
-      return value;
-    })
-  );
-}
+const { verifyStepUpToken } = require("./auth.controller");
+const {
+  extractIdempotencyKey,
+  computeRequestHash,
+  serializeJsonSafe,
+  getMemoryIdempotency,
+  setMemoryIdempotency,
+  assertMatchingHash,
+  lookupIdempotency,
+  saveIdempotencyInTx,
+  resolveIdempotencyRace,
+  _resetIdempotencyCache
+} = require("../utils/idempotency");
 
 const transfer = asyncHandler(async (req, res) => {
   const data = validateBody(transferSchema, req.body);
@@ -74,12 +31,14 @@ const transfer = asyncHandler(async (req, res) => {
   }
 
   const idempotencyKey = extractIdempotencyKey(req);
-  const cacheKey = idempotencyKey ? `${req.userId}:${idempotencyKey}` : null;
+  const routePath = req.baseUrl || "/api/transfer";
+  const requestHash = idempotencyKey ? computeRequestHash(req.method, routePath, data) : null;
 
   if (await shouldUseDemoFallback(req)) {
-    if (cacheKey) {
-      const cached = getMemoryIdempotency(cacheKey);
+    if (idempotencyKey) {
+      const cached = getMemoryIdempotency(req.userId, idempotencyKey);
       if (cached) {
+        assertMatchingHash(cached.requestHash, requestHash);
         res.set("X-NeoViet-Mode", "demo");
         res.set("Idempotency-Replayed", "true");
         return res.status(cached.statusCode).json(cached.responseBody);
@@ -103,41 +62,31 @@ const transfer = asyncHandler(async (req, res) => {
       updatedAt: now,
       mode: "demo"
     };
-    if (cacheKey) {
-      setMemoryIdempotency(cacheKey, 201, demoTx);
+    if (idempotencyKey) {
+      setMemoryIdempotency(req.userId, idempotencyKey, requestHash, 201, demoTx);
     }
     return res.status(201).json(demoTx);
   }
 
-  // Pre-check idempotency outside $transaction so a missing table never aborts a PG transaction
-  let useDbIdempotency = Boolean(idempotencyKey && prisma.idempotencyKey);
-  if (idempotencyKey) {
-    if (useDbIdempotency) {
-      try {
-        const existing = await prisma.idempotencyKey.findUnique({
-          where: { userId_key: { userId: req.userId, key: idempotencyKey } }
-        });
-        if (existing) {
-          res.set("Idempotency-Replayed", "true");
-          return res.status(existing.statusCode || 201).json(existing.responseBody);
-        }
-      } catch (err) {
-        if (isIdempotencyTableMissing(err)) {
-          useDbIdempotency = false;
-        } else {
-          throw err;
-        }
-      }
-    }
-
-    if (!useDbIdempotency) {
-      const memExisting = getMemoryIdempotency(cacheKey);
-      if (memExisting) {
-        res.set("Idempotency-Replayed", "true");
-        return res.status(memExisting.statusCode).json(memExisting.responseBody);
-      }
-    }
+  // Enforce 5-minute signed step-up token for live sessions whose user has a local password.
+  // OAuth users without a passwordHash use plain confirmation; demo sessions returned above.
+  if (req.user && req.user.passwordHash) {
+    const stepUpToken = req.headers["x-step-up-token"];
+    verifyStepUpToken(stepUpToken, { userId: req.userId, purpose: "transfer" });
   }
+
+  // Pre-check idempotency outside $transaction so a missing table never aborts a PG transaction
+  const idemCheck = await lookupIdempotency({
+    prisma,
+    scopeUserId: req.userId,
+    key: idempotencyKey,
+    requestHash
+  });
+  if (idemCheck.hit) {
+    res.set("Idempotency-Replayed", "true");
+    return res.status(idemCheck.statusCode).json(idemCheck.responseBody);
+  }
+  const useDbIdempotency = idemCheck.useDb;
 
   let result;
   try {
@@ -240,37 +189,39 @@ const transfer = asyncHandler(async (req, res) => {
         }
       }
 
-      if (useDbIdempotency && tx.idempotencyKey) {
-        await tx.idempotencyKey.create({
-          data: {
-            key: idempotencyKey,
-            userId: req.userId,
-            method: req.method,
-            path: req.baseUrl || "/api/transfer",
-            statusCode: 201,
-            responseBody: serializeTransaction(transaction)
-          }
-        });
-      }
+      await saveIdempotencyInTx({
+        tx,
+        scopeUserId: req.userId,
+        key: idempotencyKey,
+        method: req.method,
+        path: routePath,
+        requestHash,
+        statusCode: 201,
+        responseBody: transaction,
+        useDb: useDbIdempotency
+      });
 
       return transaction;
     });
   } catch (err) {
-    // Handle concurrent duplicate Idempotency-Key race cleanly by returning committed response
-    if (useDbIdempotency && err && err.code === "P2002" && prisma.idempotencyKey) {
-      const existing = await prisma.idempotencyKey.findUnique({
-        where: { userId_key: { userId: req.userId, key: idempotencyKey } }
+    // Handle concurrent duplicate Idempotency-Key race cleanly by returning committed response (or 422 on mismatch)
+    if (useDbIdempotency && err && err.code === "P2002") {
+      const winner = await resolveIdempotencyRace({
+        prisma,
+        scopeUserId: req.userId,
+        key: idempotencyKey,
+        requestHash
       });
-      if (existing) {
+      if (winner) {
         res.set("Idempotency-Replayed", "true");
-        return res.status(existing.statusCode || 201).json(existing.responseBody);
+        return res.status(winner.statusCode).json(winner.responseBody);
       }
     }
     throw err;
   }
 
-  if (cacheKey && !useDbIdempotency) {
-    setMemoryIdempotency(cacheKey, 201, serializeTransaction(result));
+  if (idempotencyKey && !useDbIdempotency) {
+    setMemoryIdempotency(req.userId, idempotencyKey, requestHash, 201, serializeJsonSafe(result));
   }
 
   res.status(201).json(result);

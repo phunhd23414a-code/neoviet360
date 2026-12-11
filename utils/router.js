@@ -129,6 +129,8 @@ const router = {
         ActivityPage.render(mainContent);
       } else if (page === 'payments') {
         PaymentsPage.render(mainContent);
+      } else if (page === 'collect') {
+        CollectPage.render(mainContent);
       } else if (page === 'insights') {
         InsightsPage.render(mainContent);
       } else if (page === 'rewards') {

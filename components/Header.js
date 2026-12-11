@@ -4,6 +4,7 @@ const Header = {
     // 1. Menu điều hướng
     const menuItems = [
       { id: 'dashboard', label: 'Trang chủ' },
+      { id: 'collect', label: 'Thu tiền' },
       { id: 'activity', label: 'Lịch sử' },
       { id: 'payments', label: 'Thanh toán' },
       { id: 'marketplace', label: 'Hệ sinh thái' },
@@ -49,6 +50,7 @@ const Header = {
         <div class="mb-2">
           <div class="text-[11px] font-mono text-ai-muted uppercase tracking-widest mb-2 px-1">Gợi ý tính năng</div>
           <div class="flex flex-wrap gap-2">
+            <button onclick="router.navigate('collect'); Header.closeSearch();" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white text-[12px] transition-colors border border-white/5" aria-label="Thu tiền VietQR">Thu tiền VietQR</button>
             <button onclick="router.navigate('transfer'); Header.closeSearch();" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white text-[12px] transition-colors border border-white/5" aria-label="Chuyển khoản">Chuyển khoản</button>
             <button onclick="router.navigate('qr-pay'); Header.closeSearch();" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white text-[12px] transition-colors border border-white/5" aria-label="Quét mã QR">Quét mã QR</button>
             <button onclick="router.navigate('spending'); Header.closeSearch();" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white text-[12px] transition-colors border border-white/5" aria-label="Xem ngân sách">Ngân sách</button>

@@ -12,8 +12,14 @@ const TransferPage = {
     }
     const accounts = state.accounts.filter(a => a.currency === 'VND');
     const accOptions = accounts.map(a => `<option value="${a.id}">${a.name} - ${formatUtils.currency(a.balance, a.currency)}</option>`).join('');
+    const currentUser = window.auth?.getUser?.() || null;
+    const isOAuthWithoutPassword = Boolean(
+      currentUser &&
+      (currentUser.hasPassword === false ||
+        (currentUser.provider && currentUser.provider !== 'LOCAL' && currentUser.hasPassword !== true))
+    );
 
-    // Mock dữ liệu danh bạ người thụ hưởng
+    // Danh bạ thụ hưởng gợi ý
     const savedContacts = [
       { id: 'c1', name: 'Mẹ', account: '0011002233445', bank: 'Vietcombank', avatar: 'https://ui-avatars.com/api/?name=Me&background=FF5F56&color=fff' },
       { id: 'c2', name: 'Tech Co.', account: '1903123456789', bank: 'Techcombank', avatar: 'https://ui-avatars.com/api/?name=TC&background=00BCD4&color=fff' },
@@ -91,7 +97,7 @@ const TransferPage = {
 
         <div id="step-confirm" class="layer-primary rounded-3xl p-6 md:p-8 hidden">
           <h3 class="text-white text-lg font-bold mb-6 text-center">Xác nhận giao dịch</h3>
-          <div class="space-y-4 mb-8 bg-ai-surface p-6 rounded-2xl border border-white/5">
+          <div class="space-y-4 mb-6 bg-ai-surface p-6 rounded-2xl border border-white/5">
             <div class="flex justify-between border-b border-white/10 pb-3">
               <span class="text-ai-muted text-sm">Tài khoản nhận</span>
               <span id="conf-target" class="text-white font-semibold"></span>
@@ -113,40 +119,41 @@ const TransferPage = {
               <span id="conf-note" class="text-white font-medium text-right max-w-[60%] truncate"></span>
             </div>
           </div>
-          <div class="flex gap-4">
-            <button id="btn-back-confirm" class="w-1/3 bg-white/5 hover:bg-white/10 text-white py-3.5 rounded-xl font-semibold transition-colors">Hủy</button>
-            <button id="btn-submit-confirm" class="w-2/3 bg-status-highlight text-black py-3.5 rounded-xl font-bold transition-all shadow-[0_0_15px_rgba(0,245,255,0.4)]">Xác nhận</button>
-          </div>
-        </div>
 
-        <div id="step-otp" class="layer-primary rounded-3xl p-6 md:p-8 hidden text-center">
-          <div class="w-16 h-16 bg-status-highlight/20 rounded-full flex items-center justify-center mx-auto mb-4 border border-status-highlight/50">
-            <i data-lucide="shield-check" class="w-8 h-8 text-status-highlight"></i>
+          <div id="tf-password-confirm-group" class="mb-6 ${isOAuthWithoutPassword ? 'hidden' : ''}">
+            <label class="block text-[12px] font-mono text-ai-muted mb-2 uppercase tracking-widest">Xác nhận mật khẩu đăng nhập</label>
+            <input type="password" id="tf-confirm-password" autocomplete="current-password" placeholder="Nhập mật khẩu tài khoản để xác thực"
+                   class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3.5 text-white outline-none focus:border-status-highlight/50 transition-colors">
+            <p id="confirm-password-error" class="text-status-alert text-xs font-medium mt-2 hidden"></p>
           </div>
-          <h3 class="text-white text-xl font-bold mb-2">Xác thực bảo mật</h3>
-          <p class="text-ai-muted text-sm mb-8">Vui lòng nhập mã Smart OTP để hoàn tất giao dịch. <br/>(Mã thử nghiệm: <b class="text-white">123456</b>)</p>
-          
-          <input type="text" id="tf-otp" maxlength="6" autocomplete="off"
-                 class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-4 text-center text-3xl tracking-[0.5em] text-white outline-none focus:border-status-highlight/50 transition-colors" placeholder="------">
-          <p id="otp-error" class="text-status-alert text-sm font-medium mt-3 hidden">Mã OTP không hợp lệ, vui lòng thử lại!</p>
-          
-          <button id="btn-verify-otp" class="w-full bg-status-highlight text-black py-4 rounded-xl font-bold transition-all shadow-[0_0_15px_rgba(0,245,255,0.4)] mt-8 flex justify-center items-center gap-2">
-            XÁC THỰC & CHUYỂN TIỀN
-          </button>
+          ${
+            isOAuthWithoutPassword
+              ? `<div class="mb-6 rounded-xl bg-white/5 border border-white/10 px-4 py-3 text-xs text-ai-muted">
+                   Tài khoản đăng nhập qua OAuth không dùng mật khẩu cục bộ. Nhấn <b class="text-white">Xác nhận & Chuyển tiền</b> để thực hiện giao dịch.
+                 </div>`
+              : ''
+          }
+
+          <div class="flex gap-4">
+            <button id="btn-back-confirm" class="w-1/3 bg-white/5 hover:bg-white/10 text-white py-3.5 rounded-xl font-semibold transition-colors">Quay lại</button>
+            <button id="btn-submit-confirm" class="w-2/3 bg-status-highlight text-black py-3.5 rounded-xl font-bold transition-all shadow-[0_0_15px_rgba(0,245,255,0.4)] flex justify-center items-center gap-2">
+              Xác nhận & Chuyển tiền
+            </button>
+          </div>
         </div>
 
       </div>
     `;
     lucide.createIcons();
-    TransferPage.bindEvents(accounts);
+    TransferPage.bindEvents(accounts, { requiresPasswordConfirm: !isOAuthWithoutPassword });
   },
 
-  bindEvents: (accounts) => {
+  bindEvents: (accounts, { requiresPasswordConfirm = true } = {}) => {
     const stepForm = document.getElementById('step-form');
     const stepConfirm = document.getElementById('step-confirm');
-    const stepOtp = document.getElementById('step-otp');
 
     let transferData = {};
+    let transferIdempotencyKey = null;
 
     document.getElementById('transfer-form').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -155,7 +162,7 @@ const TransferPage = {
       const amount = parseFloat(document.getElementById('tf-amount').value);
       
       const sourceAcc = accounts.find(a => a.id === sourceId);
-      if (sourceAcc.balance < amount) {
+      if (sourceAcc && sourceAcc.balance < amount) {
         Modal.open(`
           <div class="p-6 text-center border-b border-white/5 relative">
             <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">
@@ -177,8 +184,7 @@ const TransferPage = {
         return;
       }
 
-      // Đẩy dữ liệu ra màn hình Confirm
-      const targetStr = document.getElementById('tf-target').value;
+      const targetStr = document.getElementById('tf-target').value.trim();
       const targetNameEl = document.getElementById('tf-target-name');
       const targetDisplayName = targetNameEl.classList.contains('hidden') ? 'Người nhận chưa xác định' : targetNameEl.textContent.replace('Người nhận: ', '');
 
@@ -188,16 +194,24 @@ const TransferPage = {
         targetStr: targetStr,
         merchantName: targetDisplayName,
         amount: amount,
-        note: document.getElementById('tf-note').value
+        note: document.getElementById('tf-note').value.trim()
       };
+      transferIdempotencyKey =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `tf-${Date.now()}`;
 
       document.getElementById('conf-target').textContent = transferData.targetStr;
       document.getElementById('conf-target-name').textContent = transferData.merchantName;
       document.getElementById('conf-amount').textContent = formatUtils.currency(transferData.amount, 'VND');
       document.getElementById('conf-note').textContent = transferData.note;
+      const pwInput = document.getElementById('tf-confirm-password');
+      if (pwInput) pwInput.value = '';
+      document.getElementById('confirm-password-error')?.classList.add('hidden');
 
       stepForm.classList.add('hidden');
       stepConfirm.classList.remove('hidden');
+      if (requiresPasswordConfirm && pwInput) pwInput.focus();
     });
 
     document.getElementById('btn-back-confirm').addEventListener('click', () => {
@@ -205,52 +219,66 @@ const TransferPage = {
       stepForm.classList.remove('hidden');
     });
 
-    document.getElementById('btn-submit-confirm').addEventListener('click', () => {
-      stepConfirm.classList.add('hidden');
-      stepOtp.classList.remove('hidden');
-      document.getElementById('tf-otp').focus();
-    });
+    document.getElementById('btn-submit-confirm').addEventListener('click', async () => {
+      const passwordInput = document.getElementById('tf-confirm-password');
+      const errorMsg = document.getElementById('confirm-password-error');
+      const btnConfirm = document.getElementById('btn-submit-confirm');
+      const password = passwordInput ? passwordInput.value : '';
 
-    document.getElementById('btn-verify-otp').addEventListener('click', async () => {
-      const otpVal = document.getElementById('tf-otp').value;
-      const errorMsg = document.getElementById('otp-error');
-      const btnVerify = document.getElementById('btn-verify-otp');
-
-      if (otpVal !== "123456") {
-        errorMsg.classList.remove('hidden');
+      if (requiresPasswordConfirm && !password) {
+        if (errorMsg) {
+          errorMsg.textContent = 'Vui lòng nhập mật khẩu đăng nhập để xác nhận giao dịch.';
+          errorMsg.classList.remove('hidden');
+        }
+        passwordInput?.focus();
         return;
       }
-      errorMsg.classList.add('hidden');
+      errorMsg?.classList.add('hidden');
 
-      btnVerify.disabled = true;
-      btnVerify.innerHTML = `<i class="animate-spin" data-lucide="loader"></i> ĐANG XỬ LÝ GIAO DỊCH...`;
+      btnConfirm.disabled = true;
+      btnConfirm.innerHTML = `<i class="animate-spin w-4 h-4" data-lucide="loader"></i> ĐANG XÁC THỰC & CHUYỂN TIỀN...`;
       lucide.createIcons();
-      
+
       try {
-        // Call backend API to execute transfer
-        await api.transfer.execute({
-          fromAccountId: transferData.sourceId,
-          toAccountNumber: transferData.targetStr, // Backend will resolve accountNumber to UUID
-          amount: transferData.amount,
-          description: transferData.note || 'Transfer',
-          category: 'TRANSFER'
-        });
-        
-        // Update UI on success
-        btnVerify.innerHTML = `<i data-lucide="check-circle" class="w-5 h-5"></i> GIAO DỊCH THÀNH CÔNG`;
-        btnVerify.classList.replace('bg-status-highlight', 'bg-status-success');
-        btnVerify.classList.replace('shadow-[0_0_15px_rgba(0,245,255,0.4)]', 'shadow-[0_0_15px_rgba(0,230,118,0.4)]');
+        let stepUpToken = null;
+        if (requiresPasswordConfirm) {
+          const verifyRes = await api.auth.verifyPassword(password);
+          stepUpToken = verifyRes?.stepUpToken || null;
+        }
+
+        const headers = {};
+        if (transferIdempotencyKey) headers['Idempotency-Key'] = transferIdempotencyKey;
+        if (stepUpToken) headers['X-Step-Up-Token'] = stepUpToken;
+
+        await api.transfer.execute(
+          {
+            fromAccountId: transferData.sourceId,
+            toAccountNumber: transferData.targetStr,
+            amount: transferData.amount,
+            description: transferData.note || 'Transfer',
+            category: 'TRANSFER'
+          },
+          { headers }
+        );
+
+        btnConfirm.innerHTML = `<i data-lucide="check-circle" class="w-5 h-5"></i> GIAO DỊCH THÀNH CÔNG`;
+        btnConfirm.classList.replace('bg-status-highlight', 'bg-status-success');
         lucide.createIcons();
 
-        await mockDelay(1500);
+        await mockDelay(1200);
         router.navigate('dashboard');
-        
       } catch (error) {
-        // Handle error
-        btnVerify.disabled = false;
-        btnVerify.innerHTML = `<i data-lucide="alert-circle" class="w-5 h-5"></i> THỬ LẠI`;
+        btnConfirm.disabled = false;
+        btnConfirm.innerHTML = `Xác nhận & Chuyển tiền`;
         lucide.createIcons();
-        
+
+        if ((error.status === 401 || error.status === 403) && requiresPasswordConfirm && errorMsg) {
+          errorMsg.textContent = error.message || 'Mật khẩu xác nhận không chính xác.';
+          errorMsg.classList.remove('hidden');
+          passwordInput?.focus();
+          return;
+        }
+
         Modal.open(`
           <div class="p-6 text-center border-b border-white/5 relative">
             <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">

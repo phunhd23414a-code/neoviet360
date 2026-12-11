@@ -1,0 +1,332 @@
+openapi: 3.1.0
+info:
+  title: NeoViet360 VietQR Payments & Reconciliation API
+  version: 1.0.0
+  description: |
+    Non-custodial VietQR (EMVCo / NAPAS 247) payment collection and double-entry reconciliation API
+    for small Vietnamese shops. Buyers transfer VND directly to the merchant's own bank account;
+    SePay delivers bank transfer notifications via webhook.
+servers:
+  - url: https://neoviet360.vercel.app
+    description: Production (Vercel)
+  - url: http://localhost:3001
+    description: Local Development
+components:
+  securitySchemes:
+    ApiKeyBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: nv_live_<hex>
+      description: Merchant API key (`Authorization: Bearer nv_...`)
+    JwtBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Authenticated NeoViet360 user JWT for merchant console management
+    SepayHmac:
+      type: apiKey
+      in: header
+      name: X-SePay-Signature
+      description: "`sha256=<hex>` HMAC-SHA256 over `${X-SePay-Timestamp}.${rawBody}`"
+    SepayApikey:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: "`Apikey <merchant_webhook_secret>`"
+  schemas:
+    PaymentIntentStatus:
+      type: string
+      enum: [CREATED, UNDERPAID, PAID, OVERPAID, EXPIRED, CANCELLED]
+    CreatePaymentIntentRequest:
+      type: object
+      required: [amountVnd]
+      properties:
+        amountVnd:
+          type: integer
+          minimum: 1
+          maximum: 999999999999
+          description: Positive integer VND amount (no decimals)
+          example: 150000
+        description:
+          type: string
+          maxLength: 200
+          example: "Đơn hàng #1042"
+        expiresInSeconds:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          default: 900
+        metadata:
+          type: object
+          additionalProperties: true
+    PaymentIntent:
+      type: object
+      properties:
+        id: { type: string }
+        merchantId: { type: string }
+        amountVnd: { type: integer }
+        receivedAmountVnd: { type: integer }
+        currency: { type: string, const: VND }
+        referenceCode: { type: string, example: "NV7K9P2M4X1Q" }
+        status: { $ref: "#/components/schemas/PaymentIntentStatus" }
+        description: { type: ["string", "null"] }
+        qrPayload: { type: string }
+        qrSvg: { type: string }
+        expiresAt: { type: string, format: date-time }
+        paidAt: { type: ["string", "null"], format: date-time }
+        cancelledAt: { type: ["string", "null"], format: date-time }
+        metadata: { type: ["object", "null"] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    BankEvent:
+      type: object
+      properties:
+        id: { type: string }
+        merchantId: { type: string }
+        provider: { type: string, example: "SEPAY" }
+        providerEventId: { type: string }
+        transferType: { type: string, enum: [in, out] }
+        amountVnd: { type: integer }
+        content: { type: string }
+        gateway: { type: ["string", "null"] }
+        accountNumber: { type: ["string", "null"] }
+        referenceCode: { type: ["string", "null"] }
+        receivedAt: { type: string, format: date-time }
+        matchedIntentId: { type: ["string", "null"] }
+        matchStatus:
+          type: string
+          enum: [MATCHED, UNMATCHED, LATE_UNMATCHED, MANUALLY_MATCHED, IGNORED_OUTGOING]
+        matchedAt: { type: ["string", "null"], format: date-time }
+        matchedByUserId: { type: ["string", "null"] }
+        matchNote: { type: ["string", "null"] }
+    SepayWebhookPayload:
+      type: object
+      required: [id, transferAmount, transferType]
+      properties:
+        id:
+          oneOf: [{ type: integer }, { type: string }]
+        gateway: { type: string, example: "Vietcombank" }
+        transactionDate: { type: string, example: "2026-12-12 10:15:30" }
+        accountNumber: { type: string, example: "1017588888" }
+        subAccount: { type: string }
+        code: { type: ["string", "null"], example: "NV7K9P2M4X1Q" }
+        content: { type: string, example: "NV7K9P2M4X1Q thanh toan don hang" }
+        transferType: { type: string, enum: [in, out] }
+        description: { type: string }
+        transferAmount: { type: integer, minimum: 1 }
+        accumulated: { type: integer }
+        referenceCode: { type: string }
+    ReconciliationReport:
+      type: object
+      properties:
+        date: { type: string, example: "2026-12-12" }
+        timezone: { type: string, example: "Asia/Ho_Chi_Minh" }
+        intents: { type: object }
+        bankEvents: { type: object }
+        ledger: { type: object }
+        checks:
+          type: object
+          properties:
+            ledgerBalanced: { type: boolean }
+            bankMatchesLedgerDaily: { type: boolean }
+            openUnmatchedCount: { type: integer }
+        unmatchedEvents:
+          type: array
+          items: { $ref: "#/components/schemas/BankEvent" }
+    ErrorResponse:
+      type: object
+      properties:
+        message: { type: string }
+        code: { type: string }
+paths:
+  /api/v1/payment-intents:
+    post:
+      summary: Create a VietQR payment intent
+      security: [{ ApiKeyBearer: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePaymentIntentRequest" }
+      responses:
+        "201":
+          description: Created payment intent with EMVCo VietQR payload and inline SVG
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentIntent" }
+        "400": { description: Invalid integer VND amount or missing Idempotency-Key }
+        "401": { description: Missing, invalid, or revoked API key }
+        "403": { description: Missing payment_intents:write scope }
+        "422": { description: Idempotency-Key reused with a different request payload }
+        "503": { description: Payments tables not activated in DB (code=PAYMENTS_NOT_ACTIVATED) }
+    get:
+      summary: List payment intents (cursor paginated)
+      security: [{ ApiKeyBearer: [] }]
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/PaymentIntentStatus" }
+      responses:
+        "200":
+          description: Paginated list of payment intents
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/PaymentIntent" }
+                  nextCursor: { type: ["string", "null"] }
+                  hasMore: { type: boolean }
+  /api/v1/payment-intents/{id}:
+    get:
+      summary: Get a payment intent by ID
+      security: [{ ApiKeyBearer: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Payment intent details with qrSvg and matched bank events
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentIntent" }
+        "404": { description: Payment intent not found }
+  /api/v1/payment-intents/{id}/cancel:
+    post:
+      summary: Cancel a CREATED payment intent
+      security: [{ ApiKeyBearer: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Cancelled payment intent
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentIntent" }
+        "409": { description: Intent cannot be cancelled in its current status }
+  /api/v1/webhooks/sepay/{merchantId}:
+    post:
+      summary: Receive SePay bank notification webhook
+      security:
+        - SepayHmac: []
+        - SepayApikey: []
+      parameters:
+        - name: merchantId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-SePay-Timestamp
+          in: header
+          schema: { type: integer }
+          description: Unix timestamp in seconds (required when using X-SePay-Signature)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SepayWebhookPayload" }
+      responses:
+        "200":
+          description: Accepted by SePay contract (`{"success": true}`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  duplicate: { type: boolean }
+                  ignored: { type: boolean }
+                  bankEventId: { type: string }
+                  matchedIntentId: { type: ["string", "null"] }
+                  matchStatus: { type: string }
+        "401": { description: Invalid signature, expired timestamp, or bad Apikey }
+        "404": { description: Merchant not found }
+  /api/v1/reconciliation:
+    get:
+      summary: Daily reconciliation (intents vs bank events vs double-entry ledger)
+      security: [{ ApiKeyBearer: [] }]
+      parameters:
+        - name: date
+          in: query
+          schema: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+          description: Date in Asia/Ho_Chi_Minh timezone (defaults to today)
+      responses:
+        "200":
+          description: Reconciliation report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReconciliationReport" }
+  /api/v1/reconciliation/unmatched/{bankEventId}/match:
+    post:
+      summary: Manually match an unmatched bank event to a payment intent (audited)
+      security: [{ ApiKeyBearer: [] }]
+      parameters:
+        - name: bankEventId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentIntentId, reason]
+              properties:
+                paymentIntentId: { type: string }
+                reason: { type: string, minLength: 1, maxLength: 300 }
+      responses:
+        "200": { description: Matched and reclassified via append-only ledger entry }
+        "409": { description: Bank event already matched or intent cancelled }
+  /api/v1/merchants/me:
+    get:
+      summary: Get current user's merchant profile (JWT)
+      security: [{ JwtBearer: [] }]
+      responses:
+        "200": { description: Merchant profile and simulator flag }
+        "503": { description: Payments tables not activated in DB }
+    put:
+      summary: Create or update current user's merchant profile (JWT)
+      security: [{ JwtBearer: [] }]
+      responses:
+        "200": { description: Merchant updated }
+        "201": { description: Merchant created with initial webhook secret }
+  /api/v1/merchants/me/api-keys:
+    get:
+      summary: List merchant API keys (prefix & scopes only, JWT)
+      security: [{ JwtBearer: [] }]
+      responses:
+        "200": { description: API keys list }
+    post:
+      summary: Create a merchant API key (raw key shown once, JWT)
+      security: [{ JwtBearer: [] }]
+      responses:
+        "201": { description: Created API key }
+  /api/v1/merchants/me/api-keys/{keyId}:
+    delete:
+      summary: Revoke a merchant API key (JWT)
+      security: [{ JwtBearer: [] }]
+      parameters:
+        - name: keyId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Revoked API key }

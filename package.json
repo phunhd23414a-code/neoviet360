@@ -10,7 +10,7 @@
     "postinstall": "prisma generate --schema=neoviet360-backend/prisma/schema.prisma",
     "build:ai": "tsc -p neoviet360-ai/tsconfig.json",
     "build": "npm run build:ai && prisma generate --schema=neoviet360-backend/prisma/schema.prisma && node scripts/build-static.js",
-    "test": "node --test tests/security",
+    "test": "node --test \"tests/*.test.js\" \"tests/security/*.test.js\" \"tests/payments/*.test.js\"",
     "db:deploy": "prisma migrate deploy --schema=neoviet360-backend/prisma/schema.prisma && node neoviet360-backend/prisma/seed.js"
   },
   "dependencies": {
@@ -30,6 +30,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2"
   }

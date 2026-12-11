@@ -60,6 +60,7 @@ const errorHandler = (err, req, res, next) => {
   if (err instanceof HttpError) {
     return res.status(err.statusCode).json({
       message: err.message,
+      ...(err.code ? { code: err.code } : {}),
       details: err.details
     });
   }

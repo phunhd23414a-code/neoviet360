@@ -29,8 +29,11 @@ const InvestPage = {
             ${BackButton.render()}
             <h2 class="text-xl font-bold text-white tracking-wide">AI_Invest (Đầu tư)</h2>
           </div>
-          <div class="px-3 py-1 bg-status-premium/20 border border-status-premium/40 rounded-full text-[11px] font-bold text-status-premium flex items-center gap-2">
-            <div class="w-2 h-2 bg-status-premium rounded-full animate-pulse"></div> AI SIGNAL: BUY
+          <div class="flex items-center gap-2">
+            <span data-simulation-badge class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-status-warning/15 text-status-warning border border-status-warning/40">Mô phỏng</span>
+            <div class="px-3 py-1 bg-status-premium/20 border border-status-premium/40 rounded-full text-[11px] font-bold text-status-premium flex items-center gap-2">
+              <div class="w-2 h-2 bg-status-premium rounded-full animate-pulse"></div> AI SIGNAL: BUY
+            </div>
           </div>
         </div>
 

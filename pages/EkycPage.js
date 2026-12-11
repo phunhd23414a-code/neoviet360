@@ -8,6 +8,9 @@ const EkycPage = {
              <div class="w-2 h-2 bg-status-highlight rounded-full animate-pulse"></div>
              <span class="text-[11px] font-mono text-status-highlight tracking-widest uppercase">Identity_Matrix</span>
            </div>
+           <div class="mb-3">
+             <span data-simulation-badge class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-status-warning/15 text-status-warning border border-status-warning/40">Mô phỏng</span>
+           </div>
            <h2 class="text-2xl font-bold text-white tracking-wide">Xác thực Sinh trắc học</h2>
            <p class="text-sm text-ai-muted mt-2">Hệ thống AI cần xác minh danh tính của bạn</p>
         </div>
