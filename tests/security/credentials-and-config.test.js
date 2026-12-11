@@ -155,4 +155,60 @@ describe("Admin Credentials, Seed, Rotation Script & Config Hardening", () => {
     assert.match(ciYml, /node-version:\s*['"]?22['"]?/);
     assert.match(ciYml, /npm test/);
   });
+
+  it("bootstrapKbHandler returns 403 for admin@neoviet360.vn when ADMIN_EMAIL is unset or set to another address", async () => {
+    const aiCtrl = require("../../neoviet360-backend/src/controllers/ai.controller");
+    const prisma = require("../../neoviet360-backend/src/config/prisma");
+
+    const savedAdminEmail = process.env.ADMIN_EMAIL;
+    const savedQueryRaw = prisma.$queryRaw;
+    let dbProbeCount = 0;
+
+    prisma.$queryRaw = async () => {
+      dbProbeCount += 1;
+      throw new Error("DB should not be queried for unauthorized bootstrap requests");
+    };
+
+    const callBootstrap = async (user) => {
+      let statusCode = null;
+      let payload = null;
+      const req = { user, body: {} };
+      const res = {
+        status(code) {
+          statusCode = code;
+          return this;
+        },
+        json(body) {
+          payload = body;
+          return this;
+        }
+      };
+      await aiCtrl.bootstrapKbHandler(req, res);
+      return { statusCode, payload };
+    };
+
+    try {
+      // 1. ADMIN_EMAIL unset -> always 403 for admin@neoviet360.vn (and empty email)
+      delete process.env.ADMIN_EMAIL;
+      const resUnset = await callBootstrap({ id: "admin-1", email: "admin@neoviet360.vn", mock: false });
+      assert.equal(resUnset.statusCode, 403);
+      assert.equal(resUnset.payload?.ok, false);
+
+      const resEmpty = await callBootstrap({ id: "u-empty", email: "", mock: false });
+      assert.equal(resEmpty.statusCode, 403);
+      assert.equal(resEmpty.payload?.ok, false);
+
+      // 2. ADMIN_EMAIL set to another address -> 403 for admin@neoviet360.vn
+      process.env.ADMIN_EMAIL = "ops-admin@example.com";
+      const resOther = await callBootstrap({ id: "admin-1", email: "admin@neoviet360.vn", mock: false });
+      assert.equal(resOther.statusCode, 403);
+      assert.equal(resOther.payload?.ok, false);
+
+      assert.equal(dbProbeCount, 0, "Unauthorized bootstrap requests must fail before probing DB");
+    } finally {
+      prisma.$queryRaw = savedQueryRaw;
+      if (savedAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+      else process.env.ADMIN_EMAIL = savedAdminEmail;
+    }
+  });
 });
