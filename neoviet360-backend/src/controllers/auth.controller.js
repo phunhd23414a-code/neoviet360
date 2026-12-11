@@ -52,7 +52,7 @@ const register = asyncHandler(async (req, res) => {
   if (!email || !password) throw httpError(400, "Email và mật khẩu là bắt buộc.");
 
   const normalizedEmail = String(email).trim().toLowerCase();
-  const dbStatus = await checkDbAvailability({ timeoutMs: 2500 });
+  const dbStatus = await checkDbAvailability();
 
   if (!dbStatus.available) {
     triggerRestoreInBackground();
@@ -135,7 +135,7 @@ const login = asyncHandler(async (req, res) => {
   let user = null;
   let dbAvailable = false;
 
-  const dbStatus = await checkDbAvailability({ timeoutMs: 2500 });
+  const dbStatus = await checkDbAvailability();
   dbAvailable = dbStatus.available;
 
   if (dbAvailable) {

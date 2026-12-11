@@ -2,6 +2,11 @@ const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const { shouldUseDemoFallback, getDemoAccounts } = require("../utils/dbHealth");
+const {
+  validateBody,
+  createAccountSchema,
+  updateAccountSchema
+} = require("../validation/schemas");
 
 const getAccounts = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
@@ -30,8 +35,7 @@ const getAccount = asyncHandler(async (req, res) => {
 });
 
 const createAccount = asyncHandler(async (req, res) => {
-  const { type, name, accountNumber, currency } = req.body;
-  if (!name || !accountNumber) throw httpError(400, "Name and accountNumber are required");
+  const data = validateBody(createAccountSchema, req.body);
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
@@ -39,11 +43,11 @@ const createAccount = asyncHandler(async (req, res) => {
     return res.status(201).json({
       id: `acc-demo-${Date.now()}`,
       userId: req.userId,
-      type: type || "CHECKING",
-      name,
+      type: data.type || "CHECKING",
+      name: data.name,
       balance: 0,
-      accountNumber,
-      currency: currency || "VND",
+      accountNumber: data.accountNumber,
+      currency: data.currency || "VND",
       isDefault: false,
       createdAt: now,
       updatedAt: now,
@@ -54,10 +58,10 @@ const createAccount = asyncHandler(async (req, res) => {
   const account = await prisma.account.create({
     data: {
       userId: req.userId,
-      type: type || "CHECKING",
-      name,
-      accountNumber,
-      currency: currency || "VND",
+      type: data.type || "CHECKING",
+      name: data.name,
+      accountNumber: data.accountNumber,
+      currency: data.currency || "VND",
       isDefault: false
     }
   });
@@ -65,10 +69,17 @@ const createAccount = asyncHandler(async (req, res) => {
 });
 
 const updateAccount = asyncHandler(async (req, res) => {
+  const data = validateBody(updateAccountSchema, req.body, { requireNonEmpty: true });
+
+  const updatePayload = {};
+  if (data.name !== undefined) updatePayload.name = data.name;
+  if (data.type !== undefined) updatePayload.type = data.type;
+  if (data.isDefault !== undefined) updatePayload.isDefault = data.isDefault;
+
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
     const base = getDemoAccounts(req.userId).find((a) => a.id === req.params.id) || getDemoAccounts(req.userId)[0];
-    return res.json({ ...base, ...req.body, updatedAt: new Date().toISOString(), mode: "demo" });
+    return res.json({ ...base, ...updatePayload, updatedAt: new Date().toISOString(), mode: "demo" });
   }
 
   const account = await prisma.account.findUnique({
@@ -77,8 +88,8 @@ const updateAccount = asyncHandler(async (req, res) => {
   if (!account || account.userId !== req.userId) throw httpError(404, "Account not found");
 
   const updated = await prisma.account.update({
-    where: { id: req.params.id },
-    data: req.body
+    where: { id: account.id },
+    data: updatePayload
   });
   res.json(updated);
 });

@@ -7,7 +7,7 @@
 **NeoViet 360** is a full-stack multi-currency digital banking web application with a PostgreSQL analytics star schema, a Python ML pipeline (forecasting, anomaly detection, clustering), and a TypeScript GenAI layer (`Vercel AI SDK` + `LangGraph.js` + Supabase `pgvector`).
 
 - **Live App:** [https://neoviet360.vercel.app/#/login](https://neoviet360.vercel.app/#/login)
-- **Demo Account:** `admin@neoviet360.vn` / `password123` (or click **Vào nhanh chế độ Demo** on the login page)
+- **Demo Account:** `demo@neoviet360.vn` / `demo123` (or click **Vào nhanh chế độ Demo** on the login page)
 
 ---
 

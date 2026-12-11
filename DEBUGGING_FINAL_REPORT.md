@@ -92,7 +92,7 @@ cd neoviet360-backend && npm run dev
 python -m http.server 5500
 
 # Mở trình duyệt: http://localhost:5500
-# Đăng nhập: admin@neoviet360.vn / password123
+# Đăng nhập Demo: demo@neoviet360.vn / demo123 (admin qua env ADMIN_EMAIL / ADMIN_PASSWORD)
 ```
 
 ### Bước 3: Production deployment
@@ -120,7 +120,7 @@ ENV: {
 
 | Email | Password | Status |
 |-------|----------|--------|
-| admin@neoviet360.vn | password123 | ✅ 200 OK |
+| demo@neoviet360.vn | demo123 | ✅ 200 OK |
 
 ---
 

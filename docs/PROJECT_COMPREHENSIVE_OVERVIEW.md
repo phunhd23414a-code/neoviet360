@@ -533,7 +533,7 @@ Báo cáo tài chính nâng cao:
 
 #### `LoginPage.js` — Authentication
 - Giao diện dark theme với hiệu ứng cyber grid
-- Login form (email/password mặc định: `admin@neoviet360.vn` / `password123`)
+- Login form (tài khoản Demo mặc định: `demo@neoviet360.vn` / `demo123`)
 - Register form toggle
 - Khôi phục khóa (modal thông báo)
 - Login flow: `auth.login()` → router.navigate('dashboard')
@@ -1069,7 +1069,7 @@ external.controller → chat()
 
 ### 6.7 Mock Data Fallback
 Khi backend không available:
-- Login: mock users (admin@neoviet360.vn / password123)
+- Login: mock demo user (demo@neoviet360.vn / demo123)
 - Data: 12 file JSON trong `data/`
 - Caching: localStorage cho transactions, accounts, budgets
 - API: `api.fetchJSON(path)` → fetch `./data/*.json`

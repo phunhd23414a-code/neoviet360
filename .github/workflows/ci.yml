@@ -36,7 +36,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies & generate Prisma Client
@@ -44,6 +44,9 @@ jobs:
 
       - name: Build TypeScript AI layer
         run: npm run build:ai
+
+      - name: Run npm test (node:test security suite)
+        run: npm test
 
       - name: Run JavaScript & AI test suites
         run: |

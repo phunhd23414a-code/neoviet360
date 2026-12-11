@@ -9,20 +9,6 @@ const AUTH_KEYS = {
 const SESSION_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 
 const DEMO_CREDENTIALS = {
-  'admin@neoviet360.vn': {
-    password: 'password123',
-    user: {
-      id: 'mock-001',
-      email: 'admin@neoviet360.vn',
-      name: 'Nguyễn Minh Phú',
-      fullName: 'Nguyễn Minh Phú',
-      phone: '0909123456',
-      kycStatus: 'VERIFIED',
-      tier: 'VIP',
-      provider: 'LOCAL',
-      mock: true
-    }
-  },
   'demo@neoviet360.vn': {
     password: 'demo123',
     user: {
@@ -143,9 +129,9 @@ const auth = {
     return normalizedUser;
   },
 
-  _createLocalDemoSession(email = 'admin@neoviet360.vn', remember = true) {
-    const normalizedEmail = String(email || 'admin@neoviet360.vn').trim().toLowerCase();
-    const matched = DEMO_CREDENTIALS[normalizedEmail] || DEMO_CREDENTIALS['admin@neoviet360.vn'];
+  _createLocalDemoSession(email = 'demo@neoviet360.vn', remember = true) {
+    const normalizedEmail = String(email || 'demo@neoviet360.vn').trim().toLowerCase();
+    const matched = DEMO_CREDENTIALS[normalizedEmail] || DEMO_CREDENTIALS['demo@neoviet360.vn'];
     const demoToken = `local-demo-token-${Date.now()}`;
     return this.establishSession(demoToken, { ...matched.user }, remember, 'demo');
   },
@@ -247,8 +233,8 @@ const auth = {
   async demoLogin(remember = true) {
     try {
       const loginCall = window.api?.auth?.loginWithOptions
-        ? window.api.auth.loginWithOptions('admin@neoviet360.vn', 'password123', { timeoutMs: 4000 })
-        : window.api.auth.login('admin@neoviet360.vn', 'password123');
+        ? window.api.auth.loginWithOptions('demo@neoviet360.vn', 'demo123', { timeoutMs: 4000 })
+        : window.api.auth.login('demo@neoviet360.vn', 'demo123');
       const result = await loginCall;
       if (result && result.token && result.user) {
         const mode = result.mode || (result._mock ? 'demo' : 'live');
@@ -266,7 +252,7 @@ const auth = {
       console.warn('[Auth] demoLogin backend unreachable, using local Demo Session:', error?.message);
     }
 
-    const demoUser = this._createLocalDemoSession('admin@neoviet360.vn', remember);
+    const demoUser = this._createLocalDemoSession('demo@neoviet360.vn', remember);
     if (window.api?.system?.wake) {
       window.api.system.wake().catch(() => {});
     }

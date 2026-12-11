@@ -31,7 +31,7 @@ const LoginPage = {
                 <label class="block text-sm font-medium text-ai-muted mb-1.5">Email</label>
                 <div class="relative">
                   <i data-lucide="mail" class="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-ai-muted"></i>
-                  <input type="email" id="login-username" value="admin@neoviet360.vn" required autocomplete="email"
+                  <input type="email" id="login-username" value="demo@neoviet360.vn" required autocomplete="email"
                          class="w-full bg-black/30 border border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-white placeholder-ai-muted/30 outline-none transition-all focus:border-status-highlight/40 focus:shadow-[0_0_15px_rgba(0,230,118,0.1)] text-[14px]">
                 </div>
               </div>
@@ -40,7 +40,7 @@ const LoginPage = {
                 <label class="block text-sm font-medium text-ai-muted mb-1.5">Mật khẩu</label>
                 <div class="relative">
                   <i data-lucide="lock" class="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-ai-muted"></i>
-                  <input type="password" id="login-password" value="password123" required autocomplete="current-password"
+                  <input type="password" id="login-password" value="demo123" required autocomplete="current-password"
                          class="w-full bg-black/30 border border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-white placeholder-ai-muted/30 outline-none transition-all focus:border-status-highlight/40 focus:shadow-[0_0_15px_rgba(0,230,118,0.1)] text-[14px]">
                 </div>
               </div>

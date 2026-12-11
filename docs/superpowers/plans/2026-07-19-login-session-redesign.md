@@ -16,7 +16,7 @@
 - `neoviet_token`, `neoviet_user`, `neoviet_session_expires_at` written to either localStorage or sessionStorage depending on `remember` flag.
 - sessionStorage has priority over localStorage during `initSession()`.
 - Logout and 401 handler MUST clear auth keys from **both** localStorage and sessionStorage.
-- Keep auto-filled demo values: `admin@neoviet360.vn` / `password123`.
+- Keep auto-filled demo values: `demo@neoviet360.vn` / `demo123` (never prefill admin).
 
 ---
 ### Task 1: Add session expiry & two-tier storage to auth.js
@@ -324,7 +324,7 @@ const LoginPage = {
                 <label class="block text-sm font-medium text-ai-muted mb-1.5">Mật khẩu</label>
                 <div class="relative">
                   <i data-lucide="lock" class="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-ai-muted"></i>
-                  <input type="password" id="login-password" value="password123" required autocomplete="current-password"
+                  <input type="password" id="login-password" value="demo123" required autocomplete="current-password"
                          class="w-full bg-black/30 border border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-white placeholder-ai-muted/30 outline-none transition-all focus:border-status-highlight/40 focus:shadow-[0_0_15px_rgba(0,230,118,0.1)] text-[14px]">
                 </div>
               </div>
@@ -532,7 +532,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - [ ] **Step: Open `index.html` in a browser**
   - Login page shows new copy: "Đăng nhập NeoViet 360", "Email", "Mật khẩu", gradient button
   - Checkbox "Ghi nhớ đăng nhập trong 15 phút" is unchecked by default
-  - Demo values pre-filled: `admin@neoviet360.vn` / `password123`
+  - Demo values pre-filled: `demo@neoviet360.vn` / `demo123`
   - Login works → navigates to dashboard
   - close tab, reopen → sessionStorage cleared → back at login page
   - Login again with checkbox checked → close tab, reopen within 15 min → lands on dashboard

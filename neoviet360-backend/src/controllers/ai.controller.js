@@ -111,20 +111,7 @@ function isGeminiKeyConfigured() {
   return Boolean(String(process.env.GEMINI_API_KEY || "").trim());
 }
 
-// In-process sliding-window rate limiter so public deploys cannot drain the Gemini quota.
-const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_CALLS = Math.max(1, Number(process.env.AI_SQL_MAX_PER_MIN || 20));
-const rateHits = [];
-
-function allowRate() {
-  const now = Date.now();
-  while (rateHits.length > 0 && now - rateHits[0] >= RATE_WINDOW_MS) {
-    rateHits.shift();
-  }
-  if (rateHits.length >= RATE_MAX_CALLS) return false;
-  rateHits.push(now);
-  return true;
-}
+// Per-user/IP rate limiting is enforced by Express middleware in routes/ai.routes.js.
 
 function loadAnalyticsSnapshot() {
   const candidates = [
@@ -325,13 +312,6 @@ async function nl2sqlHandler(req, res) {
       });
     }
 
-    if (!allowRate()) {
-      return res.status(429).json({
-        ok: false,
-        message: "AI rate limit reached; retry in a minute."
-      });
-    }
-
     const nl2sqlMod = loadNl2SqlModule();
     if (!nl2sqlMod) {
       return res.status(503).json({
@@ -393,9 +373,6 @@ async function triageHandler(req, res) {
         ok: false,
         message: "AI Triage unavailable: GEMINI_API_KEY is not configured on the server."
       });
-    }
-    if (!allowRate()) {
-      return res.status(429).json({ ok: false, message: "AI rate limit reached; retry in a minute." });
     }
 
     const triageMod = loadTriageModule();
@@ -463,9 +440,6 @@ async function streamCopilotHandler(req, res) {
         ok: false,
         message: "AI Copilot unavailable: GEMINI_API_KEY is not configured on the server."
       });
-    }
-    if (!allowRate()) {
-      return res.status(429).json({ ok: false, message: "AI rate limit reached; retry in a minute." });
     }
 
     const streamMod = loadStreamModule();
@@ -620,7 +594,8 @@ async function rejectActionHandler(req, res) {
 async function bootstrapKbHandler(req, res) {
   try {
     const email = String(req.user?.email || "").toLowerCase();
-    if (email !== "admin@neoviet360.vn" || req.user?.mock) {
+    const adminEmail = String(process.env.ADMIN_EMAIL || "admin@neoviet360.vn").trim().toLowerCase();
+    if (email !== adminEmail || req.user?.mock) {
       return res.status(403).json({
         ok: false,
         message: "Admin database session required to bootstrap pgvector corpus."

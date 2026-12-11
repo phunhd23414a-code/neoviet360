@@ -3,44 +3,29 @@ const prisma = require("../config/prisma");
 
 const CACHE_TTL_MS = 30 * 1000;
 const RESTORE_COOLDOWN_MS = 5 * 60 * 1000;
+const DEFAULT_DB_HEALTH_TIMEOUT_MS = 8000;
 
 let cachedStatus = null;
 let cachedAtMs = 0;
 let lastRestoreAttemptMs = 0;
 
 const DEMO_USER = {
-  id: "mock-001",
-  email: "admin@neoviet360.vn",
-  name: "Nguyễn Minh Phú",
-  fullName: "Nguyễn Minh Phú",
+  id: "mock-002",
+  email: "demo@neoviet360.vn",
+  name: "Demo User",
+  fullName: "Demo User",
   avatar: null,
   provider: "LOCAL",
-  phone: "0909123456",
+  phone: "0909123457",
   kycStatus: "VERIFIED",
-  tier: "VIP",
+  tier: "Thành viên",
   mock: true,
-  createdAt: "2025-01-15T08:00:00.000Z"
+  createdAt: "2025-02-01T08:00:00.000Z"
 };
 
-const DEMO_USERS = [
-  DEMO_USER,
-  {
-    id: "mock-002",
-    email: "demo@neoviet360.vn",
-    name: "Demo User",
-    fullName: "Demo User",
-    avatar: null,
-    provider: "LOCAL",
-    phone: "0909123457",
-    kycStatus: "VERIFIED",
-    tier: "Thành viên",
-    mock: true,
-    createdAt: "2025-02-01T08:00:00.000Z"
-  }
-];
+const DEMO_USERS = [DEMO_USER];
 
 const DEMO_PASSWORDS = {
-  "admin@neoviet360.vn": "password123",
   "demo@neoviet360.vn": "demo123"
 };
 
@@ -50,7 +35,7 @@ const resetDbHealthCache = () => {
   lastRestoreAttemptMs = 0;
 };
 
-const checkDbAvailability = async ({ force = false, timeoutMs = 2500 } = {}) => {
+const checkDbAvailability = async ({ force = false, timeoutMs = DEFAULT_DB_HEALTH_TIMEOUT_MS } = {}) => {
   const now = Date.now();
   if (!force && cachedStatus && now - cachedAtMs < CACHE_TTL_MS) {
     return { ...cachedStatus, cached: true };
@@ -688,6 +673,7 @@ const getDemoCryptoPrices = () => {
 };
 
 module.exports = {
+  DEFAULT_DB_HEALTH_TIMEOUT_MS,
   DEMO_USER,
   DEMO_USERS,
   DEMO_PASSWORDS,

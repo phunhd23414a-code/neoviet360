@@ -128,6 +128,7 @@ model User {
   ewalletTxs     EwalletTransaction[]
   qrPayTxs       QrPayTransaction[]
   scheduledPmts  ScheduledPayment[]
+  idempotencyKeys IdempotencyKey[]
 
   @@map("users")
 }
@@ -441,4 +442,21 @@ model ScheduledPayment {
   @@index([userId])
   @@index([nextRunAt])
   @@map("scheduled_payments")
+}
+
+model IdempotencyKey {
+  id           String   @id @default(cuid())
+  key          String
+  userId       String   @map("user_id")
+  method       String
+  path         String
+  statusCode   Int      @map("status_code")
+  responseBody Json     @map("response_body")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@index([createdAt])
+  @@map("idempotency_keys")
 }

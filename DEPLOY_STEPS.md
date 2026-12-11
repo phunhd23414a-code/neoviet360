@@ -55,7 +55,7 @@ Kiểm tra nhanh sau deploy:
 1. **System Health & DB Status**: `https://neoviet360.vercel.app/api/health`
 2. **Analytics BI Summary**: `https://neoviet360.vercel.app/api/analytics/summary`
 3. **Trang đăng nhập & Demo 1-click**: `https://neoviet360.vercel.app/#/login`
-   - Tài khoản mặc định: `admin@neoviet360.vn` / `password123`
+   - Tài khoản Demo: `demo@neoviet360.vn` / `demo123` (admin được cấu hình qua `ADMIN_EMAIL` / `ADMIN_PASSWORD`)
    - Hoặc bấm thẳng nút **"Vào nhanh chế độ Demo"**
 
 ## 5. Kích Hoạt GitHub Actions Keep-Alive

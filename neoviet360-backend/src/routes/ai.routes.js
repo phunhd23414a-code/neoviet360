@@ -1,5 +1,6 @@
 const express = require("express");
 const authGuard = require("../middleware/authGuard");
+const { createRateLimiter, globalLlmRateLimiter } = require("../middleware/rateLimit");
 const {
   nl2sqlHandler,
   kbSearchHandler,
@@ -13,24 +14,30 @@ const {
 
 const router = express.Router();
 
-// Optional JWT attach for read/proposal routes so authenticated users own their HITL action proposals.
-const optionalAuth = (req, res, next) => {
-  if (!req.headers.authorization) return next();
-  return authGuard(req, res, (err) => {
-    if (err) return next(); // invalid/stale token falls back to demo user for read/propose endpoints
-    return next();
-  });
-};
+// All AI & KB endpoints require a verified JWT session.
+router.use(authGuard);
 
-router.post("/sql", nl2sqlHandler);
-router.get("/kb/search", kbSearchHandler);
-router.post("/triage", optionalAuth, triageHandler);
-router.post("/stream", optionalAuth, streamCopilotHandler);
+const aiRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: Number(process.env.AI_SQL_MAX_PER_MIN || 20),
+  message: "AI rate limit reached; retry in a minute."
+});
 
-// Human-in-the-Loop state mutations & admin pgvector bootstrap strictly require a verified JWT session.
-router.post("/kb/bootstrap", authGuard, bootstrapKbHandler);
-router.get("/actions", authGuard, listActionsHandler);
-router.post("/actions/:actionId/confirm", authGuard, confirmActionHandler);
-router.post("/actions/:actionId/reject", authGuard, rejectActionHandler);
+const kbRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: Number(process.env.AI_KB_MAX_PER_MIN || 30),
+  message: "KB search rate limit reached; retry in a minute."
+});
+
+router.post("/sql", aiRateLimiter, globalLlmRateLimiter, nl2sqlHandler);
+router.get("/kb/search", kbRateLimiter, kbSearchHandler);
+router.post("/triage", aiRateLimiter, globalLlmRateLimiter, triageHandler);
+router.post("/stream", aiRateLimiter, globalLlmRateLimiter, streamCopilotHandler);
+
+// Human-in-the-Loop state mutations & admin pgvector bootstrap
+router.post("/kb/bootstrap", aiRateLimiter, bootstrapKbHandler);
+router.get("/actions", listActionsHandler);
+router.post("/actions/:actionId/confirm", confirmActionHandler);
+router.post("/actions/:actionId/reject", rejectActionHandler);
 
 module.exports = router;

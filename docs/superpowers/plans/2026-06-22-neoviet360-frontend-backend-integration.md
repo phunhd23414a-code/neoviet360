@@ -129,7 +129,7 @@ document.getElementById('register-form').addEventListener('submit', async (e) =>
 - [ ] **Step 5: Test login form in browser**
 
 1. Open `http://localhost:5500` (or your frontend port)
-2. Enter credentials: `admin@neoviet360.vn` / `password123`
+2. Enter demo credentials: `demo@neoviet360.vn` / `demo123` (or admin configured via env)
 3. Click submit
 4. Should redirect to dashboard with JWT token in localStorage
 5. Check browser DevTools → Application → LocalStorage for `neoviet_token`

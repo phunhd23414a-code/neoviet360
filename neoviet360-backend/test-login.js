@@ -1,8 +1,8 @@
 const http = require('http');
 
 const data = JSON.stringify({
-  email: 'admin@neoviet360.vn',
-  password: 'password123'
+  email: process.env.TEST_EMAIL || 'demo@neoviet360.vn',
+  password: process.env.TEST_PASSWORD || 'demo123'
 });
 
 const req = http.request({

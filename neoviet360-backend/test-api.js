@@ -7,10 +7,12 @@ async function test() {
   // Test 1: Login
   console.log('1. Testing POST /api/auth/login...');
   try {
+    const email = process.env.TEST_EMAIL || 'demo@neoviet360.vn';
+    const password = process.env.TEST_PASSWORD || 'demo123';
     const loginRes = await fetch(`${API_BASE}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'admin@neoviet360.vn', password: 'password123' })
+      body: JSON.stringify({ email, password })
     });
     const loginData = await loginRes.json();
     console.log(`   Status: ${loginRes.status}`);

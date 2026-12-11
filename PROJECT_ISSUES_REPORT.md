@@ -62,7 +62,7 @@ python -m http.server 5500
 
 ### Bước 4: Test end-to-end flow
 1. Mở trình duyệt http://localhost:5500
-2. Đăng nhập với: `admin@neoviet360.vn` / `password123`
+2. Đăng nhập với tài khoản Demo: `demo@neoviet360.vn` / `demo123`
 3. Kiểm tra dashboard load dữ liệu từ backend
 
 ---
@@ -81,7 +81,7 @@ python -m http.server 5500
 
 | Email | Password | Status |
 |-------|----------|--------|
-| admin@neoviet360.vn | password123 | ✅ Hoạt động |
+| demo@neoviet360.vn | demo123 | ✅ Hoạt động |
 
 ---
 

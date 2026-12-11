@@ -2,6 +2,7 @@ const axios = require("axios");
 const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
+const { validateBody, addCarbonTrackSchema } = require("../validation/schemas");
 const {
   checkDbAvailability,
   shouldUseDemoFallback,
@@ -13,6 +14,23 @@ const {
   getDemoFxRates,
   getDemoCryptoPrices
 } = require("../utils/dbHealth");
+
+let cachedAiConfig = null;
+function resolveDefaultGeminiModel() {
+  if (!cachedAiConfig) {
+    try {
+      cachedAiConfig = require("../../../neoviet360-ai/dist/config");
+    } catch {
+      cachedAiConfig = {};
+    }
+  }
+  const models = cachedAiConfig?.DEFAULT_GEMINI_MODELS;
+  return Array.isArray(models) && models.length > 0 ? models[0] : "gemini-flash-lite-latest";
+}
+
+function getGeminiChatModel() {
+  return String(process.env.GEMINI_MODEL || "").trim() || resolveDefaultGeminiModel();
+}
 
 const buildSmartRuleBasedReply = (message, { totalBalance, totalBudget, totalSavings, userName }) => {
   const lower = String(message || "").toLowerCase();
@@ -150,7 +168,7 @@ const chat = asyncHandler(async (req, res) => {
     const transactions = getDemoTransactions(req.userId);
     userContext = {
       name: req.user?.fullName || req.user?.name || "Khách hàng NeoViet",
-      email: req.user?.email || "admin@neoviet360.vn",
+      email: req.user?.email || "demo@neoviet360.vn",
       accounts,
       budgets,
       savingsGoals,
@@ -190,8 +208,9 @@ Recent Transactions: ${transactions.length} transactions`;
     const systemPrompt = `You are NeoViet360 AI Financial Coach. User context:\n${context}\n\nProvide helpful, accurate financial advice in Vietnamese. Keep responses concise and actionable.`;
 
     try {
+      const model = getGeminiChatModel();
       const { data } = await axios.post(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${process.env.GEMINI_API_KEY}`,
         {
           contents: [{ parts: [{ text: `${systemPrompt}\n\nUser: ${message}` }] }]
         },
@@ -244,21 +263,21 @@ const getCarbonTracks = asyncHandler(async (req, res) => {
 });
 
 const addCarbonTrack = asyncHandler(async (req, res) => {
-  const { transactionId, category, carbonKg } = req.body;
+  const { transactionId, category, carbonKg } = validateBody(addCarbonTrackSchema, req.body);
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
     return res.status(201).json({
       id: `carbon-demo-${Date.now()}`,
       userId: req.userId,
       transactionId: transactionId || null,
-      category: category || "OTHER",
-      carbonKg: parseFloat(carbonKg) || 0,
+      category,
+      carbonKg,
       createdAt: new Date().toISOString(),
       mode: "demo"
     });
   }
   const track = await prisma.carbonTrack.create({
-    data: { userId: req.userId, transactionId, category, carbonKg: parseFloat(carbonKg) }
+    data: { userId: req.userId, transactionId: transactionId || null, category, carbonKg }
   });
   res.status(201).json(track);
 });
@@ -268,5 +287,6 @@ module.exports = {
   getCryptoPrices,
   chat,
   getCarbonTracks,
-  addCarbonTrack
+  addCarbonTrack,
+  getGeminiChatModel
 };

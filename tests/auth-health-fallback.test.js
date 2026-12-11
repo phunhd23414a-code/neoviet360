@@ -70,13 +70,13 @@ async function run() {
       port,
       method: 'POST',
       path: '/api/auth/login',
-      body: { email: 'admin@neoviet360.vn', password: 'password123' }
+      body: { email: 'demo@neoviet360.vn', password: 'demo123' }
     });
     assert.strictEqual(login.status, 200);
     assert(login.json.token, 'Expected JWT token');
     assert.strictEqual(login.json.mode, 'demo');
     assert.strictEqual(login.json.dbStatus, 'paused_or_unreachable');
-    assert.strictEqual(login.json.user.email, 'admin@neoviet360.vn');
+    assert.strictEqual(login.json.user.email, 'demo@neoviet360.vn');
 
     const authHeaders = { Authorization: `Bearer ${login.json.token}` };
 
@@ -85,7 +85,7 @@ async function run() {
       port,
       method: 'POST',
       path: '/api/auth/login',
-      body: { email: 'admin@neoviet360.vn', password: 'wrongpassword' }
+      body: { email: 'demo@neoviet360.vn', password: 'wrongpassword' }
     });
     assert.strictEqual(badLogin.status, 401);
     assert(badLogin.json && badLogin.json.message);
@@ -93,7 +93,7 @@ async function run() {
     // 5. Protected endpoints work seamlessly with mock token & authGuard
     const me = await httpRequest({ port, path: '/api/auth/me', headers: authHeaders });
     assert.strictEqual(me.status, 200);
-    assert.strictEqual(me.json.user.email, 'admin@neoviet360.vn');
+    assert.strictEqual(me.json.user.email, 'demo@neoviet360.vn');
     assert.strictEqual(me.json.mode, 'demo');
 
     const accounts = await httpRequest({ port, path: '/api/accounts', headers: authHeaders });

@@ -85,7 +85,7 @@ The 15-minute window is measured from the moment of login, not from last activit
 - **Button style:** Gradient background `from-status-success to-[#00C4F4]` with white text. Hover: increased shadow/glow but not overwhelming.
 - **Remember checkbox:** Unchecked by default (no auto-tick). User must explicitly opt into 15-minute session.
 - **Typography:** No monospace outside of the demo helper note.
-- **Default values:** Keep `value="admin@neoviet360.vn"` and `value="password123"` for demo convenience, but add proper `autocomplete` attributes: `autocomplete="email"`, `autocomplete="current-password"`.
+- **Default values:** Keep read-only demo defaults `value="demo@neoviet360.vn"` and `value="demo123"` (never admin) for demo convenience, with proper `autocomplete` attributes: `autocomplete="email"`, `autocomplete="current-password"`.
 
 ### Layout (unchanged from current)
 

@@ -1,5 +1,7 @@
-const fs = require("fs");
-const path = require("path");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { DEMO_PASSWORDS } = require("../neoviet360-backend/src/utils/dbHealth");
 
 const loginPagePath = path.join(__dirname, "..", "pages", "LoginPage.js");
 const seedPath = path.join(__dirname, "..", "neoviet360-backend", "prisma", "seed.js");
@@ -10,33 +12,20 @@ const seedContent = fs.readFileSync(seedPath, "utf8");
 const loginEmailMatch = loginPageContent.match(/id="login-username"\s+value="([^"]+)"/);
 const loginPasswordMatch = loginPageContent.match(/id="login-password"\s+value="([^"]+)"/);
 
-const seedEmailMatch = seedContent.match(/email:\s*"([^"]+)"/);
-const seedPasswordMatch = seedContent.match(/bcrypt\.hash\("([^"]+)"/);
-
-if (!loginEmailMatch || !loginPasswordMatch) {
-  console.error("Could not find default login credentials in pages/LoginPage.js");
-  process.exit(1);
-}
-
-if (!seedEmailMatch || !seedPasswordMatch) {
-  console.error("Could not find seeded demo credentials in neoviet360-backend/prisma/seed.js");
-  process.exit(1);
-}
+assert.ok(loginEmailMatch && loginPasswordMatch, "Expected demo login defaults in pages/LoginPage.js");
 
 const loginEmail = loginEmailMatch[1];
 const loginPassword = loginPasswordMatch[1];
-const seedEmail = seedEmailMatch[1];
-const seedPassword = seedPasswordMatch[1];
 
-console.log("Login page defaults:", { email: loginEmail, password: loginPassword });
-console.log("Seed credentials:", { email: seedEmail, password: seedPassword });
+// 1. Login page must NEVER prefill admin credentials; only the non-admin demo user is allowed.
+assert.notEqual(loginEmail, "admin@neoviet360.vn", "Login page must not prefill admin account");
+assert.equal(loginEmail, "demo@neoviet360.vn", "Login page should prefill the read-only demo user");
+assert.equal(DEMO_PASSWORDS[loginEmail], loginPassword, "Prefilled demo credentials must match backend DEMO_PASSWORDS");
 
-const isValid = loginEmail === seedEmail && loginPassword === seedPassword;
+// 2. Seed script must read ADMIN_EMAIL and ADMIN_PASSWORD from env (never hardcode admin credentials).
+assert.match(seedContent, /ADMIN_EMAIL/, "seed.js must read ADMIN_EMAIL from env");
+assert.match(seedContent, /ADMIN_PASSWORD/, "seed.js must read ADMIN_PASSWORD from env");
+assert.equal(seedContent.includes("admin@neoviet360.vn"), false, "seed.js must not hardcode admin email");
 
-if (!isValid) {
-  console.error("Default login credentials do not match seeded backend credentials.");
-  process.exit(1);
-}
-
-console.log("Default login credentials match seeded backend credentials.");
+console.log("Default demo login credentials verified and no hardcoded admin credentials present.");
 process.exit(0);

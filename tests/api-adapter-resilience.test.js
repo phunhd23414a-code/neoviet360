@@ -60,7 +60,7 @@ async function run() {
     // 3a. Empty 504 on login does NOT throw "Unexpected end of JSON input"
     global.fetch = async () => makeMockResponse(504, '');
     await assert.rejects(
-      () => client.auth.login('admin@neoviet360.vn', 'password123'),
+      () => client.auth.login('demo@neoviet360.vn', 'demo123'),
       (err) => {
         assert.strictEqual(err.status, 504);
         assert(!/Unexpected end of JSON input/i.test(err.message));
@@ -72,7 +72,7 @@ async function run() {
     // 3b. HTML 502 on login throws friendly message without SyntaxError
     global.fetch = async () => makeMockResponse(502, '<html><body>Gateway error</body></html>');
     await assert.rejects(
-      () => client.auth.login('admin@neoviet360.vn', 'password123'),
+      () => client.auth.login('demo@neoviet360.vn', 'demo123'),
       (err) => {
         assert.strictEqual(err.status, 502);
         assert(!/Unexpected token/i.test(err.message));
@@ -85,7 +85,7 @@ async function run() {
     global.fetch = async () =>
       makeMockResponse(401, JSON.stringify({ message: 'Email hoặc mật khẩu không chính xác.' }));
     await assert.rejects(
-      () => client.auth.login('admin@neoviet360.vn', 'wrong-pass'),
+      () => client.auth.login('demo@neoviet360.vn', 'wrong-pass'),
       (err) => {
         assert.strictEqual(err.status, 401);
         assert.strictEqual(err.message, 'Email hoặc mật khẩu không chính xác.');

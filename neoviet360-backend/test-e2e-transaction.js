@@ -5,8 +5,8 @@
 const http = require('http');
 
 const API_BASE = 'http://localhost:3001';
-const TEST_EMAIL = 'admin@neoviet360.vn';
-const TEST_PASSWORD = 'password123';
+const TEST_EMAIL = process.env.TEST_EMAIL || 'demo@neoviet360.vn';
+const TEST_PASSWORD = process.env.TEST_PASSWORD || 'demo123';
 
 function httpRequest(options, postData) {
   return new Promise((resolve, reject) => {

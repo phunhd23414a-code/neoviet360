@@ -14,9 +14,13 @@ const analyticsRoutes = require("./routes/analytics.routes");
 const aiRoutes = require("./routes/ai.routes");
 const { getAiCapabilities } = require("./controllers/ai.controller");
 const { errorHandler } = require("./middleware/errorHandler");
+const { createRateLimiter, getClientIp } = require("./middleware/rateLimit");
 const { checkDbAvailability, triggerSupabaseRestore } = require("./utils/dbHealth");
 
 const app = express();
+
+// Vercel terminates TLS one hop in front of the function; req.ip must be the real client for rate limits.
+app.set("trust proxy", 1);
 
 // Parse allowed origins from env var - support multiple origins for different deployments
 const allowedOrigins = (process.env.FRONTEND_ORIGIN || "http://localhost:5500,http://127.0.0.1:5500")
@@ -55,7 +59,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"]
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Idempotency-Key"]
 }));
 
 // Handle preflight OPTIONS requests
@@ -114,47 +118,50 @@ app.get("/", (req, res) => {
   });
 });
 
+const healthRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: Number(process.env.HEALTH_RATE_LIMIT_MAX || 60),
+  keyGenerator: (req) => `health:ip:${getClientIp(req)}`,
+  message: "Too many health check requests; retry shortly."
+});
+
+const wakeRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: Number(process.env.WAKE_RATE_LIMIT_MAX || 5),
+  keyGenerator: (req) => `wake:ip:${getClientIp(req)}`,
+  message: "Too many wake requests; retry in a minute."
+});
+
 const healthHandler = async (req, res, next) => {
   try {
-    const force = req.query.force === "true";
-    const shouldWake = req.query.wake === "true";
-    const dbStatus = await checkDbAvailability({ force });
-
-    let wakeResult = null;
-    if (!dbStatus.available && shouldWake) {
-      wakeResult = await triggerSupabaseRestore();
-    }
+    // Public health probe stays cheap by using the cached DB status and never triggers
+    // unauthenticated external restore calls or leaks internal config/latency/environment.
+    const dbStatus = await checkDbAvailability({ force: false });
 
     return res.status(200).json({
       ok: true,
       service: "neoviet360-backend",
       db: dbStatus.available ? "connected" : "demo_fallback",
-      dbLatencyMs: dbStatus.latencyMs,
       mode: dbStatus.available ? "live" : "demo",
       ...getAiCapabilities(),
-      wakeTriggered: Boolean(wakeResult?.triggered),
-      ...(wakeResult ? { wake: wakeResult } : {}),
-      timestamp: new Date().toISOString(),
-      environment: process.env.NODE_ENV || "development"
+      timestamp: new Date().toISOString()
     });
   } catch (err) {
     return next(err);
   }
 };
 
-app.get("/health", healthHandler);
-app.get("/api/health", healthHandler);
+app.get("/health", healthRateLimiter, healthHandler);
+app.get("/api/health", healthRateLimiter, healthHandler);
 
-app.post("/api/system/wake", async (req, res) => {
-  const dbStatus = await checkDbAvailability({ force: true });
+app.post("/api/system/wake", wakeRateLimiter, async (req, res) => {
+  const dbStatus = await checkDbAvailability({ force: false });
   if (dbStatus.available) {
     return res.status(200).json({
       ok: true,
       db: "connected",
       mode: "live",
-      dbLatencyMs: dbStatus.latencyMs,
       wakeTriggered: false,
-      message: "Database is already awake and connected",
       timestamp: new Date().toISOString()
     });
   }
@@ -164,9 +171,7 @@ app.post("/api/system/wake", async (req, res) => {
     ok: true,
     db: "demo_fallback",
     mode: "demo",
-    dbLatencyMs: dbStatus.latencyMs,
-    wakeTriggered: Boolean(wakeResult.triggered),
-    wake: wakeResult,
+    wakeTriggered: Boolean(wakeResult?.triggered),
     timestamp: new Date().toISOString()
   });
 });

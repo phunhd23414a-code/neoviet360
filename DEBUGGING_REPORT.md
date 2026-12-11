@@ -38,7 +38,7 @@ User accesses localhost:3001
 ### Step 3: Update Login Form ✅
 **File: pages/LoginPage.js** (In Progress)
 - The login form needs to be updated to pass credentials to the new `auth.login(email, password)` method
-- Currently uses `admin@neoviet360.vn / password123` which needs backend validation
+- Previously used hardcoded admin defaults; now uses env-configured admin credentials and demo account `demo@neoviet360.vn / demo123`
 
 ## Architecture Overview
 
@@ -126,7 +126,7 @@ npm start
 # Test login endpoint
 curl -X POST http://localhost:3001/api/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"admin@neoviet360.vn","password":"password123"}'
+  -d '{"email":"demo@neoviet360.vn","password":"demo123"}'
 ```
 
 ## Migration Checklist

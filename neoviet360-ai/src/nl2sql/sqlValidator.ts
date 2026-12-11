@@ -4,8 +4,12 @@
  * Uses `node-sql-parser` (PostgreSQL dialect) to guarantee:
  *  1. Exactly ONE `SELECT` statement (blocks all DML/DDL/utility/multi-statement queries).
  *  2. Every referenced table belongs to the 7 whitelisted `analytics.*` tables (CTE aliases allowed).
- *  3. Blocks sensitive PII columns (email, password_hash, phone) and dangerous PG system functions.
- *  4. Enforces `LIMIT <= maxLimit` (default 200) on the outermost query.
+ *  3. Rejects `SELECT *` and `alias.*` everywhere (while preserving `COUNT(*)`).
+ *  4. Blocks sensitive PII columns (email, phone, full_name, national_id, password_hash, etc.)
+ *     anywhere in the query including aliases, subqueries, CTEs, whole-row references, and
+ *     row-serialization / dangerous PG system functions (e.g., row_to_json, to_jsonb, json_agg).
+ *  5. Blocks system schemas (`pg_catalog`, `information_schema`, `public`, `auth`, etc.).
+ *  6. Enforces valid positive `LIMIT <= maxLimit` (default 200) on the outermost query.
  */
 
 // Load only the 300 KB PostgreSQL dialect parser instead of all 12 SQL dialects (~30 MB).
@@ -16,6 +20,7 @@ const { Parser } = require("node-sql-parser/build/postgresql") as {
 import {
   ALLOWED_ANALYTICS_TABLES,
   FORBIDDEN_COLUMNS,
+  FORBIDDEN_SCHEMAS,
   FORBIDDEN_SQL_FUNCTIONS,
 } from "./schemaCatalog";
 
@@ -30,7 +35,29 @@ export interface SqlValidationResult {
 const parser = new Parser();
 
 const RAW_DANGEROUS_PATTERN =
-  /\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|GRANT|REVOKE|CREATE|COPY|EXECUTE|PREPARE|DO|CALL|LOCK|VACUUM|MERGE|SET\s+ROLE|SET\s+SESSION)\b/i;
+  /\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|GRANT|REVOKE|CREATE|COPY|EXECUTE|PREPARE|DO|CALL|LOCK|VACUUM|MERGE|EXPLAIN|SHOW|SET\s+ROLE|SET\s+SESSION)\b/i;
+
+const DISALLOWED_NODE_TYPES = new Set([
+  "insert",
+  "update",
+  "delete",
+  "drop",
+  "alter",
+  "create",
+  "replace",
+  "truncate",
+  "grant",
+  "revoke",
+  "explain",
+  "show",
+  "set",
+  "do",
+  "call",
+  "copy",
+  "merge",
+  "vacuum",
+  "lock",
+]);
 
 function stripMarkdownFences(raw: string): string {
   const trimmed = raw.trim();
@@ -42,79 +69,215 @@ function stripTrailingSemicolon(sql: string): string {
   return sql.replace(/;\s*$/, "").trim();
 }
 
-function collectCteNames(node: unknown, out: Set<string>): void {
+function normalizeIdentifier(raw: string): string {
+  return raw.replace(/^"+|"+$/g, "").trim().toLowerCase();
+}
+
+function extractStringVal(node: unknown): string {
+  if (typeof node === "string") return node;
+  if (node && typeof node === "object") {
+    const obj = node as Record<string, unknown>;
+    if (obj.expr && typeof obj.expr === "object") {
+      const exprVal = (obj.expr as Record<string, unknown>).value;
+      if (typeof exprVal === "string") return exprVal;
+    }
+    if (typeof obj.value === "string") return obj.value;
+  }
+  return "";
+}
+
+function extractFuncMeta(nameNode: unknown): { schema: string; name: string } {
+  if (typeof nameNode === "string") {
+    return { schema: "", name: nameNode };
+  }
+  if (nameNode && typeof nameNode === "object") {
+    const obj = nameNode as Record<string, unknown>;
+    const schema = extractStringVal(obj.schema);
+    if (Array.isArray(obj.name) && obj.name.length > 0) {
+      const last = obj.name[obj.name.length - 1] as Record<string, unknown>;
+      const first = obj.name[0] as Record<string, unknown>;
+      if (obj.name.length >= 2 && typeof first?.value === "string" && typeof last?.value === "string") {
+        return { schema: schema || first.value, name: last.value };
+      }
+      if (typeof last?.value === "string") {
+        return { schema, name: last.value };
+      }
+    }
+    if (typeof obj.value === "string") {
+      return { schema, name: obj.value };
+    }
+  }
+  return { schema: "", name: "" };
+}
+
+function extractColumnName(colNode: unknown): string {
+  if (typeof colNode === "string") return colNode;
+  return extractStringVal(colNode);
+}
+
+function extractTableRef(tableNode: unknown): string {
+  return extractStringVal(tableNode);
+}
+
+function collectRelationIdentifiers(
+  node: unknown,
+  cteNames: Set<string>,
+  relationIds: Set<string>
+): void {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) {
-    for (const item of node) collectCteNames(item, out);
+    for (const item of node) collectRelationIdentifiers(item, cteNames, relationIds);
     return;
   }
   const obj = node as Record<string, unknown>;
+
   if (Array.isArray(obj.with)) {
     for (const cte of obj.with) {
       if (cte && typeof cte === "object") {
-        const nameObj = (cte as Record<string, unknown>).name;
-        if (typeof nameObj === "string") {
-          out.add(nameObj.toLowerCase());
-        } else if (nameObj && typeof nameObj === "object") {
-          const val = (nameObj as Record<string, unknown>).value;
-          if (typeof val === "string") out.add(val.toLowerCase());
+        const cteName = normalizeIdentifier(extractStringVal((cte as Record<string, unknown>).name));
+        if (cteName) {
+          cteNames.add(cteName);
+          relationIds.add(cteName);
         }
       }
     }
   }
+
+  if (Array.isArray(obj.from)) {
+    for (const entry of obj.from) {
+      if (entry && typeof entry === "object") {
+        const f = entry as Record<string, unknown>;
+        if (typeof f.table === "string" && f.table.length > 0) {
+          relationIds.add(normalizeIdentifier(f.table));
+        }
+        const alias = normalizeIdentifier(extractStringVal(f.as));
+        if (alias) {
+          relationIds.add(alias);
+        }
+      }
+    }
+  }
+
   for (const v of Object.values(obj)) {
-    collectCteNames(v, out);
+    collectRelationIdentifiers(v, cteNames, relationIds);
   }
 }
 
 function walkAstForSafety(
   node: unknown,
   cteNames: Set<string>,
+  relationIds: Set<string>,
   tablesFound: Set<string>,
   errors: string[]
 ): void {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) {
-    for (const item of node) walkAstForSafety(item, cteNames, tablesFound, errors);
+    for (const item of node) walkAstForSafety(item, cteNames, relationIds, tablesFound, errors);
     return;
   }
 
   const obj = node as Record<string, unknown>;
 
-  // Block nested non-SELECT statements
-  if (typeof obj.type === "string") {
-    const t = obj.type.toLowerCase();
-    if (["insert", "update", "delete", "drop", "alter", "create", "replace", "truncate"].includes(t)) {
-      errors.push(`Disallowed SQL statement type: ${t.toUpperCase()}`);
-      return;
-    }
+  // Block SELECT ... INTO anywhere (including subqueries/CTEs)
+  if (obj.into && typeof obj.into === "object" && (obj.into as Record<string, unknown>).position) {
+    errors.push("SELECT INTO is not permitted.");
+    return;
+  }
 
-    // Check function calls (aggr_func or function)
-    if (t === "function") {
-      const fnName = extractFuncName(obj.name);
-      if (fnName && FORBIDDEN_SQL_FUNCTIONS.has(fnName.toLowerCase())) {
-        errors.push(`Disallowed PostgreSQL function: ${fnName}`);
-      }
-    }
+  // Block raw wildcard columns array/string on SELECT
+  if (obj.columns === "*") {
+    errors.push("Wildcard SELECT * is not permitted; list explicit non-PII columns.");
+  }
 
-    // Check column references for forbidden PII columns
-    if (t === "column_ref") {
-      const col = extractColumnName(obj.column);
-      if (col && FORBIDDEN_COLUMNS.has(col.toLowerCase())) {
-        errors.push(`Disallowed sensitive column reference: ${col}`);
+  // Check column/table aliases for forbidden PII identifiers
+  if (typeof obj.as === "string" && obj.as.trim().length > 0) {
+    const aliasNorm = normalizeIdentifier(obj.as);
+    if (FORBIDDEN_COLUMNS.has(aliasNorm)) {
+      errors.push(`Disallowed sensitive identifier in alias: ${obj.as}`);
+    }
+  }
+
+  // Check CTE column lists for forbidden PII identifiers
+  if (Array.isArray(obj.with)) {
+    for (const cte of obj.with) {
+      if (cte && typeof cte === "object") {
+        const cteObj = cte as Record<string, unknown>;
+        const cteName = normalizeIdentifier(extractStringVal(cteObj.name));
+        if (FORBIDDEN_COLUMNS.has(cteName)) {
+          errors.push(`Disallowed sensitive identifier in CTE name: ${cteName}`);
+        }
+        if (Array.isArray(cteObj.columns)) {
+          for (const c of cteObj.columns) {
+            const colNorm = normalizeIdentifier(extractStringVal(c));
+            if (colNorm && FORBIDDEN_COLUMNS.has(colNorm)) {
+              errors.push(`Disallowed sensitive column in CTE column list: ${colNorm}`);
+            }
+          }
+        }
       }
     }
   }
 
-  // Check `from` clauses for whitelisted tables
+  if (typeof obj.type === "string") {
+    const t = obj.type.toLowerCase();
+    if (DISALLOWED_NODE_TYPES.has(t)) {
+      errors.push(`Disallowed SQL statement type: ${t.toUpperCase()}`);
+      return;
+    }
+
+    // Check function & aggregate function calls (including schema-qualified calls)
+    if (t === "function" || t === "aggr_func") {
+      const { schema, name } = extractFuncMeta(obj.name);
+      const schemaNorm = normalizeIdentifier(schema);
+      const fnNorm = normalizeIdentifier(name);
+      if (schemaNorm) {
+        if (FORBIDDEN_SCHEMAS.has(schemaNorm) || schemaNorm !== "analytics") {
+          errors.push(`Schema-qualified function '${schemaNorm}.${fnNorm}' is not permitted.`);
+        }
+      }
+      if (fnNorm && FORBIDDEN_SQL_FUNCTIONS.has(fnNorm)) {
+        errors.push(`Disallowed PostgreSQL function: ${fnNorm}`);
+      }
+    }
+
+    // Check column references for SELECT *, PII columns, system schemas, and whole-row references
+    if (t === "column_ref") {
+      const rawCol = extractColumnName(obj.column);
+      const rawTable = extractTableRef(obj.table);
+      const colNorm = normalizeIdentifier(rawCol);
+      const tableNorm = normalizeIdentifier(rawTable);
+
+      if (rawCol === "*" || colNorm === "*") {
+        errors.push("Wildcard SELECT * / table.* is not permitted; specify explicit non-PII columns.");
+      }
+
+      if (colNorm && FORBIDDEN_COLUMNS.has(colNorm)) {
+        errors.push(`Disallowed sensitive column reference: ${rawCol}`);
+      }
+
+      if (tableNorm && (FORBIDDEN_SCHEMAS.has(tableNorm) || tableNorm === "analytics")) {
+        errors.push(`Whole-row or schema-qualified reference '${tableNorm}.${rawCol}' is not permitted.`);
+      }
+
+      if (!tableNorm && colNorm && relationIds.has(colNorm)) {
+        errors.push(`Whole-row reference '${rawCol}' is not permitted.`);
+      }
+    }
+  }
+
+  // Check `from` clauses for whitelisted tables and blocked schemas
   if (Array.isArray(obj.from)) {
     for (const entry of obj.from) {
       if (entry && typeof entry === "object") {
         const f = entry as Record<string, unknown>;
         if (typeof f.table === "string" && f.table.length > 0) {
-          const db = typeof f.db === "string" && f.db.length > 0 ? f.db.toLowerCase() : "";
-          const tbl = f.table.toLowerCase();
-          if (!db && cteNames.has(tbl)) {
+          const db = typeof f.db === "string" && f.db.length > 0 ? normalizeIdentifier(f.db) : "";
+          const tbl = normalizeIdentifier(f.table);
+          if (db && FORBIDDEN_SCHEMAS.has(db)) {
+            errors.push(
+              `Table '${db}.${tbl}' (schema '${db}') is not in the whitelisted analytics.* Star Schema.`
+            );
+          } else if (!db && cteNames.has(tbl)) {
             // Valid CTE reference
           } else {
             const qualified = db ? `${db}.${tbl}` : tbl;
@@ -130,37 +293,38 @@ function walkAstForSafety(
     }
   }
 
-  for (const v of Object.values(obj)) {
-    walkAstForSafety(v, cteNames, tablesFound, errors);
-  }
-}
-
-function extractFuncName(nameNode: unknown): string {
-  if (typeof nameNode === "string") return nameNode;
-  if (nameNode && typeof nameNode === "object") {
-    const obj = nameNode as Record<string, unknown>;
-    if (Array.isArray(obj.name) && obj.name.length > 0) {
-      const first = obj.name[0] as Record<string, unknown>;
-      if (typeof first?.value === "string") return first.value;
+  // Validate any LIMIT clauses encountered in the query (block LIMIT ALL, LIMIT 0, negative)
+  if (obj.limit && typeof obj.limit === "object") {
+    const limitObj = obj.limit as { value?: Array<{ type?: string; value?: unknown }> };
+    if (Array.isArray(limitObj.value) && limitObj.value.length > 0) {
+      const firstVal = limitObj.value[0];
+      const num = Number(firstVal?.value);
+      if (!Number.isFinite(num) || !Number.isInteger(num) || num <= 0) {
+        errors.push(`Invalid LIMIT clause value '${String(firstVal?.value ?? "")}'; must be a positive integer.`);
+      }
     }
-    if (typeof obj.value === "string") return obj.value;
   }
-  return "";
+
+  for (const v of Object.values(obj)) {
+    walkAstForSafety(v, cteNames, relationIds, tablesFound, errors);
+  }
 }
 
-function extractColumnName(colNode: unknown): string {
-  if (typeof colNode === "string") return colNode;
-  if (colNode && typeof colNode === "object") {
-    const expr = (colNode as Record<string, unknown>).expr as Record<string, unknown> | undefined;
-    if (expr && typeof expr.value === "string") return expr.value;
-    const val = (colNode as Record<string, unknown>).value;
-    if (typeof val === "string") return val;
+function getOutermostSelect(ast: Record<string, unknown>): Record<string, unknown> {
+  let cursor = ast;
+  while (cursor && typeof cursor._next === "object" && cursor._next !== null) {
+    cursor = cursor._next as Record<string, unknown>;
   }
-  return "";
+  return cursor;
 }
 
-function enforceOuterLimit(sql: string, ast: Record<string, unknown>, maxLimit: number): { sql: string; limit: number } {
-  const limitObj = ast.limit as { value?: Array<{ value?: unknown }> } | null | undefined;
+function enforceOuterLimit(
+  sql: string,
+  ast: Record<string, unknown>,
+  maxLimit: number
+): { sql: string; limit: number } {
+  const outer = getOutermostSelect(ast);
+  const limitObj = (outer.limit || ast.limit) as { value?: Array<{ value?: unknown }> } | null | undefined;
   const currentLimit =
     limitObj && Array.isArray(limitObj.value) && limitObj.value.length > 0
       ? Number(limitObj.value[0]?.value)
@@ -243,11 +407,12 @@ export function validateAndHardenSql(rawSql: string, maxLimit = 200): SqlValidat
   }
 
   const cteNames = new Set<string>();
-  collectCteNames(root, cteNames);
+  const relationIds = new Set<string>();
+  collectRelationIdentifiers(root, cteNames, relationIds);
 
   const tablesFound = new Set<string>();
   const errors: string[] = [];
-  walkAstForSafety(root, cteNames, tablesFound, errors);
+  walkAstForSafety(root, cteNames, relationIds, tablesFound, errors);
 
   if (errors.length > 0) {
     return {
