@@ -27,6 +27,7 @@ const authGuard = asyncHandler(async (req, res, next) => {
 
   // Pin the algorithm so a token cannot pick its own (e.g. "none" or an asymmetric confusion attack).
   const payload = jwt.verify(token, getJwtSecret(), { algorithms: [JWT_ALGORITHM] });
+  req.isMockToken = payload.mock === true;
 
   if (payload.mock === true) {
     const mockUser = buildMockUserFromPayload(payload);

@@ -35,6 +35,152 @@ const DEFAULT_INTENT_EXPIRY_SECONDS = 15 * 60;
 const MIN_INTENT_EXPIRY_SECONDS = 60;
 const MAX_INTENT_EXPIRY_SECONDS = 24 * 60 * 60;
 const MAX_AMOUNT_VND = 999_999_999_999n;
+const DEMO_MERCHANT_USER_EMAIL = "demo-merchant@neoviet360.local";
+const DEMO_MERCHANT_USER_NAME = "Cửa hàng Demo";
+const DEMO_MERCHANT_PROFILE = Object.freeze({
+  name: "Cửa hàng Demo NeoViet",
+  bankBin: "970436",
+  accountNumber: "0000000000",
+  accountName: "NEOVIET DEMO"
+});
+
+let cachedDemoMerchantUserId = null;
+let demoMerchantUserInFlight = null;
+let demoMerchantProvisionInFlight = null;
+let demoMerchantLedgerEnsured = false;
+
+function _resetDemoMerchantUserCache() {
+  cachedDemoMerchantUserId = null;
+  demoMerchantUserInFlight = null;
+  demoMerchantProvisionInFlight = null;
+  demoMerchantLedgerEnsured = false;
+}
+
+function matchesDemoMerchantProfile(merchant) {
+  return Boolean(
+    merchant &&
+      merchant.name === DEMO_MERCHANT_PROFILE.name &&
+      merchant.bankBin === DEMO_MERCHANT_PROFILE.bankBin &&
+      merchant.accountNumber === DEMO_MERCHANT_PROFILE.accountNumber &&
+      merchant.accountName === DEMO_MERCHANT_PROFILE.accountName
+  );
+}
+
+async function resolveDemoMerchantUserId() {
+  if (cachedDemoMerchantUserId) {
+    return cachedDemoMerchantUserId;
+  }
+  if (!demoMerchantUserInFlight) {
+    demoMerchantUserInFlight = (async () => {
+      try {
+        let user;
+        try {
+          user = await prisma.user.upsert({
+            where: { email: DEMO_MERCHANT_USER_EMAIL },
+            update: {},
+            create: {
+              email: DEMO_MERCHANT_USER_EMAIL,
+              name: DEMO_MERCHANT_USER_NAME,
+              passwordHash: null,
+              provider: "LOCAL"
+            },
+            select: { id: true }
+          });
+        } catch (err) {
+          if (err && err.code === "P2002") {
+            user = await prisma.user.findUnique({
+              where: { email: DEMO_MERCHANT_USER_EMAIL },
+              select: { id: true }
+            });
+          } else {
+            throw err;
+          }
+        }
+        if (!user || !user.id) {
+          throw httpError(503, "Database service temporarily unavailable");
+        }
+        cachedDemoMerchantUserId = user.id;
+        return user.id;
+      } catch (err) {
+        throw wrapDbError(err);
+      } finally {
+        demoMerchantUserInFlight = null;
+      }
+    })();
+  }
+  return demoMerchantUserInFlight;
+}
+
+async function ensureDemoMerchant() {
+  const userId = await resolveDemoMerchantUserId();
+  try {
+    const existing = await prisma.merchant.findUnique({ where: { userId } });
+    if (existing && matchesDemoMerchantProfile(existing) && demoMerchantLedgerEnsured) {
+      return existing;
+    }
+
+    if (!demoMerchantProvisionInFlight) {
+      demoMerchantProvisionInFlight = (async () => {
+        const provisionOnce = async (allowCreate) =>
+          prisma.$transaction(async (tx) => {
+            const current = await tx.merchant.findUnique({ where: { userId } });
+            if (current) {
+              let merchant = current;
+              if (!matchesDemoMerchantProfile(current)) {
+                merchant = await tx.merchant.update({
+                  where: { id: current.id },
+                  data: {
+                    name: DEMO_MERCHANT_PROFILE.name,
+                    bankBin: DEMO_MERCHANT_PROFILE.bankBin,
+                    accountNumber: DEMO_MERCHANT_PROFILE.accountNumber,
+                    accountName: DEMO_MERCHANT_PROFILE.accountName
+                  }
+                });
+              }
+              await ensureMerchantLedgerAccounts(tx, merchant.id);
+              demoMerchantLedgerEnsured = true;
+              return merchant;
+            }
+            if (!allowCreate) {
+              throw httpError(409, "Concurrent demo merchant provisioning conflict");
+            }
+            const secretBundle = generateWebhookSecret();
+            const created = await tx.merchant.create({
+              data: {
+                userId,
+                name: DEMO_MERCHANT_PROFILE.name,
+                bankBin: DEMO_MERCHANT_PROFILE.bankBin,
+                accountNumber: DEMO_MERCHANT_PROFILE.accountNumber,
+                accountName: DEMO_MERCHANT_PROFILE.accountName,
+                webhookSecretHash: secretBundle.secretHash,
+                webhookSecretEncrypted: secretBundle.secretEncrypted // secret-scan: ignore (field name, value is AES-GCM ciphertext)
+              }
+            });
+            await ensureMerchantLedgerAccounts(tx, created.id);
+            demoMerchantLedgerEnsured = true;
+            return created;
+          });
+
+        try {
+          try {
+            return await provisionOnce(true);
+          } catch (err) {
+            if (err && err.code === "P2002") {
+              return await provisionOnce(false);
+            }
+            throw err;
+          }
+        } finally {
+          demoMerchantProvisionInFlight = null;
+        }
+      })();
+    }
+
+    return await demoMerchantProvisionInFlight;
+  } catch (err) {
+    throw wrapDbError(err);
+  }
+}
 
 function isPaymentsTableMissing(err) {
   if (!err) return false;
@@ -1396,6 +1542,12 @@ async function manualMatchUnmatchedEvent({
 module.exports = {
   VALID_API_KEY_SCOPES,
   DEFAULT_API_KEY_SCOPES,
+  DEMO_MERCHANT_USER_EMAIL,
+  DEMO_MERCHANT_USER_NAME,
+  DEMO_MERCHANT_PROFILE,
+  _resetDemoMerchantUserCache,
+  resolveDemoMerchantUserId,
+  ensureDemoMerchant,
   isPaymentsTableMissing,
   parsePositiveVndBigInt,
   parseSepayDate,

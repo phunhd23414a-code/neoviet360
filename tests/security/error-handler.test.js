@@ -1,0 +1,111 @@
+const { describe, it, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+
+const { errorHandler } = require("../../neoviet360-backend/src/middleware/errorHandler");
+
+function invokeErrorHandler(err, { path = "/api/v1/merchants", method = "POST" } = {}) {
+  let statusCode = null;
+  let body = null;
+  const req = { path, method };
+  const res = {
+    status(code) {
+      statusCode = code;
+      return this;
+    },
+    json(payload) {
+      body = payload;
+      return this;
+    }
+  };
+  errorHandler(err, req, res, () => {});
+  return { statusCode, body };
+}
+
+describe("errorHandler — Prisma Error Classification & Production Sanitization", () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+
+  afterEach(() => {
+    process.env.NODE_ENV = originalNodeEnv;
+  });
+
+  it("classifies Prisma connection error codes P1001, P1002, P1008, P1017 as 503 DB_UNAVAILABLE", () => {
+    for (const code of ["P1001", "P1002", "P1008", "P1017"]) {
+      const err = new Error("Database connection problem");
+      err.code = code;
+      const { statusCode, body } = invokeErrorHandler(err);
+      assert.equal(statusCode, 503, `Expected 503 for ${code}, got ${statusCode}`);
+      assert.equal(body.code, "DB_UNAVAILABLE");
+      assert.equal(body.message, "Database service temporarily unavailable");
+    }
+
+    // PrismaClientInitializationError uses errorCode
+    const initErr = new Error("Initialization failed");
+    initErr.errorCode = "P1001";
+    const initRes = invokeErrorHandler(initErr);
+    assert.equal(initRes.statusCode, 503);
+    assert.equal(initRes.body.code, "DB_UNAVAILABLE");
+  });
+
+  it("classifies real connection failure messages as 503 DB_UNAVAILABLE even without a P-code", () => {
+    const messages = [
+      "Can't reach database server at `aws-0-ap-southeast-1.pooler.supabase.com:6543`",
+      "connect ECONNREFUSED 127.0.0.1:5432",
+      "Connection refused",
+      "Server has closed the connection"
+    ];
+
+    for (const msg of messages) {
+      const { statusCode, body } = invokeErrorHandler(new Error(msg));
+      assert.equal(statusCode, 503, `Expected 503 for "${msg}", got ${statusCode}`);
+      assert.equal(body.code, "DB_UNAVAILABLE");
+    }
+  });
+
+  it("maps P2002 -> 409, P2003 -> 409, P2025 -> 404 even when message contains 'prisma.' or 'query failed', with safe generic messages", () => {
+    process.env.NODE_ENV = "production";
+
+    const p2002 = new Error(
+      "Invalid `prisma.user.create()` invocation:\n\nUnique constraint failed on the fields: (`email`)"
+    );
+    p2002.code = "P2002";
+    const r2002 = invokeErrorHandler(p2002);
+    assert.equal(r2002.statusCode, 409);
+    assert.equal(r2002.body.code, "P2002");
+    assert.ok(!/prisma\.|email|users/i.test(r2002.body.message), "Must not leak internals in production");
+
+    const p2003 = new Error(
+      "Invalid `prisma.merchant.create()` invocation:\n\nForeign key constraint failed on the field: `merchants_user_id_fkey` (query failed)"
+    );
+    p2003.code = "P2003";
+    const r2003 = invokeErrorHandler(p2003);
+    assert.equal(r2003.statusCode, 409);
+    assert.equal(r2003.body.code, "P2003");
+    assert.ok(!/prisma\.|merchants_user_id_fkey/i.test(r2003.body.message), "Must not leak FK internals in production");
+
+    const p2025 = new Error(
+      "Invalid `prisma.merchant.update()` invocation:\n\nAn operation failed because it depends on one or more records that were required but not found."
+    );
+    p2025.code = "P2025";
+    const r2025 = invokeErrorHandler(p2025);
+    assert.equal(r2025.statusCode, 404);
+    assert.equal(r2025.body.code, "P2025");
+    assert.ok(!/prisma\.|merchant/i.test(r2025.body.message), "Must not leak model names in production");
+  });
+
+  it("does not misclassify errors containing 'prisma.' or 'query failed' as 503 DB_UNAVAILABLE and hides internals in production", () => {
+    process.env.NODE_ENV = "production";
+
+    const prismaOther = new Error("Invalid `prisma.paymentIntent.create()` invocation: query failed on column amount_vnd");
+    prismaOther.code = "P2000";
+    const resOther = invokeErrorHandler(prismaOther);
+    assert.equal(resOther.statusCode, 400);
+    assert.equal(resOther.body.code, "P2000");
+    assert.notEqual(resOther.body.code, "DB_UNAVAILABLE");
+    assert.ok(!/prisma\.|amount_vnd/i.test(resOther.body.message));
+
+    const genericQueryFailed = new Error("Unexpected prisma.user query failed at line 42");
+    const resGeneric = invokeErrorHandler(genericQueryFailed);
+    assert.equal(resGeneric.statusCode, 500);
+    assert.equal(resGeneric.body.message, "Internal server error");
+  });
+});

@@ -1,16 +1,29 @@
 const { HttpError } = require("../utils/httpError");
 
-// Patterns that indicate database connection issues
+// Prisma error codes that indicate database connectivity / timeout issues
+const DB_CONNECTION_CODES = new Set(["P1001", "P1002", "P1008", "P1017"]);
+const NETWORK_CONNECTION_CODES = new Set(["ECONNREFUSED", "ETIMEDOUT", "ECONNRESET"]);
+
+// Real connection error messages (do NOT match generic "prisma." or "query failed")
 const DB_CONNECTION_PATTERNS = [
   "Can't reach database server",
-  "P1001",
-  "P1002",
   "Connection refused",
   "ECONNREFUSED",
-  "prisma.",
-  "query failed",
+  "ETIMEDOUT",
+  "ECONNRESET",
+  "Connection terminated unexpectedly",
+  "Server has closed the connection",
+  "Timed out fetching a new connection",
+  "Database health check timed out",
   "timed out"
 ];
+
+// Explicit HTTP mapping for common Prisma query errors with safe generic messages
+const PRISMA_ERROR_MAP = {
+  P2002: { status: 409, message: "Resource already exists" },
+  P2003: { status: 409, message: "Referenced resource conflict" },
+  P2025: { status: 404, message: "Resource not found" }
+};
 
 // Patterns that indicate internal errors we should hide
 const SENSITIVE_PATTERNS = [
@@ -20,31 +33,50 @@ const SENSITIVE_PATTERNS = [
   "token",
   "secret",
   "stack",
-  "at prisma"
+  "at prisma",
+  "fkey"
 ];
 
+const getPrismaErrorCode = (err) => {
+  if (err && typeof err.code === "string" && err.code.startsWith("P")) {
+    return err.code;
+  }
+  if (err && typeof err.errorCode === "string" && err.errorCode.startsWith("P")) {
+    return err.errorCode;
+  }
+  return null;
+};
+
 const isDbConnectionError = (err) => {
-  const msg = err.message || "";
-  return DB_CONNECTION_PATTERNS.some(p => msg.includes(p));
+  if (!err) return false;
+  const prismaCode = getPrismaErrorCode(err);
+  if (prismaCode) {
+    return DB_CONNECTION_CODES.has(prismaCode);
+  }
+  if (typeof err.code === "string" && NETWORK_CONNECTION_CODES.has(err.code)) {
+    return true;
+  }
+  const msg = String(err.message || "");
+  return DB_CONNECTION_PATTERNS.some((p) => msg.includes(p));
 };
 
 const sanitizeError = (err) => {
-  let message = err.message || "Internal server error";
-  
+  const message = err.message || "Internal server error";
+
   // If it's a DB connection error, return generic message
   if (isDbConnectionError(err)) {
     return "Database service temporarily unavailable";
   }
-  
+
   // In production, hide internal details
   if (process.env.NODE_ENV === "production") {
-    // Check if message contains sensitive patterns
-    const hasSensitive = SENSITIVE_PATTERNS.some(p => message.toLowerCase().includes(p.toLowerCase()));
-    if (hasSensitive || message.includes("prisma") || message.includes("at ")) {
+    const lower = message.toLowerCase();
+    const hasSensitive = SENSITIVE_PATTERNS.some((p) => lower.includes(p.toLowerCase()));
+    if (hasSensitive || lower.includes("prisma") || message.includes("at ")) {
       return "Internal server error";
     }
   }
-  
+
   return message;
 };
 
@@ -52,7 +84,7 @@ const errorHandler = (err, req, res, next) => {
   console.error("[Error Handler]", {
     name: err.name,
     message: err.message,
-    code: err.code,
+    code: err.code || err.errorCode,
     path: req.path,
     method: req.method
   });
@@ -69,17 +101,26 @@ const errorHandler = (err, req, res, next) => {
     return res.status(401).json({ message: "Invalid or expired token" });
   }
 
-  // Prisma errors
-  if (err.code && err.code.startsWith("P")) {
-    if (isDbConnectionError(err)) {
-      return res.status(503).json({ 
-        message: "Database service temporarily unavailable",
-        code: "DB_UNAVAILABLE"
+  if (isDbConnectionError(err)) {
+    return res.status(503).json({
+      message: "Database service temporarily unavailable",
+      code: "DB_UNAVAILABLE"
+    });
+  }
+
+  // Prisma query/validation errors
+  const prismaCode = getPrismaErrorCode(err);
+  if (prismaCode) {
+    const mapped = PRISMA_ERROR_MAP[prismaCode];
+    if (mapped) {
+      return res.status(mapped.status).json({
+        message: mapped.message,
+        code: prismaCode
       });
     }
-    return res.status(400).json({ 
-      message: sanitizeError(err),
-      code: err.code
+    return res.status(400).json({
+      message: process.env.NODE_ENV === "production" ? "Invalid request" : sanitizeError(err),
+      code: prismaCode
     });
   }
 
@@ -88,4 +129,9 @@ const errorHandler = (err, req, res, next) => {
   });
 };
 
-module.exports = { errorHandler };
+module.exports = {
+  errorHandler,
+  isDbConnectionError,
+  DB_CONNECTION_CODES,
+  DB_CONNECTION_PATTERNS
+};

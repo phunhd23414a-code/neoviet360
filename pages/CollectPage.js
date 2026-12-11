@@ -4,6 +4,7 @@ const CollectPage = {
     activeTab: 'charge',
     merchant: null,
     banks: [],
+    demoMode: false,
     simulatorEnabled: false,
     notActivated: false,
     notActivatedMessage: '',
@@ -106,6 +107,10 @@ const CollectPage = {
       s.merchant = res?.merchant || null;
       s.banks = res?.banks || [];
       s.simulatorEnabled = Boolean(res?.simulatorEnabled);
+      const isLocalDemo =
+        typeof auth !== 'undefined' &&
+        (auth.getConnectionMode?.() === 'demo' || String(auth.getCurrentUser?.()?.id || '').startsWith('mock-'));
+      s.demoMode = Boolean(res?.demoMode || isLocalDemo);
       if (!s.merchant) {
         s.activeTab = 'settings';
       } else {
@@ -194,10 +199,23 @@ const CollectPage = {
     const s = CollectPage._state;
 
     if (badgeEl) {
-      badgeEl.innerHTML = s.simulatorEnabled
-        ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-status-warning/15 text-status-warning border border-status-warning/40">
+      const badges = [];
+      if (s.demoMode) {
+        badges.push(
+          `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-status-warning/15 text-status-warning border border-status-warning/40">
+             <i data-lucide="flask-conical" class="w-3.5 h-3.5"></i> Mô phỏng · Cửa hàng Demo dùng chung
+           </span>`
+        );
+      }
+      if (s.simulatorEnabled) {
+        badges.push(
+          `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-status-warning/15 text-status-warning border border-status-warning/40">
              <i data-lucide="flask-conical" class="w-3.5 h-3.5"></i> Chế độ Mô phỏng (PAYMENTS_SIMULATOR=1)
            </span>`
+        );
+      }
+      badgeEl.innerHTML = badges.length
+        ? `<div class="flex flex-wrap items-center justify-end gap-2">${badges.join('')}</div>`
         : '';
     }
 
@@ -238,7 +256,24 @@ const CollectPage = {
     ];
 
     root.className = 'space-y-6';
+    const demoBannerHtml = s.demoMode
+      ? `
+        <div id="collect-demo-banner" class="rounded-2xl px-4 py-3 bg-status-warning/15 border border-status-warning/40 text-[13px] flex items-start gap-3">
+          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-status-warning/15 text-status-warning border border-status-warning/40 shrink-0 mt-0.5">
+            <i data-lucide="flask-conical" class="w-3 h-3"></i> Mô phỏng
+          </span>
+          <div class="text-white/90 leading-relaxed">
+            <b class="text-status-warning">Cửa hàng Demo dùng chung:</b>
+            Cửa hàng này dùng thông tin ngân hàng giả lập cố định
+            (<span class="font-mono text-white">${CollectPage._esc(s.merchant?.accountNumber || '0000000000')} · ${CollectPage._esc(s.merchant?.accountName || 'NEOVIET DEMO')}</span>)
+            — không phải tài khoản thật và không thể chỉnh sửa hoặc quản lý khóa API.
+          </div>
+        </div>
+      `
+      : '';
+
     root.innerHTML = `
+      ${demoBannerHtml}
       <div class="flex flex-wrap gap-2">
         ${tabs
           .map(
@@ -863,8 +898,18 @@ const CollectPage = {
               <input type="text" id="m-acc-name" required value="${CollectPage._esc(m?.accountName || '')}" placeholder="NGUYEN VAN A"
                      class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3 text-white uppercase outline-none">
             </div>
-            <button type="submit" class="w-full bg-status-highlight text-black py-3.5 rounded-xl font-bold">
-              ${m ? 'CẬP NHẬT CỬA HÀNG' : 'KÍCH HOẠT THU TIỀN VIETQR'}
+            <button type="submit" ${s.demoMode ? 'disabled' : ''} class="w-full py-3.5 rounded-xl font-bold ${
+              s.demoMode
+                ? 'bg-white/10 text-ai-muted cursor-not-allowed'
+                : 'bg-status-highlight text-black'
+            }">
+              ${
+                s.demoMode
+                  ? 'CỬA HÀNG DEMO CỐ ĐỊNH (KHÔNG THỂ CHỈNH SỬA)'
+                  : m
+                    ? 'CẬP NHẬT CỬA HÀNG'
+                    : 'KÍCH HOẠT THU TIỀN VIETQR'
+              }
             </button>
           </form>
 

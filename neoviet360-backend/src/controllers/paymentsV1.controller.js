@@ -5,6 +5,7 @@ const { extractIdempotencyKey } = require("../utils/idempotency");
 const { VIETNAM_BANKS } = require("../payments/vietqr");
 const {
   serializeMerchant,
+  ensureDemoMerchant,
   getMerchantForUser,
   upsertMerchantForUser,
   rotateWebhookSecretForUser,
@@ -22,6 +23,21 @@ const {
 
 function isSimulatorEnabled() {
   return process.env.PAYMENTS_SIMULATOR === "1";
+}
+
+function isMockMerchantSession(req) {
+  const userId = String(req?.userId || req?.user?.id || "");
+  if (userId.startsWith("mock-")) return true;
+  if (req?.isMockToken === true) return true;
+  if (req?.isMockToken === undefined && req?.user?.mock === true) return true;
+  return false;
+}
+
+async function requireMerchantForRequest(req) {
+  if (isMockMerchantSession(req)) {
+    return ensureDemoMerchant();
+  }
+  return requireUserMerchant(req.userId);
 }
 
 // ==================== EXTERNAL API-KEY ENDPOINTS (/api/v1) ====================
@@ -110,9 +126,11 @@ const listBanks = asyncHandler(async (_req, res) => {
 });
 
 const getMyMerchant = asyncHandler(async (req, res) => {
-  const merchant = await getMerchantForUser(req.userId);
+  const isMock = isMockMerchantSession(req);
+  const merchant = isMock ? await ensureDemoMerchant() : await getMerchantForUser(req.userId);
   return res.json({
     activated: true,
+    demoMode: isMock,
     simulatorEnabled: isSimulatorEnabled(),
     merchant: serializeMerchant(merchant),
     banks: VIETNAM_BANKS
@@ -120,6 +138,9 @@ const getMyMerchant = asyncHandler(async (req, res) => {
 });
 
 const upsertMyMerchant = asyncHandler(async (req, res) => {
+  if (isMockMerchantSession(req)) {
+    throw httpError(403, "Cửa hàng Demo dùng thông tin cố định, không thể chỉnh sửa.");
+  }
   const result = await upsertMerchantForUser(req.userId, req.body || {});
   return res.status(result.created ? 201 : 200).json({
     ...result,
@@ -128,6 +149,12 @@ const upsertMyMerchant = asyncHandler(async (req, res) => {
 });
 
 const rotateMyWebhookSecret = asyncHandler(async (req, res) => {
+  if (isMockMerchantSession(req)) {
+    throw httpError(
+      403,
+      "Phiên Demo dùng chung không được phép xoay khóa bảo mật Webhook của cửa hàng Demo."
+    );
+  }
   const result = await rotateWebhookSecretForUser(req.userId);
   return res.json(result);
 });
@@ -141,12 +168,15 @@ async function requireUserMerchant(userId) {
 }
 
 const listMyApiKeys = asyncHandler(async (req, res) => {
-  const merchant = await requireUserMerchant(req.userId);
+  const merchant = await requireMerchantForRequest(req);
   const keys = await listApiKeysForMerchant(merchant.id);
   return res.json({ data: keys });
 });
 
 const createMyApiKey = asyncHandler(async (req, res) => {
+  if (isMockMerchantSession(req)) {
+    throw httpError(403, "Phiên Demo dùng chung không được phép tạo khóa API cho cửa hàng Demo.");
+  }
   const merchant = await requireUserMerchant(req.userId);
   const { name, scopes } = req.body || {};
   const result = await createApiKeyForMerchant(merchant.id, { name, scopes });
@@ -154,13 +184,16 @@ const createMyApiKey = asyncHandler(async (req, res) => {
 });
 
 const revokeMyApiKey = asyncHandler(async (req, res) => {
+  if (isMockMerchantSession(req)) {
+    throw httpError(403, "Phiên Demo dùng chung không được phép thu hồi khóa API của cửa hàng Demo.");
+  }
   const merchant = await requireUserMerchant(req.userId);
   const revoked = await revokeApiKeyForMerchant(merchant.id, req.params.keyId);
   return res.json(revoked);
 });
 
 const createMyIntent = asyncHandler(async (req, res) => {
-  const merchant = await requireUserMerchant(req.userId);
+  const merchant = await requireMerchantForRequest(req);
   const idempotencyKey = extractIdempotencyKey(req, { required: false }) || `ui-${crypto.randomUUID()}`;
   const result = await createPaymentIntent({
     merchant,
@@ -176,13 +209,13 @@ const createMyIntent = asyncHandler(async (req, res) => {
 });
 
 const getMyIntent = asyncHandler(async (req, res) => {
-  const merchant = await requireUserMerchant(req.userId);
+  const merchant = await requireMerchantForRequest(req);
   const intent = await getPaymentIntent(merchant.id, req.params.id);
   return res.json(intent);
 });
 
 const listMyIntents = asyncHandler(async (req, res) => {
-  const merchant = await requireUserMerchant(req.userId);
+  const merchant = await requireMerchantForRequest(req);
   const { cursor, limit, status } = req.query || {};
   const result = await listPaymentIntents(merchant.id, {
     cursor: cursor ? String(cursor) : null,
@@ -193,13 +226,13 @@ const listMyIntents = asyncHandler(async (req, res) => {
 });
 
 const cancelMyIntent = asyncHandler(async (req, res) => {
-  const merchant = await requireUserMerchant(req.userId);
+  const merchant = await requireMerchantForRequest(req);
   const updated = await cancelPaymentIntent(merchant.id, req.params.id);
   return res.json(updated);
 });
 
 const getMyReconciliation = asyncHandler(async (req, res) => {
-  const merchant = await requireUserMerchant(req.userId);
+  const merchant = await requireMerchantForRequest(req);
   const report = await getReconciliation(merchant.id, {
     date: req.query?.date ? String(req.query.date) : undefined
   });
@@ -207,13 +240,13 @@ const getMyReconciliation = asyncHandler(async (req, res) => {
 });
 
 const manualMatchMyUnmatched = asyncHandler(async (req, res) => {
-  const merchant = await requireUserMerchant(req.userId);
+  const merchant = await requireMerchantForRequest(req);
   const { paymentIntentId, reason } = req.body || {};
   const result = await manualMatchUnmatchedEvent({
     merchantId: merchant.id,
     bankEventId: req.params.bankEventId,
     paymentIntentId,
-    actorId: req.userId,
+    actorId: merchant.userId,
     reason
   });
   return res.json(result);
@@ -223,7 +256,7 @@ const simulateBankEvent = asyncHandler(async (req, res) => {
   if (!isSimulatorEnabled()) {
     throw httpError(404, "Bank event simulator is disabled");
   }
-  const merchant = await requireUserMerchant(req.userId);
+  const merchant = await requireMerchantForRequest(req);
   const { amountVnd, content, transferType = "in", gateway = "SIMULATOR_BANK" } = req.body || {};
   const nowVn = new Date(Date.now() + 7 * 60 * 60 * 1000)
     .toISOString()

@@ -20,6 +20,15 @@ function makeUniqueError(target) {
   return err;
 }
 
+function makeForeignKeyError(field) {
+  const err = new Error(
+    `Invalid \`prisma.merchant.create()\` invocation:\n\nForeign key constraint failed on the field: \`${field}\``
+  );
+  err.code = "P2003";
+  err.meta = { field_name: field };
+  return err;
+}
+
 function makeMissingTableError(table) {
   const err = new Error(`The table \`public.${table}\` does not exist in the current database.`);
   err.code = "P2021";
@@ -148,7 +157,7 @@ const TABLE_NAMES = [
  * explicit row-level locks (`SELECT ... FOR UPDATE` via `tx.$queryRaw` and `updateMany`),
  * double-entry ledger immutability, deferred zero-sum transaction verification, and atomic rollback.
  */
-function createFakePaymentsPrisma({ tablesMissing = false, onBeforeOp = null } = {}) {
+function createFakePaymentsPrisma({ tablesMissing = false, onBeforeOp = null, enforceUserFk = false } = {}) {
   let seq = 1;
   const nextId = (prefix) => `${prefix}_${String(seq++).padStart(6, "0")}_${crypto.randomBytes(2).toString("hex")}`;
 
@@ -350,15 +359,98 @@ function createFakePaymentsPrisma({ tablesMissing = false, onBeforeOp = null } =
     };
 
     const user = {
-      findUnique: async ({ where }) => {
+      findUnique: async ({ where, select } = {}) => {
         await yieldAndHook({ model: "user", op: "findUnique", where, inTx: Boolean(txCtx) });
-        if (where.id) return cloneVal(getRow("users", where.id, txCtx));
-        if (where.email) {
+        let found = null;
+        if (where.id) found = getRow("users", where.id, txCtx);
+        else if (where.email) {
           for (const u of getAllRows("users", txCtx)) {
-            if (u.email === where.email) return cloneVal(u);
+            if (u.email === where.email) {
+              found = u;
+              break;
+            }
           }
         }
-        return null;
+        if (!found) return null;
+        if (select) {
+          const picked = {};
+          for (const [k, v] of Object.entries(select)) {
+            if (v) picked[k] = cloneVal(found[k]);
+          }
+          return picked;
+        }
+        return cloneVal(found);
+      },
+      create: async ({ data, select } = {}) => {
+        await yieldAndHook({ model: "user", op: "create", data, inTx: Boolean(txCtx) });
+        for (const u of getAllRows("users", txCtx)) {
+          if (u.email === data.email) {
+            throw makeUniqueError("users_email_key");
+          }
+        }
+        const now = new Date();
+        const row = {
+          id: data.id || nextId("usr"),
+          passwordHash: null,
+          avatar: null,
+          provider: "LOCAL",
+          providerId: null,
+          phone: null,
+          kycStatus: "PENDING",
+          ...cloneVal(data),
+          createdAt: data.createdAt || now,
+          updatedAt: data.updatedAt || now
+        };
+        writeRow("users", row.id, row, txCtx);
+        if (select) {
+          const picked = {};
+          for (const [k, v] of Object.entries(select)) {
+            if (v) picked[k] = cloneVal(row[k]);
+          }
+          return picked;
+        }
+        return cloneVal(row);
+      },
+      upsert: async ({ where, update = {}, create, select } = {}) => {
+        await yieldAndHook({ model: "user", op: "upsert", where, update, create, inTx: Boolean(txCtx) });
+        let existing = null;
+        if (where.id) existing = getRow("users", where.id, txCtx);
+        else if (where.email) {
+          for (const u of getAllRows("users", txCtx)) {
+            if (u.email === where.email) {
+              existing = u;
+              break;
+            }
+          }
+        }
+        let result;
+        if (existing) {
+          result = { ...existing, ...cloneVal(update), updatedAt: new Date() };
+          writeRow("users", result.id, result, txCtx);
+        } else {
+          const now = new Date();
+          result = {
+            id: create.id || nextId("usr"),
+            passwordHash: null,
+            avatar: null,
+            provider: "LOCAL",
+            providerId: null,
+            phone: null,
+            kycStatus: "PENDING",
+            ...cloneVal(create),
+            createdAt: create.createdAt || now,
+            updatedAt: create.updatedAt || now
+          };
+          writeRow("users", result.id, result, txCtx);
+        }
+        if (select) {
+          const picked = {};
+          for (const [k, v] of Object.entries(select)) {
+            if (v) picked[k] = cloneVal(result[k]);
+          }
+          return picked;
+        }
+        return cloneVal(result);
       }
     };
 
@@ -386,6 +478,9 @@ function createFakePaymentsPrisma({ tablesMissing = false, onBeforeOp = null } =
       create: async ({ data }) => {
         guardTable("merchants");
         await yieldAndHook({ model: "merchant", op: "create", data, inTx: Boolean(txCtx) });
+        if (enforceUserFk && !getRow("users", data.userId, txCtx)) {
+          throw makeForeignKeyError("merchants_user_id_fkey");
+        }
         for (const row of getAllRows("merchants", txCtx)) {
           if (row.userId === data.userId) {
             throw makeUniqueError("merchants_user_id_key");
@@ -783,6 +878,9 @@ function createFakePaymentsPrisma({ tablesMissing = false, onBeforeOp = null } =
       create: async ({ data }) => {
         guardTable("idempotency_keys");
         await yieldAndHook({ model: "idempotencyKey", op: "create", data, inTx: Boolean(txCtx) });
+        if (enforceUserFk && !getRow("users", data.userId, txCtx)) {
+          throw makeForeignKeyError("idempotency_keys_user_id_fkey");
+        }
         const k = `${data.userId}:${data.key}`;
         if (getRow("idempotencyKeys", k, txCtx)) throw makeUniqueError("idempotency_keys_user_id_key_key");
         const row = {

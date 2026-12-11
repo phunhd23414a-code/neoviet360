@@ -61,4 +61,17 @@ describe("Fake Flow Removal, Simulation Badges & Thu tiền UI Contracts", () =>
     const headerJs = read("components/Header.js");
     assert.ok(headerJs.includes("Thu tiền"), "Header navigation must include 'Thu tiền'");
   });
+
+  it("CollectPage shows a shared-demo notice with fictional bank details and 'Mô phỏng' badge style for demo sessions", () => {
+    const collectSrc = read("pages/CollectPage.js");
+    assert.ok(collectSrc.includes("demoMode"), "CollectPage must track demoMode for demo sessions");
+    assert.ok(
+      collectSrc.includes("collect-demo-banner"),
+      "CollectPage must render a dedicated demo notice banner for demo sessions"
+    );
+    assert.ok(
+      /dùng chung|cố định/i.test(collectSrc) && /giả lập|không phải tài khoản thật|fictional/i.test(collectSrc),
+      "CollectPage demo notice must clearly state the shop is a shared demo with fictional bank details"
+    );
+  });
 });
