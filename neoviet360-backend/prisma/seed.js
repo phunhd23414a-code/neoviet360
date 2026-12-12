@@ -129,8 +129,8 @@ async function seedDatabase({ prismaClient, env = process.env } = {}) {
 
     await prisma.card.createMany({
       data: [
-        { userId: user.id, accountId: accounts[0].id, cardNumber: "4111111111111111", type: "DEBIT", limitAmount: 50000000, isFrozen: false, expiresAt: new Date("2028-12-31") },
-        { userId: user.id, accountId: accounts[0].id, cardNumber: "5500000000000004", type: "CREDIT", limitAmount: 100000000, isFrozen: false, expiresAt: new Date("2027-06-30") }
+        { userId: user.id, accountId: accounts[0].id, cardNumber: "card_" + require("crypto").randomUUID(), last4: "1111", brand: "VISA", type: "DEBIT", limitAmount: 50000000, isFrozen: false, expiresAt: new Date("2028-12-31") },
+        { userId: user.id, accountId: accounts[0].id, cardNumber: "card_" + require("crypto").randomUUID(), last4: "0004", brand: "MASTERCARD", type: "CREDIT", limitAmount: 100000000, isFrozen: false, expiresAt: new Date("2027-06-30") }
       ],
       skipDuplicates: true
     });

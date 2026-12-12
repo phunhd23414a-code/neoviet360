@@ -17,6 +17,8 @@ const { getAiCapabilities } = require("./controllers/ai.controller");
 const { errorHandler } = require("./middleware/errorHandler");
 const { createRateLimiter, getClientIp } = require("./middleware/rateLimit");
 const { checkDbAvailability, triggerSupabaseRestore } = require("./utils/dbHealth");
+const { isProductionRuntime } = require("./config/jwt");
+const { isPaymentsCryptoConfigured } = require("./payments/crypto");
 
 const app = express();
 
@@ -149,12 +151,18 @@ const healthHandler = async (req, res, next) => {
     // Public health probe stays cheap by using the cached DB status and never triggers
     // unauthenticated external restore calls or leaks internal config/latency/environment.
     const dbStatus = await checkDbAvailability({ force: false });
+    const paymentsCrypto = isPaymentsCryptoConfigured()
+      ? "ok"
+      : isProductionRuntime()
+        ? "misconfigured"
+        : "unconfigured";
 
     return res.status(200).json({
       ok: true,
       service: "neoviet360-backend",
       db: dbStatus.available ? "connected" : "demo_fallback",
       mode: dbStatus.available ? "live" : "demo",
+      payments_crypto: paymentsCrypto,
       ...getAiCapabilities(),
       timestamp: new Date().toISOString()
     });

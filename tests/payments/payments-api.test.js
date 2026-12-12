@@ -7,7 +7,7 @@ const jwt = require("jsonwebtoken");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret-payments-v1";
-process.env.PAYMENTS_SECRET_ENCRYPTION_KEY = "test-payments-encryption-key-32-chars-min";
+process.env.PAYMENTS_ENCRYPTION_KEY = "test-payments-encryption-key-32-chars-min";
 
 const prisma = require("../../neoviet360-backend/src/config/prisma");
 const { resetDbHealthCache } = require("../../neoviet360-backend/src/utils/dbHealth");
@@ -19,7 +19,7 @@ const { createFakePaymentsPrisma } = require("./fakePrisma");
 
 function signJwt(userId) {
   return jwt.sign(
-    { sub: userId, email: `${userId}@shop.vn`, name: "Shop Owner" },
+    { typ: "access", sub: userId, email: `${userId}@shop.vn`, name: "Shop Owner" },
     process.env.JWT_SECRET,
     { algorithm: "HS256", expiresIn: "1h" }
   );
@@ -314,13 +314,13 @@ describe("VietQR Payments v1 API, SePay Webhook, Reconciliation & Concurrency", 
     const noAuth = await sendReq(server, {
       method: "POST",
       path: webhookPath,
-      body: { id: 1, transferAmount: 100000, transferType: "in", content: intentExact.referenceCode }
+      body: { id: 1, accountNumber: "1017588888", bankBin: "970436", transferAmount: 100000, transferType: "in", content: intentExact.referenceCode }
     });
     assert.equal(noAuth.status, 401);
 
     // 2. Expired HMAC timestamp (>300s) -> 401 (anti-replay)
     const oldTs = Math.floor(Date.now() / 1000) - 600;
-    const rawExact = `{  "id": 1001, "transferType": "in", "transferAmount": 100000, "content": "${intentExact.referenceCode} chuyen khoan"  }`;
+    const rawExact = `{  "id": 1001, "transferType": "in", "accountNumber": "1017588888", "bankBin": "970436", "transferAmount": 100000, "content": "${intentExact.referenceCode} chuyen khoan"  }`;
     const staleSig = computeSepaySignature(oldTs, rawExact, webhookSecret);
     const staleRes = await sendReq(server, {
       method: "POST",
@@ -358,7 +358,7 @@ describe("VietQR Payments v1 API, SePay Webhook, Reconciliation & Concurrency", 
       method: "POST",
       path: webhookPath,
       headers: { Authorization: "Apikey wrong_secret" },
-      body: { id: 1002, transferType: "in", transferAmount: 40000, content: intentPartial.referenceCode }
+      body: { id: 1002, transferType: "in", accountNumber: "1017588888", bankBin: "970436", transferAmount: 40000, content: intentPartial.referenceCode }
     });
     assert.equal(badApikey.status, 401);
 
@@ -370,7 +370,7 @@ describe("VietQR Payments v1 API, SePay Webhook, Reconciliation & Concurrency", 
       body: {
         id: 1002,
         transferType: "in",
-        transferAmount: 40000,
+        accountNumber: "1017588888", bankBin: "970436", transferAmount: 40000,
         transactionDate: "2026-12-12 00:05:00",
         content: `TT ${intentPartial.referenceCode}`
       }
@@ -385,7 +385,7 @@ describe("VietQR Payments v1 API, SePay Webhook, Reconciliation & Concurrency", 
       body: {
         id: 1003,
         transferType: "in",
-        transferAmount: 60000,
+        accountNumber: "1017588888", bankBin: "970436", transferAmount: 60000,
         transactionDate: "2026-12-12 00:01:00",
         content: `TT ${intentPartial.referenceCode}`
       }
@@ -398,7 +398,7 @@ describe("VietQR Payments v1 API, SePay Webhook, Reconciliation & Concurrency", 
       method: "POST",
       path: webhookPath,
       headers: { Authorization: `Apikey ${webhookSecret}` },
-      body: { id: 1004, transferType: "in", transferAmount: 95000, content: intentOver.referenceCode }
+      body: { id: 1004, transferType: "in", accountNumber: "1017588888", bankBin: "970436", transferAmount: 95000, content: intentOver.referenceCode }
     });
     assert.equal(overRes.status, 200);
     assert.equal(overRes.json.intentStatus, "OVERPAID");
@@ -408,7 +408,7 @@ describe("VietQR Payments v1 API, SePay Webhook, Reconciliation & Concurrency", 
       method: "POST",
       path: webhookPath,
       headers: { Authorization: `Apikey ${webhookSecret}` },
-      body: { id: 1005, transferType: "in", transferAmount: 60000, content: intentExpired.referenceCode }
+      body: { id: 1005, transferType: "in", accountNumber: "1017588888", bankBin: "970436", transferAmount: 60000, content: intentExpired.referenceCode }
     });
     assert.equal(lateRes.status, 200);
     assert.equal(lateRes.json.matchStatus, "LATE_UNMATCHED");
@@ -419,7 +419,7 @@ describe("VietQR Payments v1 API, SePay Webhook, Reconciliation & Concurrency", 
       method: "POST",
       path: webhookPath,
       headers: { Authorization: `Apikey ${webhookSecret}` },
-      body: { id: 1006, transferType: "in", transferAmount: 35000, content: "KHACH CHUYEN TIEN CA PHE" }
+      body: { id: 1006, transferType: "in", accountNumber: "1017588888", bankBin: "970436", transferAmount: 35000, content: "KHACH CHUYEN TIEN CA PHE" }
     });
     assert.equal(unkRes.status, 200);
     assert.equal(unkRes.json.matchStatus, "UNMATCHED");
@@ -430,7 +430,7 @@ describe("VietQR Payments v1 API, SePay Webhook, Reconciliation & Concurrency", 
       method: "POST",
       path: webhookPath,
       headers: { Authorization: `Apikey ${webhookSecret}` },
-      body: { id: 1007, transferType: "out", transferAmount: 500000, content: "RUT TIEN MAT" }
+      body: { id: 1007, transferType: "out", accountNumber: "1017588888", bankBin: "970436", transferAmount: 500000, content: "RUT TIEN MAT" }
     });
     assert.equal(outRes.status, 200);
     assert.equal(outRes.json.ignored, true);
@@ -491,7 +491,7 @@ describe("VietQR Payments v1 API, SePay Webhook, Reconciliation & Concurrency", 
     const payload = {
       id: 999888,
       transferType: "in",
-      transferAmount: 200000,
+      accountNumber: "1017588888", bankBin: "970436", transferAmount: 200000,
       content: `${created.json.referenceCode} race test`
     };
 
@@ -563,7 +563,7 @@ describe("VietQR Payments v1 API, SePay Webhook, Reconciliation & Concurrency", 
     });
     assert.equal(simOff.status, 404);
 
-    // Enable simulator -> 200
+    // Real merchants cannot simulate even when the flag is enabled
     process.env.PAYMENTS_SIMULATOR = "1";
     const simOn = await sendReq(server, {
       method: "POST",
@@ -571,8 +571,8 @@ describe("VietQR Payments v1 API, SePay Webhook, Reconciliation & Concurrency", 
       headers: { Authorization: `Bearer ${userToken}` },
       body: { amountVnd: 50000, content: "TEST SIM" }
     });
-    assert.equal(simOn.status, 200);
-    assert.equal(simOn.json.simulated, true);
+    assert.equal(simOn.status, 403);
+    assert.equal(fakeDb.getState().ledgerEntries.size, 0);
 
     // Password re-confirmation endpoint
     const badPw = await sendReq(server, {

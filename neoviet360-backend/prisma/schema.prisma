@@ -241,6 +241,8 @@ model Card {
   userId      String   @map("user_id")
   accountId   String   @map("account_id")
   cardNumber  String   @unique @map("card_number")
+  last4       String?
+  brand       String?
   type        CardType @default(DEBIT)
   limitAmount Decimal  @default(0) @map("limit_amount") @db.Decimal(18, 2)
   spent       Decimal  @default(0) @db.Decimal(18, 2)
@@ -594,6 +596,7 @@ model LedgerAccount {
 }
 
 model LedgerEntry {
+  postingTransactionId String? @map("posting_transaction_id")
   id            String       @id @default(cuid())
   merchantId    String       @map("merchant_id")
   entryType     String       @map("entry_type")

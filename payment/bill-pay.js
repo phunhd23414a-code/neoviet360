@@ -1,6 +1,55 @@
 // neoviet360/payment/bill-pay.js
 const BillPayPage = {
+  _esc: (val) =>
+    String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;'),
+
+  _isDemoSession: () => {
+    if (typeof auth === 'undefined') return false;
+    const user = auth.getUser?.() || auth.getCurrentUser?.() || null;
+    return (
+      auth.getConnectionMode?.() === 'demo' ||
+      Boolean(user?.mock) ||
+      String(user?.id || '').startsWith('mock-')
+    );
+  },
+
   render: async (container) => {
+    if (!BillPayPage._isDemoSession()) {
+      container.innerHTML = `
+        <div class="max-w-3xl mx-auto w-full pt-4 animate__animated animate__fadeIn">
+          <div class="flex items-center gap-3 mb-8">
+            ${BackButton.render()}
+            <h2 class="text-xl font-bold text-white tracking-wide">Node_Billing (Hóa Đơn)</h2>
+          </div>
+
+          <div id="bill-pay-unavailable-notice" class="layer-primary rounded-3xl p-8 text-center space-y-5 border border-status-warning/30">
+            <div class="w-16 h-16 rounded-2xl bg-status-warning/15 border border-status-warning/40 flex items-center justify-center mx-auto text-status-warning">
+              <i data-lucide="qr-code" class="w-8 h-8"></i>
+            </div>
+            <h3 class="text-xl font-bold text-white">Thanh toán hóa đơn chưa hỗ trợ giao dịch thật</h3>
+            <p class="text-[14px] text-ai-muted leading-relaxed max-w-xl mx-auto">
+              Tính năng thanh toán hóa đơn hiện chưa hỗ trợ thanh toán thật cho tài khoản Live.
+              Để thu và đối soát giao dịch thật qua chuyển khoản ngân hàng, vui lòng sử dụng trang
+              <b class="text-white">Thu tiền VietQR</b>.
+            </p>
+            <div class="pt-2">
+              <button type="button" id="btn-goto-collect-bill" onclick="router.navigate('collect')"
+                      class="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-status-highlight text-black font-bold text-sm hover:opacity-90 transition-all">
+                <i data-lucide="store" class="w-4 h-4"></i> Đi tới trang Thu tiền VietQR →
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      if (window.lucide) lucide.createIcons();
+      return;
+    }
+
     const bills = await api.fetchJSON('./data/bills.json') || [];
 
     const billHtml = bills.map(b => `
@@ -17,10 +66,17 @@ const BillPayPage = {
 
     container.innerHTML = `
       <div class="max-w-5xl mx-auto w-full pt-4 animate__animated animate__fadeIn">
-        <div class="flex items-center gap-3 mb-8">
-          ${BackButton.render()}
-          <h2 class="text-xl font-bold text-white tracking-wide">Node_Billing (Hóa Đơn)</h2>
+        <div class="flex items-center justify-between gap-3 mb-6">
+          <div class="flex items-center gap-3">
+            ${BackButton.render()}
+            <h2 class="text-xl font-bold text-white tracking-wide">Node_Billing (Hóa Đơn)</h2>
+          </div>
+          <span data-simulation-badge class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-status-warning/15 text-status-warning border border-status-warning/40">Mô phỏng</span>
         </div>
+
+        <p class="text-[12px] text-status-warning/90 mb-6">
+          Màn hình mô phỏng (phiên Demo): hóa đơn mẫu chỉ dùng thử nghiệm, không trừ tiền tài khoản thật.
+        </p>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
 
@@ -32,7 +88,7 @@ const BillPayPage = {
           </div>
 
           <div class="layer-primary rounded-3xl p-6 md:p-8">
-            <h3 class="text-white font-bold mb-6 text-[16px] uppercase tracking-widest">Truy vấn AI</h3>
+            <h3 class="text-white font-bold mb-6 text-[16px] uppercase tracking-widest">Truy vấn AI (Mô phỏng)</h3>
 
             <form id="bill-form" class="space-y-6">
               <div>
@@ -51,9 +107,9 @@ const BillPayPage = {
             <div id="bill-result" class="mt-8 hidden animate__animated animate__fadeInUp">
               <div class="p-6 border border-status-alert/30 bg-status-alert/10 rounded-2xl mb-4 relative overflow-hidden">
                 <div class="absolute top-0 right-0 w-32 h-32 bg-status-alert/20 rounded-full blur-2xl -translate-y-1/2 translate-x-1/4"></div>
-                <div class="text-status-alert text-[11px] font-mono uppercase tracking-widest mb-2 relative z-10 flex items-center gap-2"><div class="w-2 h-2 bg-status-alert rounded-full animate-ping"></div> NỢ CƯỚC CHƯA THANH TOÁN</div>
+                <div class="text-status-alert text-[11px] font-mono uppercase tracking-widest mb-2 relative z-10 flex items-center gap-2"><div class="w-2 h-2 bg-status-alert rounded-full animate-ping"></div> HÓA ĐƠN MẪU (MÔ PHỎNG)</div>
                 <div class="text-white font-extrabold text-[32px] font-mono relative z-10">1.250.000 ₫</div>
-                <div class="text-ai-muted text-[13px] mt-2 relative z-10">Kỳ cước: Tháng 6/2026</div>
+                <div class="text-ai-muted text-[13px] mt-2 relative z-10">Kỳ cước minh họa: Tháng 6/2026</div>
               </div>
 
               <div class="flex items-center justify-between p-4 rounded-xl bg-white/5 border border-white/10 mb-4">
@@ -73,7 +129,7 @@ const BillPayPage = {
               </div>
 
               <button id="btn-pay-bill" class="w-full bg-status-success/20 hover:bg-status-success/30 text-status-success border border-status-success/50 py-4 rounded-xl font-bold tracking-wide transition-all shadow-[0_0_15px_rgba(0,230,118,0.1)] flex justify-center items-center gap-2">
-                <i data-lucide="check-circle" class="w-5 h-5"></i> XÁC NHẬN THANH TOÁN
+                <i data-lucide="check-circle" class="w-5 h-5"></i> XÁC NHẬN THANH TOÁN (MÔ PHỎNG)
               </button>
             </div>
 
@@ -81,28 +137,32 @@ const BillPayPage = {
         </div>
       </div>
     `;
-    lucide.createIcons();
+    if (window.lucide) lucide.createIcons();
     BillPayPage.bindEvents();
   },
 
   bindEvents: () => {
-    document.getElementById('bill-form').addEventListener('submit', async (e) => {
+    document.getElementById('bill-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = document.getElementById('btn-search-bill');
-      btn.innerHTML = `<i class="animate-spin" data-lucide="loader"></i> ĐANG TRUY XUẤT...`;
-      lucide.createIcons();
+      if (btn) {
+        btn.innerHTML = `<i class="animate-spin" data-lucide="loader"></i> ĐANG TRUY XUẤT...`;
+        if (window.lucide) lucide.createIcons();
+      }
 
       await mockDelay(600);
-      btn.innerHTML = `<i data-lucide="search" class="w-5 h-5"></i> QUÉT LẠI HÓA ĐƠN`;
-      lucide.createIcons();
-      document.getElementById('bill-result').classList.remove('hidden');
+      if (btn) {
+        btn.innerHTML = `<i data-lucide="search" class="w-5 h-5"></i> QUÉT LẠI HÓA ĐƠN`;
+        if (window.lucide) lucide.createIcons();
+      }
+      document.getElementById('bill-result')?.classList.remove('hidden');
     });
 
     document.getElementById('btn-pay-bill')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.innerHTML = `<i class="animate-spin" data-lucide="loader"></i> ĐANG KHỚP LỆNH...`;
-      lucide.createIcons();
+      if (window.lucide) lucide.createIcons();
 
       try {
         if (!Array.isArray(state.accounts) || state.accounts.length === 0) {
@@ -130,15 +190,15 @@ const BillPayPage = {
         });
 
         if (window.Toast) {
-          Toast.success(`Đã thanh toán hóa đơn ${customerCode} (1.250.000 ₫) thành công!`);
+          Toast.success(`Đã thanh toán mô phỏng hóa đơn ${customerCode} (1.250.000 ₫) thành công!`);
         }
 
-        btn.innerHTML = `ĐÃ THANH TOÁN THÀNH CÔNG`;
+        btn.innerHTML = `ĐÃ THANH TOÁN MÔ PHỎNG THÀNH CÔNG`;
         setTimeout(() => router.navigate('dashboard'), 1000);
       } catch (error) {
         btn.disabled = false;
         btn.innerHTML = `<i data-lucide="alert-circle" class="w-5 h-5"></i> THỬ LẠI`;
-        lucide.createIcons();
+        if (window.lucide) lucide.createIcons();
 
         const msg = error.message || 'Không thể thanh toán hóa đơn lúc này.';
         if (window.Toast) {
@@ -154,7 +214,7 @@ const BillPayPage = {
               <i data-lucide="alert-circle" class="w-8 h-8 text-status-alert"></i>
             </div>
             <h3 class="text-white text-lg font-bold mb-1">Thanh toán thất bại</h3>
-            <p class="text-[14px] text-ai-muted">${msg}</p>
+            <p class="text-[14px] text-ai-muted">${BillPayPage._esc(msg)}</p>
           </div>
           <div class="p-6 bg-white/5">
             <button onclick="Modal.close()" class="w-full bg-white/10 hover:bg-white/20 text-white py-3 rounded-xl font-bold transition-all">
@@ -162,7 +222,7 @@ const BillPayPage = {
             </button>
           </div>
         `);
-        lucide.createIcons();
+        if (window.lucide) lucide.createIcons();
       }
     });
   }

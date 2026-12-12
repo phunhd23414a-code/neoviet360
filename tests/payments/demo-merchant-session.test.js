@@ -6,7 +6,7 @@ const jwt = require("jsonwebtoken");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret-demo-merchant-v1";
-process.env.PAYMENTS_SECRET_ENCRYPTION_KEY = "test-payments-encryption-key-32-chars-min";
+process.env.PAYMENTS_ENCRYPTION_KEY = "test-payments-encryption-key-32-chars-min";
 
 const prisma = require("../../neoviet360-backend/src/config/prisma");
 const { resetDbHealthCache, DEMO_USER } = require("../../neoviet360-backend/src/utils/dbHealth");
@@ -23,7 +23,7 @@ const EXPECTED_DEMO_PROFILE = {
 };
 
 function signJwt(payload) {
-  return jwt.sign(payload, process.env.JWT_SECRET, { algorithm: "HS256", expiresIn: "1h" });
+  return jwt.sign({ typ: "access", ...payload }, process.env.JWT_SECRET, { algorithm: "HS256", expiresIn: "1h" });
 }
 
 function sendReq(server, { method = "GET", path, headers = {}, body = undefined }) {

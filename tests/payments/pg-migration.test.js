@@ -24,6 +24,8 @@ describe("PostgreSQL (PGlite) Real Migration, Constraints & Triggers Integration
     await db.exec(readMigration("20260619050936_init"));
     await db.exec(readMigration("20261211000000_add_idempotency_keys"));
     await db.exec(readMigration("20261212000000_vietqr_payments_ledger"));
+    await db.exec(readMigration("20261213000000_ledger_posting_boundaries"));
+    await db.exec(readMigration("20261213010000_card_metadata_only"));
   });
 
   after(async () => {

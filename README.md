@@ -199,3 +199,47 @@ python -m unittest discover -s tests/python -v
 - [Architecture](docs/architecture.md) · [AI Evaluation Report](docs/ai-eval-report.md) · [Data Dictionary](docs/data-dictionary.md) · [ML Methodology](docs/ml-methodology.md) · [Business Insights](docs/business-insights.md) · [Deployment Guide](DEPLOY_STEPS.md)
 - **Synthetic Data:** Analytical transactions (99,201 rows, `seed=42`) are deterministically generated with realistic Vietnamese/FX spending patterns; no real customer PII is stored.
 - **Legal Texts:** The 8 Vietnamese banking laws/circulars in `data/ai/` are parsed from publicly promulgated Government Gazette / SBV PDFs (`congbao.chinhphu.vn` / `datafiles.chinhphu.vn`) at issuance; cross-check consolidated or amending circulars for formal legal compliance.
+
+
+## Security update deployment (2026-12-13)
+
+Configure the following in the deployment environment before starting the backend:
+
+```dotenv
+PAYMENTS_ENCRYPTION_KEY=<independent-random-secret-at-least-32-characters>
+JWT_EXPIRES_IN=2h
+```
+
+`PAYMENTS_ENCRYPTION_KEY` is required for payment-secret encryption in every mode.
+Production and Vercel startup fail closed if it is absent or shorter than 32
+characters. Generate it independently of `JWT_SECRET`; there is no JWT fallback.
+The old `PAYMENTS_SECRET_ENCRYPTION_KEY` name is no longer read. If an independent
+payment key was already configured under that name, configure the same dedicated
+key under the new name to preserve existing ciphertext. Otherwise rotate merchant
+webhook secrets through the merchant console after deploying and update the
+provider configuration; existing JWT-fallback ciphertext will not decrypt with
+an independent key. Back up the dedicated key securely. No real secret belongs in
+this README or in version control.
+
+Apply the new migrations using the normal deployment migration step, then generate
+the Prisma client before building:
+
+- `20261213000000_ledger_posting_boundaries`: merchant ownership and transaction-bound
+  ledger posting; existing committed entries cannot receive additional lines.
+- `20261213010000_card_metadata_only`: nullable card metadata and an insert/update
+  sanitization trigger. Historical PAN values are replaced by opaque tokens;
+  card rows, IDs, balances, and relationships are retained. No table is rewritten.
+  This intentional removal of sensitive card numbers cannot be reversed.
+
+Access tokens now expire after two hours by default. Existing untyped login tokens
+require a fresh login. The shared demo login and labelled simulations remain
+available. Real users receive HTTP 501 on legacy top-up, e-wallet, QR payment,
+bill payment, and split-bill settlement actions, with guidance to VietQR collection.
+Legacy transfers require `Idempotency-Key`; the UI already supplies one. Missing
+idempotency storage returns HTTP 503 outside `NODE_ENV=test`.
+
+`PAYMENTS_SIMULATOR=1` enables bank-event simulation only for signed mock sessions
+using the shared demo merchant. Real merchant ledgers cannot use this endpoint.
+Bank callbacks must contain the merchant's exact receiving `accountNumber`;
+when `bankBin` is supplied, it must also match. Amounts must be integer VND values,
+provided as digit strings or safe JavaScript integers.

@@ -54,7 +54,8 @@ vercel
 ```
 DATABASE_URL = postgresql://postgres:<YOUR-DB-PASSWORD>@db.[PROJECT-REF].supabase.co:5432/postgres
 JWT_SECRET = [tạo chuỗi ngẫu nhiên 32+ ký tự: openssl rand -hex 32]
-JWT_EXPIRES_IN = 7d
+JWT_EXPIRES_IN = 2h
+PAYMENTS_ENCRYPTION_KEY = [tạo chuỗi ngẫu nhiên độc lập 32+ ký tự: openssl rand -hex 32]
 
 FRONTEND_ORIGIN = https://your-frontend.vercel.app,http://localhost:5500
 FRONTEND_AUTH_REDIRECT = https://your-frontend.vercel.app/#/login

@@ -135,6 +135,9 @@ async function lookupIdempotency({ prisma, scopeUserId, key, requestHash }) {
     }
   }
 
+  if (process.env.NODE_ENV !== "test") {
+    throw httpError(503, "Dịch vụ chống giao dịch trùng lặp chưa sẵn sàng. Vui lòng thử lại sau.");
+  }
   const memExisting = getMemoryIdempotency(scopeUserId, key);
   if (memExisting) {
     assertMatchingHash(memExisting.requestHash, requestHash);
@@ -150,18 +153,27 @@ async function lookupIdempotency({ prisma, scopeUserId, key, requestHash }) {
 }
 
 async function saveIdempotencyInTx({ tx, scopeUserId, key, method, path, requestHash, statusCode, responseBody, useDb }) {
-  if (!key || !useDb || !tx || !tx.idempotencyKey) return;
-  await tx.idempotencyKey.create({
-    data: {
-      key,
-      userId: scopeUserId,
-      method,
-      path,
-      requestHash,
-      statusCode,
-      responseBody: serializeJsonSafe(responseBody)
-    }
-  });
+  if (!key) return;
+  if (!useDb || !tx || !tx.idempotencyKey) {
+    if (process.env.NODE_ENV !== "test") throw httpError(503, "Dịch vụ chống giao dịch trùng lặp chưa sẵn sàng.");
+    return;
+  }
+  try {
+    await tx.idempotencyKey.create({
+      data: {
+        key,
+        userId: scopeUserId,
+        method,
+        path,
+        requestHash,
+        statusCode,
+        responseBody: serializeJsonSafe(responseBody)
+      }
+    });
+  } catch (err) {
+    if (isIdempotencyTableMissing(err)) throw httpError(503, "Dịch vụ chống giao dịch trùng lặp chưa sẵn sàng.");
+    throw err;
+  }
 }
 
 async function resolveIdempotencyRace({ prisma, scopeUserId, key, requestHash }) {

@@ -49,47 +49,22 @@ const createTopup = asyncHandler(async (req, res) => {
   const phone = data.phone || data.phoneNumber;
   const provider = data.provider || "VIETTEL";
 
-  if (await shouldUseDemoFallback(req)) {
-    res.set("X-NeoViet-Mode", "demo");
-    return res.status(201).json({
-      id: `topup-demo-${Date.now()}`,
-      userId: req.userId,
-      accountId: data.accountId || "acc-main-001",
-      phone,
-      amount: data.amount,
-      provider,
-      status: "SUCCESS",
-      createdAt: new Date().toISOString(),
-      mode: "demo"
-    });
+  if (req.isMockToken !== true && !(req.isMockToken === undefined && req.user?.mock === true)) {
+    throw httpError(501, "Chức năng này chưa hỗ trợ thanh toán thật. Vui lòng dùng luồng thu tiền VietQR.");
   }
 
-  await assertAccountOwnership(data.accountId, req.userId);
-
-  const topup = await prisma.topup.create({
-    data: {
-      userId: req.userId,
-      accountId: data.accountId || null,
-      phone,
-      amount: data.amount,
-      provider,
-      status: "SUCCESS"
-    }
+  res.set("X-NeoViet-Mode", "demo");
+  return res.status(201).json({
+    id: `topup-demo-${Date.now()}`,
+    userId: req.userId,
+    accountId: data.accountId || "acc-main-001",
+    phone,
+    amount: data.amount,
+    provider,
+    status: "SUCCESS",
+    createdAt: new Date().toISOString(),
+    mode: "demo", simulated: true, label: "Mô phỏng"
   });
-
-  await prisma.transaction.create({
-    data: {
-      userId: req.userId,
-      fromAccountId: data.accountId || null,
-      amount: data.amount,
-      category: "topup",
-      description: `Nạp tiền điện thoại ${phone} - ${provider}`,
-      type: "TOPUP",
-      status: "COMPLETED"
-    }
-  });
-
-  res.status(201).json(topup);
 });
 
 // ==================== E-WALLET ====================
@@ -110,45 +85,21 @@ const createEwalletTransaction = asyncHandler(async (req, res) => {
   const data = validateBody(createEwalletSchema, req.body);
   const resolvedWallet = data.toWallet || `VNPAY-E (${data.action})`;
 
-  if (await shouldUseDemoFallback(req)) {
-    res.set("X-NeoViet-Mode", "demo");
-    return res.status(201).json({
-      id: `ewallet-demo-${Date.now()}`,
-      userId: req.userId,
-      fromAccountId: data.accountId || "acc-main-001",
-      toWallet: resolvedWallet,
-      amount: data.amount,
-      status: "SUCCESS",
-      createdAt: new Date().toISOString(),
-      mode: "demo"
-    });
+  if (req.isMockToken !== true && !(req.isMockToken === undefined && req.user?.mock === true)) {
+    throw httpError(501, "Chức năng này chưa hỗ trợ thanh toán thật. Vui lòng dùng luồng thu tiền VietQR.");
   }
 
-  await assertAccountOwnership(data.accountId, req.userId);
-
-  const tx = await prisma.ewalletTransaction.create({
-    data: {
-      userId: req.userId,
-      fromAccountId: data.accountId || null,
-      toWallet: resolvedWallet,
-      amount: data.amount,
-      status: "SUCCESS"
-    }
+  res.set("X-NeoViet-Mode", "demo");
+  return res.status(201).json({
+    id: `ewallet-demo-${Date.now()}`,
+    userId: req.userId,
+    fromAccountId: data.accountId || "acc-main-001",
+    toWallet: resolvedWallet,
+    amount: data.amount,
+    status: "SUCCESS",
+    createdAt: new Date().toISOString(),
+    mode: "demo", simulated: true, label: "Mô phỏng"
   });
-
-  await prisma.transaction.create({
-    data: {
-      userId: req.userId,
-      fromAccountId: data.accountId || null,
-      amount: data.amount,
-      category: "ewallet",
-      description: `Giao dịch ví điện tử ${resolvedWallet}`,
-      type: "PAYMENT",
-      status: "COMPLETED"
-    }
-  });
-
-  res.status(201).json(tx);
 });
 
 // ==================== QR PAY ====================
@@ -169,47 +120,22 @@ const createQrPayTransaction = asyncHandler(async (req, res) => {
   const data = validateBody(createQrPaySchema, req.body);
   const resolvedQrData = data.qrData || data.qrContent;
 
-  if (await shouldUseDemoFallback(req)) {
-    res.set("X-NeoViet-Mode", "demo");
-    return res.status(201).json({
-      id: `qr-demo-${Date.now()}`,
-      userId: req.userId,
-      accountId: data.accountId || "acc-main-001",
-      qrData: resolvedQrData,
-      amount: data.amount,
-      merchantName: data.merchantName || "VietQR Merchant",
-      status: "SUCCESS",
-      createdAt: new Date().toISOString(),
-      mode: "demo"
-    });
+  if (req.isMockToken !== true && !(req.isMockToken === undefined && req.user?.mock === true)) {
+    throw httpError(501, "Chức năng này chưa hỗ trợ thanh toán thật. Vui lòng dùng luồng thu tiền VietQR.");
   }
 
-  await assertAccountOwnership(data.accountId, req.userId);
-
-  const tx = await prisma.qrPayTransaction.create({
-    data: {
-      userId: req.userId,
-      accountId: data.accountId || null,
-      qrData: resolvedQrData,
-      amount: data.amount,
-      merchantName: data.merchantName || null,
-      status: "SUCCESS"
-    }
+  res.set("X-NeoViet-Mode", "demo");
+  return res.status(201).json({
+    id: `qr-demo-${Date.now()}`,
+    userId: req.userId,
+    accountId: data.accountId || "acc-main-001",
+    qrData: resolvedQrData,
+    amount: data.amount,
+    merchantName: data.merchantName || "VietQR Merchant",
+    status: "SUCCESS",
+    createdAt: new Date().toISOString(),
+    mode: "demo", simulated: true, label: "Mô phỏng"
   });
-
-  await prisma.transaction.create({
-    data: {
-      userId: req.userId,
-      fromAccountId: data.accountId || null,
-      amount: data.amount,
-      category: "qrpay",
-      description: data.merchantName ? `Thanh toán QR tại ${data.merchantName}` : "Thanh toán QR",
-      type: "PAYMENT",
-      status: "COMPLETED"
-    }
-  });
-
-  res.status(201).json(tx);
 });
 
 // ==================== SCHEDULED PAYMENTS ====================
@@ -329,114 +255,41 @@ const payBill = asyncHandler(async (req, res) => {
   const data = validateBody(payBillSchema, req.body);
   const { billId, accountId, billerCode, customerCode, amount, recurring } = data;
 
-  if (await shouldUseDemoFallback(req)) {
-    res.set("X-NeoViet-Mode", "demo");
-    const now = new Date().toISOString();
-    const existing = billId ? getDemoBills(req.userId).find((b) => b.id === billId) : null;
-    return res.json({
-      ...(existing || {
-        id: billId || `bill-demo-${Date.now()}`,
-        userId: req.userId,
-        name: billerCode ? `${billerCode} (${customerCode || "KH"})` : "Hóa đơn dịch vụ",
-        amount: amount || 1250000,
-        category: "UTILITIES",
-        dueDate: now,
-        isRecurring: Boolean(recurring),
-        createdAt: now
-      }),
-      status: "PAID",
-      updatedAt: now,
-      mode: "demo"
-    });
+  if (req.isMockToken !== true && !(req.isMockToken === undefined && req.user?.mock === true)) {
+    throw httpError(501, "Chức năng này chưa hỗ trợ thanh toán thật. Vui lòng dùng luồng thu tiền VietQR.");
   }
 
-  await assertAccountOwnership(accountId, req.userId);
-
-  if (!billId && billerCode && amount) {
-    const bill = await prisma.bill.create({
-      data: {
-        userId: req.userId,
-        name: `${billerCode} (${customerCode || "KH"})`,
-        amount,
-        category: "UTILITIES",
-        dueDate: new Date(),
-        isRecurring: Boolean(recurring),
-        status: "PAID"
-      }
-    });
-
-    await prisma.transaction.create({
-      data: {
-        userId: req.userId,
-        fromAccountId: accountId || null,
-        amount,
-        category: "UTILITIES",
-        description: `Thanh toán hóa đơn: ${bill.name}`,
-        type: "PAYMENT",
-        status: "COMPLETED"
-      }
-    });
-
-    return res.status(201).json(bill);
-  }
-
-  const bill = await prisma.bill.findUnique({ where: { id: billId } });
-  if (!bill || bill.userId !== req.userId) throw httpError(404, "Bill not found");
-  if (bill.status === "PAID") throw httpError(400, "Bill already paid");
-
-  const updatedBill = await prisma.bill.update({
-    where: { id: bill.id },
-    data: { status: "PAID" }
-  });
-
-  await prisma.transaction.create({
-    data: {
+  res.set("X-NeoViet-Mode", "demo");
+  const now = new Date().toISOString();
+  const existing = billId ? getDemoBills(req.userId).find((b) => b.id === billId) : null;
+  return res.json({
+    ...(existing || {
+      id: billId || `bill-demo-${Date.now()}`,
       userId: req.userId,
-      fromAccountId: accountId || null,
-      amount: Number(bill.amount),
-      category: bill.category,
-      description: `Thanh toán hóa đơn: ${bill.name}`,
-      type: "PAYMENT",
-      status: "COMPLETED"
-    }
+      name: billerCode ? `${billerCode} (${customerCode || "KH"})` : "Hóa đơn dịch vụ",
+      amount: amount || 1250000,
+      category: "UTILITIES",
+      dueDate: now,
+      isRecurring: Boolean(recurring),
+      createdAt: now
+    }),
+    status: "PAID",
+    updatedAt: now,
+    mode: "demo", simulated: true, label: "Mô phỏng"
   });
-
-  res.json(updatedBill);
 });
 
 // ==================== SPLIT BILL SETTLE ====================
 const settleSplitBill = asyncHandler(async (req, res) => {
   const { splitBillId, accountId } = validateBody(settleSplitBillSchema, req.body);
 
-  if (await shouldUseDemoFallback(req)) {
-    res.set("X-NeoViet-Mode", "demo");
-    const base = getDemoSplitBills(req.userId).find((s) => s.id === splitBillId) || getDemoSplitBills(req.userId)[0];
-    return res.json({ ...base, status: "SETTLED", updatedAt: new Date().toISOString(), mode: "demo" });
+  if (req.isMockToken !== true && !(req.isMockToken === undefined && req.user?.mock === true)) {
+    throw httpError(501, "Chức năng này chưa hỗ trợ thanh toán thật. Vui lòng dùng luồng thu tiền VietQR.");
   }
 
-  await assertAccountOwnership(accountId, req.userId);
-
-  const splitBill = await prisma.splitBill.findUnique({ where: { id: splitBillId } });
-  if (!splitBill || splitBill.creatorId !== req.userId) throw httpError(404, "Split bill not found");
-
-  const updated = await prisma.splitBill.update({
-    where: { id: splitBill.id },
-    data: { status: "SETTLED" }
-  });
-
-  await prisma.transaction.create({
-    data: {
-      userId: req.userId,
-      fromAccountId: accountId || null,
-      amount: Number(splitBill.totalAmount),
-      category: "splitbill",
-      description: `Thanh toán chia bill: ${splitBill.title}`,
-      type: "PAYMENT",
-      status: "COMPLETED"
-    }
-  });
-
-  res.json(updated);
+  res.set("X-NeoViet-Mode", "demo");
+  const base = getDemoSplitBills(req.userId).find((s) => s.id === splitBillId) || getDemoSplitBills(req.userId)[0];
+  return res.json({ ...base, status: "SETTLED", updatedAt: new Date().toISOString(), mode: "demo", simulated: true, label: "Mô phỏng" });
 });
 
 module.exports = {

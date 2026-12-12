@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret-ledger-prop";
-process.env.PAYMENTS_SECRET_ENCRYPTION_KEY = "test-payments-encryption-key-32-chars-min";
+process.env.PAYMENTS_ENCRYPTION_KEY = "test-payments-encryption-key-32-chars-min";
 
 const prisma = require("../../neoviet360-backend/src/config/prisma");
 const { _resetIdempotencyCache } = require("../../neoviet360-backend/src/utils/idempotency");
@@ -179,7 +179,7 @@ describe("Double-Entry Ledger Property-Style & Immutability Tests", () => {
             merchantId: merchant.id,
             rawBody: Buffer.from("{}"),
             headers: {},
-            payload: {
+            payload: { accountNumber: merchant.accountNumber, bankBin: merchant.bankBin,
               id: evId,
               transferType: "in",
               transferAmount,
@@ -195,7 +195,7 @@ describe("Double-Entry Ledger Property-Style & Immutability Tests", () => {
             merchantId: merchant.id,
             rawBody: Buffer.from("{}"),
             headers: {},
-            payload: {
+            payload: { accountNumber: merchant.accountNumber, bankBin: merchant.bankBin,
               id: evId,
               transferType: "in",
               transferAmount,
@@ -210,7 +210,7 @@ describe("Double-Entry Ledger Property-Style & Immutability Tests", () => {
             merchantId: merchant.id,
             rawBody: Buffer.from("{}"),
             headers: {},
-            payload: {
+            payload: { accountNumber: merchant.accountNumber, bankBin: merchant.bankBin,
               id: evId,
               transferType: "out",
               transferAmount: 50000,
@@ -225,7 +225,7 @@ describe("Double-Entry Ledger Property-Style & Immutability Tests", () => {
             merchantId: merchant.id,
             rawBody: Buffer.from("{}"),
             headers: {},
-            payload: {
+            payload: { accountNumber: merchant.accountNumber, bankBin: merchant.bankBin,
               id: dup.id,
               transferType: "in",
               transferAmount: dup.transferAmount,

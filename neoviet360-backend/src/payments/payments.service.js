@@ -11,6 +11,8 @@ const {
 const { buildVietQrPayload, VIETNAM_BANKS } = require("./vietqr");
 const { renderQrSvg } = require("./qrSvg");
 const {
+  isPaymentsCryptoConfigured,
+  decryptSecretWithFallback,
   generateApiKey,
   generateWebhookSecret,
   generateReferenceCode,
@@ -116,7 +118,19 @@ async function ensureDemoMerchant() {
   try {
     const existing = await prisma.merchant.findUnique({ where: { userId } });
     if (existing && matchesDemoMerchantProfile(existing) && demoMerchantLedgerEnsured) {
-      return existing;
+      if (existing.webhookSecretEncrypted) {
+        try {
+          const dec = decryptSecretWithFallback(existing.webhookSecretEncrypted);
+          if (!dec.usedLegacyKey) {
+            return existing;
+          }
+        } catch (err) {
+          if (!isPaymentsCryptoConfigured()) {
+            throw err;
+          }
+          // Unreadable secret; fall through to rotate inside the transaction.
+        }
+      }
     }
 
     if (!demoMerchantProvisionInFlight) {
@@ -126,15 +140,45 @@ async function ensureDemoMerchant() {
             const current = await tx.merchant.findUnique({ where: { userId } });
             if (current) {
               let merchant = current;
+              const updateData = {};
               if (!matchesDemoMerchantProfile(current)) {
+                updateData.name = DEMO_MERCHANT_PROFILE.name;
+                updateData.bankBin = DEMO_MERCHANT_PROFILE.bankBin;
+                updateData.accountNumber = DEMO_MERCHANT_PROFILE.accountNumber;
+                updateData.accountName = DEMO_MERCHANT_PROFILE.accountName;
+              }
+
+              let secretAction = "rotate";
+              let nextCiphertext = null;
+              if (current.webhookSecretEncrypted) {
+                try {
+                  const dec = decryptSecretWithFallback(current.webhookSecretEncrypted);
+                  if (dec.usedLegacyKey && dec.reencrypted) {
+                    secretAction = "reencrypt";
+                    nextCiphertext = dec.reencrypted;
+                  } else {
+                    secretAction = "keep";
+                  }
+                } catch (err) {
+                  if (!isPaymentsCryptoConfigured()) {
+                    throw err;
+                  }
+                  secretAction = "rotate";
+                }
+              }
+
+              if (secretAction === "reencrypt") {
+                updateData.webhookSecretEncrypted = nextCiphertext; // secret-scan: ignore (AES-GCM ciphertext)
+              } else if (secretAction === "rotate") {
+                const rotated = generateWebhookSecret();
+                updateData.webhookSecretHash = rotated.secretHash;
+                updateData.webhookSecretEncrypted = rotated.secretEncrypted; // secret-scan: ignore (AES-GCM ciphertext)
+              }
+
+              if (Object.keys(updateData).length > 0) {
                 merchant = await tx.merchant.update({
                   where: { id: current.id },
-                  data: {
-                    name: DEMO_MERCHANT_PROFILE.name,
-                    bankBin: DEMO_MERCHANT_PROFILE.bankBin,
-                    accountNumber: DEMO_MERCHANT_PROFILE.accountNumber,
-                    accountName: DEMO_MERCHANT_PROFILE.accountName
-                  }
+                  data: updateData
                 });
               }
               await ensureMerchantLedgerAccounts(tx, merchant.id);
@@ -880,6 +924,17 @@ async function processSepayWebhook({
       if (!authResult.ok) {
         throw httpError(401, authResult.reason || "Unauthorized webhook");
       }
+      if (authResult.reencryptedSecret) {
+        const nextCiphertext = authResult.reencryptedSecret;
+        try {
+          await prisma.merchant.update({
+            where: { id: merchant.id },
+            data: { webhookSecretEncrypted: nextCiphertext } // secret-scan: ignore (AES-GCM ciphertext)
+          });
+        } catch {
+          // Best-effort re-encryption persistence; never log secrets or block a verified webhook.
+        }
+      }
     }
 
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
@@ -897,6 +952,10 @@ async function processSepayWebhook({
     const content = String(payload.content || payload.description || "").trim();
     const gateway = payload.gateway ? String(payload.gateway).trim() : null;
     const accountNumber = payload.accountNumber ? String(payload.accountNumber).trim() : null;
+    const bankBin = payload.bankBin == null ? null : String(payload.bankBin).trim();
+    if (!accountNumber || accountNumber !== merchant.accountNumber || (bankBin !== null && bankBin !== merchant.bankBin)) {
+      throw httpError(400, "Tài khoản hoặc ngân hàng nhận tiền không khớp với cửa hàng.");
+    }
     const bankRef = payload.referenceCode ? String(payload.referenceCode).trim() : null;
     const receivedAt = parseSepayDate(payload.transactionDate, new Date(nowMs));
     const extractedRef = extractReferenceCode(payload);

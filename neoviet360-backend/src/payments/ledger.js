@@ -94,9 +94,15 @@ async function ensureMerchantLedgerAccounts(tx, merchantId) {
  */
 async function postLedgerEntry(
   tx,
-  { merchantId, entryType, referenceType, referenceId, description = null, metadata = null, lines }
+  { merchantId, entryType, referenceType, referenceId, description = null, metadata = null, lines, entryId, id }
 ) {
+  if (entryId !== undefined || id !== undefined) throw new Error("Cannot append to an existing ledger entry");
   const normalizedLines = validateBalancedLines(lines);
+  const accounts = await tx.ledgerAccount.findMany({ where: { merchantId } });
+  const ownedAccountIds = new Set(accounts.map(account => account.id));
+  if (normalizedLines.some(line => !ownedAccountIds.has(line.accountId))) {
+    throw new Error("Every ledger account must belong to the entry merchant");
+  }
 
   const entry = await tx.ledgerEntry.create({
     data: {

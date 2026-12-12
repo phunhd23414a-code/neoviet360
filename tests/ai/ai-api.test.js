@@ -9,7 +9,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret-for-ai-api";
 const app = require("../../neoviet360-backend/src/app");
 
 const testToken = jwt.sign(
-  { sub: "mock-ai-tester", email: "demo@neoviet360.vn", name: "AI Tester", mock: true },
+  { typ: "access", sub: "mock-ai-tester", email: "demo@neoviet360.vn", name: "AI Tester", mock: true },
   process.env.JWT_SECRET,
   { algorithm: "HS256", expiresIn: "1h" }
 );

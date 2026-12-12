@@ -5,7 +5,7 @@ const jwt = require("jsonwebtoken");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret-sdk-suite";
-process.env.PAYMENTS_SECRET_ENCRYPTION_KEY = "test-payments-encryption-key-32-chars-min";
+process.env.PAYMENTS_ENCRYPTION_KEY = "test-payments-encryption-key-32-chars-min";
 
 const prisma = require("../../neoviet360-backend/src/config/prisma");
 const { resetDbHealthCache } = require("../../neoviet360-backend/src/utils/dbHealth");
@@ -21,7 +21,7 @@ describe("@neoviet360/payments-sdk (sdk/js)", () => {
   let restorePrisma;
   const userId = "sdk-owner-1";
   const userToken = jwt.sign(
-    { sub: userId, email: "sdk@shop.vn", name: "SDK Shop" },
+    { typ: "access", sub: userId, email: "sdk@shop.vn", name: "SDK Shop" },
     process.env.JWT_SECRET,
     { algorithm: "HS256", expiresIn: "1h" }
   );
@@ -112,7 +112,7 @@ describe("@neoviet360/payments-sdk (sdk/js)", () => {
     const whRes = await fetch(`${baseUrl}/api/v1/webhooks/sepay/${merchantId}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Apikey ${webhookSecret}` },
-      body: JSON.stringify({ id: 77701, transferType: "in", transferAmount: 85000, content: "NO CODE" })
+      body: JSON.stringify({ id: 77701, transferType: "in", accountNumber: "1903000111222", bankBin: "970407", transferAmount: 85000, content: "NO CODE" })
     });
     const whJson = await whRes.json();
     assert.equal(whJson.matchStatus, "UNMATCHED");
