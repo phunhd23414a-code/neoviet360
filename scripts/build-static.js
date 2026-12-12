@@ -24,7 +24,7 @@ const DIRS = [
   "pages",
   "public",
 ];
-const EXTRA_FILES = ["analytics/spending.js"];
+const EXTRA_FILES = ["analytics/spending.js", "models/model_registry.json"];
 
 const copied = { files: [], dirs: [], skipped: [] };
 

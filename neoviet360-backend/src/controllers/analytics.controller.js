@@ -22,6 +22,40 @@ const resolveSnapshotPath = () => {
   return candidates[1];
 };
 const SNAPSHOT_PATH = resolveSnapshotPath();
+
+const resolveRegistryPath = () => {
+  const candidates = [
+    path.join(process.cwd(), "models", "model_registry.json"),
+    path.resolve(__dirname, "../../../models/model_registry.json")
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return candidates[1];
+};
+const MODEL_REGISTRY_PATH = resolveRegistryPath();
+const registryCache = { mtimeMs: 0, data: null };
+
+const loadCardFraudSparkov = () => {
+  try {
+    if (!fs.existsSync(MODEL_REGISTRY_PATH)) {
+      registryCache.data = null;
+      return null;
+    }
+    const { mtimeMs } = fs.statSync(MODEL_REGISTRY_PATH);
+    if (registryCache.data !== null && registryCache.mtimeMs === mtimeMs) {
+      return registryCache.data;
+    }
+    const parsed = JSON.parse(fs.readFileSync(MODEL_REGISTRY_PATH, "utf8"));
+    const entry = parsed && parsed.models && parsed.models.card_fraud_sparkov ? parsed.models.card_fraud_sparkov : null;
+    registryCache.data = entry;
+    registryCache.mtimeMs = mtimeMs;
+    return entry;
+  } catch (err) {
+    console.error("[analytics] Failed to load model registry:", err.message);
+    return registryCache.data || null;
+  }
+};
 const DB_PROBE_TIMEOUT_MS = 1500;
 const DB_PROBE_TTL_MS = 60 * 1000;
 
@@ -299,7 +333,11 @@ const respond = async (res, buildData) => {
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
-exports.getFullDashboard = (req, res) => respond(res, (s) => s);
+exports.getFullDashboard = (req, res) =>
+  respond(res, (s) => ({
+    ...s,
+    card_fraud_sparkov: loadCardFraudSparkov()
+  }));
 
 exports.getSummary = (req, res) =>
   respond(res, (s) => ({
@@ -357,7 +395,8 @@ exports.getAnomalies = (req, res) =>
         ...s.anomalies,
         top_alerts: alerts.slice(0, limit),
         filter: { limit, severity, matched: alerts.length }
-      }
+      },
+      card_fraud_sparkov: loadCardFraudSparkov()
     };
   });
 
@@ -366,4 +405,4 @@ exports.getForecast = (req, res) => respond(res, (s) => ({ forecast: s.forecast 
 exports.getUserSegments = (req, res) => respond(res, (s) => ({ user_segments: s.user_segments }));
 
 // Exposed for tests.
-exports._internal = { loadSnapshot, normalizeSnapshot, probeLiveWarehouse, SNAPSHOT_PATH };
+exports._internal = { loadSnapshot, loadCardFraudSparkov, normalizeSnapshot, probeLiveWarehouse, SNAPSHOT_PATH, MODEL_REGISTRY_PATH };

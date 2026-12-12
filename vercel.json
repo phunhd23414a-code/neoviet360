@@ -6,7 +6,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 30,
-      "includeFiles": "{neoviet360-backend/**,neoviet360-ai/dist/**,data/analytics_snapshot.json,data/ai/**}"
+      "includeFiles": "{neoviet360-backend/**,neoviet360-ai/dist/**,data/analytics_snapshot.json,data/ai/**,models/model_registry.json}"
     }
   },
   "rewrites": [

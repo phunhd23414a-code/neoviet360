@@ -138,11 +138,24 @@ const InsightsPage = {
     const api = await InsightsPage._fetchJson(InsightsPage._apiBase() + '/api/analytics/dashboard');
     if (api && api.ok && api.data && typeof api.data === 'object') {
       InsightsPage._source = api.source || 'api';
-      return InsightsPage._normalize(api.data);
+      const data = { ...api.data };
+      if (!data.card_fraud_sparkov || typeof data.card_fraud_sparkov !== 'object') {
+        const reg = await InsightsPage._fetchJson('./models/model_registry.json');
+        if (reg && reg.models && reg.models.card_fraud_sparkov) {
+          data.card_fraud_sparkov = reg.models.card_fraud_sparkov;
+        }
+      }
+      return InsightsPage._normalize(data);
     }
     const file = await InsightsPage._fetchJson('./data/analytics_snapshot.json');
     if (file && typeof file === 'object') {
       InsightsPage._source = 'static_snapshot';
+      if (!file.card_fraud_sparkov || typeof file.card_fraud_sparkov !== 'object') {
+        const reg = await InsightsPage._fetchJson('./models/model_registry.json');
+        if (reg && reg.models && reg.models.card_fraud_sparkov) {
+          file.card_fraud_sparkov = reg.models.card_fraud_sparkov;
+        }
+      }
       return InsightsPage._normalize(file);
     }
     InsightsPage._source = 'unavailable';
@@ -231,7 +244,8 @@ const InsightsPage = {
           recommendation: P._pick(g, ['recommendation', 'recommendation_vi', 'recommendation_en'], '')
         }))
       },
-      business_insights: P._arr(s.business_insights)
+      business_insights: P._arr(s.business_insights),
+      card_fraud_sparkov: s.card_fraud_sparkov && typeof s.card_fraud_sparkov === 'object' ? s.card_fraud_sparkov : null
     };
   },
 
@@ -539,6 +553,75 @@ const InsightsPage = {
         <td class="py-2 font-mono text-right text-status-success">${P._ratioPct(m.f1).toFixed(1)}%</td>
       </tr>`).join('');
 
+    const cf = d.card_fraud_sparkov && typeof d.card_fraud_sparkov === 'object' ? d.card_fraud_sparkov : null;
+    const cfMetrics = cf ? P._obj(cf.test_metrics) : {};
+    const cfSplits = cf ? P._obj(cf.splits) : {};
+    const cfTrain = P._obj(cfSplits.train);
+    const cfVal = P._obj(cfSplits.val);
+    const cfTest = P._obj(cfSplits.test);
+    const cfCv = cf ? P._obj(cf.account_disjoint_cv) : {};
+    const cfBudget = P._num(cfMetrics.daily_alert_budget, 25);
+    const cfRows = cf ? P._arr(cf.model_comparison_test).map((m) => {
+      const isMl = String(m.type || '').toLowerCase() === 'ml';
+      return `
+        <tr class="border-b border-white/5 ${isMl ? 'bg-status-success/5' : ''}">
+          <td class="py-2 pr-3 text-white font-semibold">${E(m.model)} ${isMl ? '<span class="ml-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-status-success/20 text-status-success">ML</span>' : '<span class="ml-1 px-1.5 py-0.5 rounded text-[9px] font-mono bg-white/5 text-ai-muted">Baseline</span>'}</td>
+          <td class="py-2 pr-3 font-mono text-right ${isMl ? 'text-status-success font-bold' : ''}">${P._num(m.pr_auc).toFixed(4)}</td>
+          <td class="py-2 pr-3 font-mono text-right">${P._num(m.roc_auc).toFixed(4)}</td>
+          <td class="py-2 pr-3 font-mono text-right">${P._ratioPct(m.precision_at_100).toFixed(1)}%</td>
+          <td class="py-2 pr-3 font-mono text-right">${P._ratioPct(m.precision_at_daily_budget).toFixed(1)}%</td>
+          <td class="py-2 font-mono text-right">${P._ratioPct(m.recall_at_daily_budget).toFixed(1)}%</td>
+        </tr>`;
+    }).join('') : '';
+
+    const sparkovPanelHtml = P._card(`
+      <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+        <div>
+          <h3 class="font-bold text-white text-[16px] flex items-center gap-2">
+            <i data-lucide="credit-card" class="w-4 h-4 text-status-highlight" aria-hidden="true"></i>Mô hình gian lận thẻ (dữ liệu mô phỏng Sparkov)
+          </h3>
+          <p class="text-[12px] text-ai-muted mt-1">Đánh giá độc lập trên tập kiểm thử thời gian (held-out TEST) từ <span class="font-mono">models/model_registry.json</span> — chỉ dùng đặc trưng quá khứ theo tài khoản (zero look-ahead).</p>
+        </div>
+        <div class="flex flex-wrap gap-1.5 shrink-0">
+          <span class="px-2.5 py-1 rounded-full text-[10px] font-mono font-bold border border-yellow-400/30 bg-yellow-400/10 text-yellow-400">Mô phỏng · US Card Data</span>
+          <span class="px-2.5 py-1 rounded-full text-[10px] font-mono border border-white/10 bg-white/5 text-ai-muted">${E((cf && cf.dataset && cf.dataset.license) || 'CC0-1.0')}</span>
+        </div>
+      </div>
+      <div class="mb-5 p-3 rounded-xl bg-white/5 border border-white/10 text-[11px] text-ai-muted leading-relaxed">
+        <b class="text-white">Phạm vi &amp; giới hạn:</b> Chỉ số dưới đây đo trên dữ liệu mô phỏng giao dịch thẻ tín dụng Mỹ (<span class="font-mono">Sparkov</span>, không phải dữ liệu ngân hàng Việt Nam). Bảng này chỉ hiển thị kết quả đánh giá offline từ model registry và <b class="text-white">không</b> chấm điểm trực tiếp tài khoản người dùng thật.
+      </div>
+      ${cf ? `
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5">
+          <div class="layer-tertiary rounded-2xl p-4 border border-white/5">
+            <div class="text-[10px] font-mono uppercase tracking-widest text-ai-muted">PR-AUC (Test)</div>
+            <div class="text-2xl font-extrabold text-status-success mt-1">${P._num(cfMetrics.pr_auc).toFixed(4)}</div>
+          </div>
+          <div class="layer-tertiary rounded-2xl p-4 border border-white/5">
+            <div class="text-[10px] font-mono uppercase tracking-widest text-ai-muted">ROC-AUC (Test)</div>
+            <div class="text-2xl font-extrabold text-white mt-1">${P._num(cfMetrics.roc_auc).toFixed(4)}</div>
+          </div>
+          <div class="layer-tertiary rounded-2xl p-4 border border-white/5">
+            <div class="text-[10px] font-mono uppercase tracking-widest text-ai-muted">Precision@100</div>
+            <div class="text-2xl font-extrabold text-status-highlight mt-1">${P._ratioPct(cfMetrics.precision_at_100).toFixed(1)}%</div>
+          </div>
+          <div class="layer-tertiary rounded-2xl p-4 border border-white/5">
+            <div class="text-[10px] font-mono uppercase tracking-widest text-ai-muted">Budget ${cfBudget} alerts/ngày</div>
+            <div class="text-lg font-extrabold text-white mt-1">P ${P._ratioPct(cfMetrics.precision_at_daily_budget).toFixed(1)}% · R ${P._ratioPct(cfMetrics.recall_at_daily_budget).toFixed(1)}%</div>
+          </div>
+        </div>
+        ${cfRows ? `<div class="overflow-x-auto mb-4"><table class="w-full text-[12px] text-ai-muted">
+          <thead><tr class="text-[10px] font-mono uppercase tracking-wider text-left border-b border-white/10">
+            <th class="pb-2 pr-3">Model (Held-Out Test)</th><th class="pb-2 pr-3 text-right">PR-AUC</th><th class="pb-2 pr-3 text-right">ROC-AUC</th><th class="pb-2 pr-3 text-right">Precision@100</th><th class="pb-2 pr-3 text-right">P@${cfBudget}/d</th><th class="pb-2 text-right">R@${cfBudget}/d</th>
+          </tr></thead><tbody>${cfRows}</tbody></table></div>` : ''}
+        <div class="flex flex-wrap gap-x-6 gap-y-1.5 text-[11px] font-mono text-ai-muted pt-3 border-t border-white/5">
+          <span>Train: ${E(String(cfTrain.min_ts || '').slice(0, 10))} → ${E(String(cfTrain.max_ts || '').slice(0, 10))} (${P._num(cfTrain.rows).toLocaleString('vi-VN')} rows)</span>
+          <span>Val: ${E(String(cfVal.min_ts || '').slice(0, 10))} → ${E(String(cfVal.max_ts || '').slice(0, 10))} (${P._num(cfVal.rows).toLocaleString('vi-VN')} rows)</span>
+          <span>Test: ${E(String(cfTest.min_ts || '').slice(0, 10))} → ${E(String(cfTest.max_ts || '').slice(0, 10))} (${P._num(cfTest.rows).toLocaleString('vi-VN')} rows, ${P._num(cfTest.frauds).toLocaleString('vi-VN')} fraud)</span>
+          ${cfCv.n_folds ? `<span class="text-status-highlight">Account-disjoint CV (${E(cfCv.n_folds)} folds): PR-AUC ${P._num(cfCv.mean_pr_auc).toFixed(4)} ± ${P._num(cfCv.std_pr_auc).toFixed(4)} · ROC-AUC ${P._num(cfCv.mean_roc_auc).toFixed(4)}</span>` : ''}
+        </div>
+      ` : P._empty('Chưa có chỉ số Sparkov trong models/model_registry.json')}
+    `);
+
     el.innerHTML = `
       <div class="layer-primary rounded-3xl p-6 border border-status-highlight/20 relative overflow-hidden">
         <div class="absolute top-0 right-0 w-64 h-64 bg-status-highlight/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/4"></div>
@@ -571,7 +654,7 @@ const InsightsPage = {
       </div>
 
       ${P._card(`
-        ${P._sectionTitle('shield-alert', 'Phát hiện bất thường • Isolation Forest vs Rule-Based', `${P._num(as.total_flagged).toLocaleString('vi-VN')} giao dịch bị gắn cờ • ${P._num(as.high_risk_count).toLocaleString('vi-VN')} rủi ro cao${as.total_evaluated_expense_tx ? ' / ' + P._num(as.total_evaluated_expense_tx).toLocaleString('vi-VN') + ' giao dịch chi' : ''}`, 'text-status-alert')}
+        ${P._sectionTitle('shield-alert', 'Phát hiện bất thường • Isolation Forest vs Rule-Based (nhãn sinh từ luật tổng hợp)', `${P._num(as.total_flagged).toLocaleString('vi-VN')} giao dịch bị gắn cờ • ${P._num(as.high_risk_count).toLocaleString('vi-VN')} rủi ro cao${as.total_evaluated_expense_tx ? ' / ' + P._num(as.total_evaluated_expense_tx).toLocaleString('vi-VN') + ' giao dịch chi' : ''}`, 'text-status-alert')}
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           ${metric('Precision', as.precision, 'text-white')}
           ${metric('Recall', as.recall, 'text-white')}
@@ -598,7 +681,9 @@ const InsightsPage = {
             <tbody id="ins-anomaly-body"></tbody>
           </table>
         </div>
-      `)}`;
+      `)}
+
+      ${sparkovPanelHtml}`;
 
     P.filterAnomalies(P._anomalyFilter.severity, P._anomalyFilter.query);
 

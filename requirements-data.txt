@@ -4,3 +4,4 @@ scikit-learn==1.5.2
 jupyter==1.1.1
 matplotlib==3.9.2
 seaborn==0.13.2
+pyarrow>=17.0.0

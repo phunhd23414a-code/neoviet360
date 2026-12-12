@@ -1,0 +1,43 @@
+{
+  "dataset_name": "Sparkov Credit Card Fraud (LedgerFM Parquet Mirror)",
+  "dataset_repo": "tripathyShaswata/ledgerfm-demo-sparkov",
+  "dataset_card_url": "https://huggingface.co/datasets/tripathyShaswata/ledgerfm-demo-sparkov",
+  "source_url": "https://huggingface.co/datasets/tripathyShaswata/ledgerfm-demo-sparkov/resolve/main/sparkov.parquet",
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "simulated": true,
+  "local_path": "data/external/sparkov/sparkov.parquet",
+  "gitignored": true,
+  "sha256": "120de98a93b626db442a74f0d5b5e2fac27d01c8691217ad3abd09d8fb7fa140",
+  "size_bytes": 24202935,
+  "row_count": 1852394,
+  "fraud_count": 9651,
+  "fraud_rate": 0.00521,
+  "distinct_accounts": 999,
+  "date_range": {
+    "min_ts": "2019-01-01T00:00:18+00:00",
+    "max_ts": "2020-12-31T23:59:34+00:00"
+  },
+  "columns": [
+    "ds",
+    "txn_id",
+    "ts",
+    "account",
+    "counterparty",
+    "amount",
+    "currency",
+    "amount_recv",
+    "currency_recv",
+    "category",
+    "channel",
+    "location",
+    "instrument",
+    "src_bank",
+    "dst_bank",
+    "errors",
+    "label",
+    "split",
+    "acct_fold"
+  ],
+  "downloaded_at": "2026-12-11T21:13:33.014788+00:00"
+}

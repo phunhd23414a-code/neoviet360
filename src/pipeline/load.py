@@ -213,8 +213,20 @@ def save_json_artifacts(
     with snapshot_path.open("w", encoding="utf-8") as f:
         json.dump(snapshot, f, indent=2, ensure_ascii=False)
 
+    merged_registry = dict(model_registry)
+    if registry_path.is_file():
+        try:
+            existing_reg = json.loads(registry_path.read_text(encoding="utf-8"))
+            existing_models = existing_reg.get("models", {})
+            if isinstance(existing_models, dict) and "card_fraud_sparkov" in existing_models:
+                merged_models = dict(merged_registry.get("models", {}))
+                merged_models.setdefault("card_fraud_sparkov", existing_models["card_fraud_sparkov"])
+                merged_registry["models"] = merged_models
+        except (OSError, ValueError):
+            pass
+
     with registry_path.open("w", encoding="utf-8") as f:
-        json.dump(model_registry, f, indent=2, ensure_ascii=False)
+        json.dump(merged_registry, f, indent=2, ensure_ascii=False)
 
     snap_bytes = snapshot_path.stat().st_size
     reg_bytes = registry_path.stat().st_size
