@@ -22,7 +22,11 @@ const DB_CONNECTION_PATTERNS = [
 const PRISMA_ERROR_MAP = {
   P2002: { status: 409, message: "Resource already exists" },
   P2003: { status: 409, message: "Referenced resource conflict" },
-  P2025: { status: 404, message: "Resource not found" }
+  P2025: { status: 404, message: "Resource not found" },
+  P2028: {
+    status: 503,
+    message: "Transaction timed out. Please retry the request."
+  }
 };
 
 // Patterns that indicate internal errors we should hide

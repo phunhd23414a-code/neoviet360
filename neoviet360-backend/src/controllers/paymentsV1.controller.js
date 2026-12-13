@@ -281,6 +281,7 @@ const simulateBankEvent = asyncHandler(async (req, res) => {
 
   const outcome = await processSepayWebhook({
     merchantId: merchant.id,
+    merchant,
     rawBody: Buffer.from(JSON.stringify(payload), "utf8"),
     headers: {},
     payload,

@@ -71,8 +71,28 @@ async function ensureMerchantLedgerAccounts(tx, merchantId) {
     byCode[acc.code] = acc;
   }
 
-  for (const def of DEFAULT_LEDGER_ACCOUNTS) {
-    if (!byCode[def.code]) {
+  const missing = DEFAULT_LEDGER_ACCOUNTS.filter((def) => !byCode[def.code]);
+  if (missing.length === 0) {
+    return byCode;
+  }
+
+  if (typeof tx.ledgerAccount.createMany === "function") {
+    await tx.ledgerAccount.createMany({
+      data: missing.map((def) => ({
+        merchantId,
+        code: def.code,
+        name: def.name,
+        type: def.type,
+        currency: "VND"
+      })),
+      skipDuplicates: true
+    });
+    const refreshed = await tx.ledgerAccount.findMany({ where: { merchantId } });
+    for (const acc of refreshed) {
+      byCode[acc.code] = acc;
+    }
+  } else {
+    for (const def of missing) {
       const created = await tx.ledgerAccount.create({
         data: {
           merchantId,
@@ -94,13 +114,32 @@ async function ensureMerchantLedgerAccounts(tx, merchantId) {
  */
 async function postLedgerEntry(
   tx,
-  { merchantId, entryType, referenceType, referenceId, description = null, metadata = null, lines, entryId, id }
+  {
+    merchantId,
+    entryType,
+    referenceType,
+    referenceId,
+    description = null,
+    metadata = null,
+    lines,
+    entryId,
+    id,
+    merchantAccounts
+  }
 ) {
   if (entryId !== undefined || id !== undefined) throw new Error("Cannot append to an existing ledger entry");
   const normalizedLines = validateBalancedLines(lines);
-  const accounts = await tx.ledgerAccount.findMany({ where: { merchantId } });
-  const ownedAccountIds = new Set(accounts.map(account => account.id));
-  if (normalizedLines.some(line => !ownedAccountIds.has(line.accountId))) {
+  const accounts = merchantAccounts
+    ? Array.isArray(merchantAccounts)
+      ? merchantAccounts
+      : Object.values(merchantAccounts)
+    : await tx.ledgerAccount.findMany({ where: { merchantId } });
+  const ownedAccountIds = new Set(
+    accounts
+      .filter((account) => account && account.merchantId === merchantId)
+      .map((account) => account.id)
+  );
+  if (normalizedLines.some((line) => !ownedAccountIds.has(line.accountId))) {
     throw new Error("Every ledger account must belong to the entry merchant");
   }
 
@@ -115,16 +154,22 @@ async function postLedgerEntry(
     }
   });
 
-  const createdLines = [];
-  for (const line of normalizedLines) {
-    const created = await tx.ledgerLine.create({
-      data: {
-        entryId: entry.id,
-        accountId: line.accountId,
-        amountVnd: line.amountVnd
-      }
-    });
-    createdLines.push(created);
+  const lineRows = normalizedLines.map((line) => ({
+    entryId: entry.id,
+    accountId: line.accountId,
+    amountVnd: line.amountVnd
+  }));
+
+  let createdLines;
+  if (typeof tx.ledgerLine.createMany === "function") {
+    await tx.ledgerLine.createMany({ data: lineRows });
+    createdLines = lineRows;
+  } else {
+    createdLines = [];
+    for (const line of lineRows) {
+      const created = await tx.ledgerLine.create({ data: line });
+      createdLines.push(created);
+    }
   }
 
   return { entry, lines: createdLines };

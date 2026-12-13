@@ -804,6 +804,30 @@ function createFakePaymentsPrisma({ tablesMissing = false, onBeforeOp = null, en
         };
         writeRow("ledgerAccounts", row.id, row, txCtx);
         return cloneVal(row);
+      },
+      createMany: async ({ data = [], skipDuplicates = false } = {}) => {
+        guardTable("ledger_accounts");
+        await yieldAndHook({ model: "ledgerAccount", op: "createMany", data, inTx: Boolean(txCtx) });
+        const items = Array.isArray(data) ? data : [data];
+        let count = 0;
+        for (const item of items) {
+          const dup = getAllRows("ledgerAccounts", txCtx).some(
+            (row) => row.merchantId === item.merchantId && row.code === item.code
+          );
+          if (dup) {
+            if (skipDuplicates) continue;
+            throw makeUniqueError("ledger_accounts_merchant_id_code_key");
+          }
+          const row = {
+            id: item.id || nextId("lacc"),
+            currency: "VND",
+            ...cloneVal(item),
+            createdAt: item.createdAt || new Date()
+          };
+          writeRow("ledgerAccounts", row.id, row, txCtx);
+          count++;
+        }
+        return { count };
       }
     };
 
@@ -859,6 +883,28 @@ function createFakePaymentsPrisma({ tablesMissing = false, onBeforeOp = null, en
         writeRow("ledgerLines", row.id, row, txCtx);
         if (txCtx) txCtx.touchedEntryIds.add(row.entryId);
         return cloneVal(row);
+      },
+      createMany: async ({ data = [] } = {}) => {
+        guardTable("ledger_lines");
+        await yieldAndHook({ model: "ledgerLine", op: "createMany", data, inTx: Boolean(txCtx) });
+        const items = Array.isArray(data) ? data : [data];
+        let count = 0;
+        for (const item of items) {
+          const amt = typeof item.amountVnd === "bigint" ? item.amountVnd : BigInt(item.amountVnd);
+          if (amt === 0n) {
+            throw new Error("CHECK constraint violated: ledger_lines.amount_vnd <> 0");
+          }
+          const row = {
+            id: item.id || nextId("llin"),
+            ...cloneVal(item),
+            amountVnd: amt,
+            createdAt: item.createdAt || new Date()
+          };
+          writeRow("ledgerLines", row.id, row, txCtx);
+          if (txCtx) txCtx.touchedEntryIds.add(row.entryId);
+          count++;
+        }
+        return { count };
       },
       update: async () => {
         throw new Error("Ledger table ledger_lines is append-only; UPDATE operations are forbidden");

@@ -1,5 +1,6 @@
 const { Prisma } = require("@prisma/client");
 const prisma = require("../config/prisma");
+const { getPrismaTransactionOptions } = require("../utils/prismaTx");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const { shouldUseDemoFallback } = require("../utils/dbHealth");
@@ -202,7 +203,7 @@ const transfer = asyncHandler(async (req, res) => {
       });
 
       return transaction;
-    });
+    }, getPrismaTransactionOptions());
   } catch (err) {
     // Handle concurrent duplicate Idempotency-Key race cleanly by returning committed response (or 422 on mismatch)
     if (useDbIdempotency && err && err.code === "P2002") {

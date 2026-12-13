@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { getPrismaTransactionOptions } = require("../utils/prismaTx");
 const { httpError } = require("../utils/httpError");
 const {
   computeRequestHash,
@@ -117,12 +118,27 @@ async function ensureDemoMerchant() {
   const userId = await resolveDemoMerchantUserId();
   try {
     const existing = await prisma.merchant.findUnique({ where: { userId } });
-    if (existing && matchesDemoMerchantProfile(existing) && demoMerchantLedgerEnsured) {
+    if (existing && matchesDemoMerchantProfile(existing)) {
       if (existing.webhookSecretEncrypted) {
         try {
           const dec = decryptSecretWithFallback(existing.webhookSecretEncrypted);
           if (!dec.usedLegacyKey) {
+            if (!demoMerchantLedgerEnsured) {
+              await ensureMerchantLedgerAccounts(prisma, existing.id);
+              demoMerchantLedgerEnsured = true;
+            }
             return existing;
+          }
+          if (dec.reencrypted) {
+            const updated = await prisma.merchant.update({
+              where: { id: existing.id },
+              data: { webhookSecretEncrypted: dec.reencrypted } // secret-scan: ignore (AES-GCM ciphertext)
+            });
+            if (!demoMerchantLedgerEnsured) {
+              await ensureMerchantLedgerAccounts(prisma, updated.id);
+              demoMerchantLedgerEnsured = true;
+            }
+            return updated;
           }
         } catch (err) {
           if (!isPaymentsCryptoConfigured()) {
@@ -203,7 +219,7 @@ async function ensureDemoMerchant() {
             await ensureMerchantLedgerAccounts(tx, created.id);
             demoMerchantLedgerEnsured = true;
             return created;
-          });
+          }, getPrismaTransactionOptions());
 
         try {
           try {
@@ -311,7 +327,7 @@ function serializeApiKey(key) {
   };
 }
 
-function serializeIntent(intent, { includeSvg = true, now = new Date() } = {}) {
+function serializeIntent(intent, { includeSvg = true, preRenderedSvg = null, now = new Date() } = {}) {
   const effectiveStatus =
     intent.status === "CREATED" && intent.expiresAt && new Date(intent.expiresAt) <= now
       ? "EXPIRED"
@@ -327,7 +343,7 @@ function serializeIntent(intent, { includeSvg = true, now = new Date() } = {}) {
     status: effectiveStatus,
     description: intent.description || null,
     qrPayload: intent.qrPayload,
-    ...(includeSvg ? { qrSvg: renderQrSvg(intent.qrPayload) } : {}),
+    ...(includeSvg ? { qrSvg: preRenderedSvg !== null ? preRenderedSvg : renderQrSvg(intent.qrPayload) } : {}),
     expiresAt: intent.expiresAt instanceof Date ? intent.expiresAt.toISOString() : intent.expiresAt,
     paidAt: intent.paidAt ? (intent.paidAt instanceof Date ? intent.paidAt.toISOString() : intent.paidAt) : null,
     cancelledAt: intent.cancelledAt
@@ -556,7 +572,7 @@ async function upsertMerchantForUser(userId, { name, bankBin, accountNumber, acc
         webhookSecret: secretBundle.rawSecret,
         created: true
       };
-    });
+    }, getPrismaTransactionOptions());
 
   try {
     try {
@@ -720,6 +736,7 @@ async function createPaymentIntent({ merchant, body, idempotencyKey, method = "P
       amountVnd,
       purpose: referenceCode
     });
+    const qrSvg = renderQrSvg(qrPayload);
 
     let serialized;
     try {
@@ -738,7 +755,7 @@ async function createPaymentIntent({ merchant, body, idempotencyKey, method = "P
             metadata
           }
         });
-        const responseObj = serializeIntent(created, { includeSvg: true });
+        const responseObj = serializeIntent(created, { includeSvg: true, preRenderedSvg: qrSvg });
         await saveIdempotencyInTx({
           tx,
           scopeUserId: merchant.userId,
@@ -751,7 +768,7 @@ async function createPaymentIntent({ merchant, body, idempotencyKey, method = "P
           useDb: useDbIdempotency
         });
         return responseObj;
-      });
+      }, getPrismaTransactionOptions());
     } catch (err) {
       if (useDbIdempotency && err && err.code === "P2002" && scopedKey) {
         const winner = await resolveIdempotencyRace({
@@ -889,9 +906,16 @@ async function cancelPaymentIntent(merchantId, intentId) {
         throw httpError(409, "Cannot cancel payment intent (expired or already processed)");
       }
 
-      const updated = await tx.paymentIntent.findUnique({ where: { id: intent.id } });
-      return serializeIntent(updated, { includeSvg: false });
-    });
+      return serializeIntent(
+        {
+          ...intent,
+          status: "CANCELLED",
+          cancelledAt: now,
+          updatedAt: now
+        },
+        { includeSvg: false }
+      );
+    }, getPrismaTransactionOptions());
   } catch (err) {
     throw wrapDbError(err);
   }
@@ -901,6 +925,7 @@ async function cancelPaymentIntent(merchantId, intentId) {
 
 async function processSepayWebhook({
   merchantId,
+  merchant: prefetchedMerchant = null,
   rawBody,
   headers,
   payload,
@@ -909,7 +934,10 @@ async function processSepayWebhook({
   provider = "SEPAY"
 }) {
   try {
-    const merchant = await prisma.merchant.findUnique({ where: { id: merchantId } });
+    const merchant =
+      prefetchedMerchant && prefetchedMerchant.id === merchantId
+        ? prefetchedMerchant
+        : await prisma.merchant.findUnique({ where: { id: merchantId } });
     if (!merchant) {
       throw httpError(404, "Merchant not found");
     }
@@ -960,94 +988,75 @@ async function processSepayWebhook({
     const receivedAt = parseSepayDate(payload.transactionDate, new Date(nowMs));
     const extractedRef = extractReferenceCode(payload);
 
-    // Everything happens in ONE DB transaction for atomicity & race safety
+    // Prepare immutable ledger accounts and check for committed duplicates before opening the transaction.
+    const [preExistingEvent, ledgerAccounts] = await Promise.all([
+      prisma.bankEvent.findUnique({
+        where: {
+          merchantId_provider_providerEventId: {
+            merchantId: merchant.id,
+            provider,
+            providerEventId
+          }
+        }
+      }),
+      transferType === "in" ? ensureMerchantLedgerAccounts(prisma, merchant.id) : Promise.resolve(null)
+    ]);
+
+    if (preExistingEvent) {
+      return {
+        success: true,
+        duplicate: true,
+        ignored: preExistingEvent.matchStatus === "IGNORED_OUTGOING",
+        bankEventId: preExistingEvent.id,
+        matchedIntentId: preExistingEvent.matchedIntentId || null,
+        matchStatus: preExistingEvent.matchStatus
+      };
+    }
+
+    // Outgoing transfers: single atomic audit insert (no ledger or intent mutation); P2002 handled below
     try {
-      const outcome = await prisma.$transaction(async (tx) => {
-        // 1. Dedupe check inside transaction (scoped to merchant + provider + providerEventId)
-        const existingEvent = await tx.bankEvent.findUnique({
-          where: {
-            merchantId_provider_providerEventId: {
-              merchantId: merchant.id,
-              provider,
-              providerEventId
-            }
+      if (transferType !== "in") {
+        const ignoredEvent = await prisma.bankEvent.create({
+          data: {
+            merchantId: merchant.id,
+            provider,
+            providerEventId,
+            transferType,
+            amountVnd,
+            content,
+            gateway,
+            accountNumber,
+            referenceCode: bankRef,
+            rawPayload: payload,
+            receivedAt,
+            matchedIntentId: null,
+            matchStatus: "IGNORED_OUTGOING",
+            matchNote: "Outgoing transfer ignored"
           }
         });
-        if (existingEvent) {
-          return {
-            success: true,
-            duplicate: true,
-            ignored: existingEvent.matchStatus === "IGNORED_OUTGOING",
-            bankEventId: existingEvent.id,
-            matchedIntentId: existingEvent.matchedIntentId || null,
-            matchStatus: existingEvent.matchStatus
-          };
-        }
+        return {
+          success: true,
+          duplicate: false,
+          ignored: true,
+          bankEventId: ignoredEvent.id,
+          matchedIntentId: null,
+          matchStatus: "IGNORED_OUTGOING"
+        };
+      }
 
-        // 2. Outgoing transfers: record for audit/dedupe, ignore for ledger & intent matching
-        if (transferType !== "in") {
-          const ignoredEvent = await tx.bankEvent.create({
-            data: {
-              merchantId: merchant.id,
-              provider,
-              providerEventId,
-              transferType,
-              amountVnd,
-              content,
-              gateway,
-              accountNumber,
-              referenceCode: bankRef,
-              rawPayload: payload,
-              receivedAt,
-              matchedIntentId: null,
-              matchStatus: "IGNORED_OUTGOING",
-              matchNote: "Outgoing transfer ignored"
-            }
-          });
-          return {
-            success: true,
-            duplicate: false,
-            ignored: true,
-            bankEventId: ignoredEvent.id,
-            matchedIntentId: null,
-            matchStatus: "IGNORED_OUTGOING"
-          };
-        }
-
-        const ledgerAccounts = await ensureMerchantLedgerAccounts(tx, merchant.id);
-
-        // 3. Lock PaymentIntent row via SELECT ... FOR UPDATE (fixed lock order: payment_intents first)
+      // Everything money-moving happens in ONE DB transaction for atomicity, row locking & ledger boundary triggers.
+      // Concurrent duplicate deliveries fail fast on UNIQUE(merchant_id, provider, provider_event_id) (P2002) and roll back.
+      const outcome = await prisma.$transaction(async (tx) => {
+        // 1. Lock PaymentIntent row via SELECT ... FOR UPDATE (fixed lock order: payment_intents first)
         let intent = null;
         if (extractedRef) {
           intent = await lockPaymentIntentByRef(tx, {
             merchantId: merchant.id,
             referenceCode: extractedRef
           });
-          if (intent) {
-            // Re-check dedupe after acquiring row lock in case a concurrent duplicate just committed
-            const existingAfterLock = await tx.bankEvent.findUnique({
-              where: {
-                merchantId_provider_providerEventId: {
-                  merchantId: merchant.id,
-                  provider,
-                  providerEventId
-                }
-              }
-            });
-            if (existingAfterLock) {
-              return {
-                success: true,
-                duplicate: true,
-                ignored: existingAfterLock.matchStatus === "IGNORED_OUTGOING",
-                bankEventId: existingAfterLock.id,
-                matchedIntentId: existingAfterLock.matchedIntentId || null,
-                matchStatus: existingAfterLock.matchStatus
-              };
-            }
-          }
         }
 
-        // 4. Unknown reference -> unmatched queue + suspense ledger entry
+        // 2. Unknown reference -> unmatched queue + suspense ledger entry
         if (!intent) {
           const unmatchedEvent = await tx.bankEvent.create({
             data: {
@@ -1077,6 +1086,7 @@ async function processSepayWebhook({
             referenceId: unmatchedEvent.id,
             description: `Unmatched bank transfer ${providerEventId}`,
             metadata: { provider, providerEventId, extractedRef },
+            merchantAccounts: ledgerAccounts,
             lines: [
               { accountId: ledgerAccounts[LEDGER_ACCOUNT_CODES.BANK_INFLOW].id, amountVnd: amountVnd },
               { accountId: ledgerAccounts[LEDGER_ACCOUNT_CODES.UNMATCHED_SUSPENSE].id, amountVnd: -amountVnd }
@@ -1093,7 +1103,7 @@ async function processSepayWebhook({
           };
         }
 
-        // 5. Late payment after expiry or cancelled intent -> route to unmatched queue (LATE_UNMATCHED)
+        // 3. Late payment after expiry or cancelled intent -> route to unmatched queue (LATE_UNMATCHED)
         // Note: Compare bank transaction time (`receivedAt`) against `intent.expiresAt` so slightly delayed
         // webhook delivery for a payment made before expiry still matches cleanly!
         const intentExpiresAt = intent.expiresAt ? new Date(intent.expiresAt) : null;
@@ -1136,6 +1146,7 @@ async function processSepayWebhook({
             referenceId: lateEvent.id,
             description: reasonNote,
             metadata: { provider, providerEventId, referenceCode: intent.referenceCode, expiredIntentId: intent.id },
+            merchantAccounts: ledgerAccounts,
             lines: [
               { accountId: ledgerAccounts[LEDGER_ACCOUNT_CODES.BANK_INFLOW].id, amountVnd: amountVnd },
               { accountId: ledgerAccounts[LEDGER_ACCOUNT_CODES.UNMATCHED_SUSPENSE].id, amountVnd: -amountVnd }
@@ -1152,7 +1163,7 @@ async function processSepayWebhook({
           };
         }
 
-        // 6. Match active intent (handles exact, underpayment, overpayment, and out-of-order partials commutatively)
+        // 4. Match active intent (handles exact, underpayment, overpayment, and out-of-order partials commutatively)
         const intentAmount = BigInt(intent.amountVnd);
         const prevReceived = BigInt(intent.receivedAmountVnd || 0n);
         const newReceived = prevReceived + amountVnd;
@@ -1174,23 +1185,7 @@ async function processSepayWebhook({
             ? intent.paidAt || receivedAt
             : intent.paidAt || null;
 
-        const intentUpdate = await tx.paymentIntent.updateMany({
-          where: {
-            id: intent.id,
-            merchantId: merchant.id,
-            receivedAmountVnd: prevReceived,
-            status: intent.status
-          },
-          data: {
-            receivedAmountVnd: newReceived,
-            status: newStatus,
-            paidAt
-          }
-        });
-        if (intentUpdate.count !== 1) {
-          throw httpError(409, "Concurrent payment intent update conflict");
-        }
-
+        // Insert bank_events first so concurrent duplicate webhooks hit UNIQUE P2002 immediately
         const matchedEvent = await tx.bankEvent.create({
           data: {
             merchantId: merchant.id,
@@ -1209,6 +1204,23 @@ async function processSepayWebhook({
             matchedAt: new Date(nowMs)
           }
         });
+
+        const intentUpdate = await tx.paymentIntent.updateMany({
+          where: {
+            id: intent.id,
+            merchantId: merchant.id,
+            receivedAmountVnd: prevReceived,
+            status: intent.status
+          },
+          data: {
+            receivedAmountVnd: newReceived,
+            status: newStatus,
+            paidAt
+          }
+        });
+        if (intentUpdate.count !== 1) {
+          throw httpError(409, "Concurrent payment intent update conflict");
+        }
 
         const ledgerLines = [
           { accountId: ledgerAccounts[LEDGER_ACCOUNT_CODES.BANK_INFLOW].id, amountVnd: amountVnd }
@@ -1239,6 +1251,7 @@ async function processSepayWebhook({
             referenceCode: intent.referenceCode,
             intentStatus: newStatus
           },
+          merchantAccounts: ledgerAccounts,
           lines: ledgerLines
         });
 
@@ -1251,7 +1264,7 @@ async function processSepayWebhook({
           intentStatus: newStatus,
           matchStatus: "MATCHED"
         };
-      });
+      }, getPrismaTransactionOptions());
 
       return outcome;
     } catch (err) {
@@ -1469,6 +1482,8 @@ async function manualMatchUnmatchedEvent({
   }
 
   try {
+    const ledgerAccounts = await ensureMerchantLedgerAccounts(prisma, merchantId);
+
     return await prisma.$transaction(async (tx) => {
       // Fixed lock order across the entire service: payment_intents FIRST, then bank_events
       const intent = await lockPaymentIntentById(tx, { id: paymentIntentId, merchantId });
@@ -1549,12 +1564,22 @@ async function manualMatchUnmatchedEvent({
         throw httpError(409, "Concurrent payment intent update conflict");
       }
 
-      const [updatedIntent, updatedEvent] = await Promise.all([
-        tx.paymentIntent.findUnique({ where: { id: intent.id } }),
-        tx.bankEvent.findUnique({ where: { id: bankEvent.id } })
-      ]);
+      const updatedIntent = {
+        ...intent,
+        receivedAmountVnd: newReceived,
+        status: newStatus,
+        paidAt: nextPaidAt,
+        updatedAt: now
+      };
+      const updatedEvent = {
+        ...bankEvent,
+        matchedIntentId: intent.id,
+        matchStatus: "MANUALLY_MATCHED",
+        matchedAt: now,
+        matchedByUserId: actorId || null,
+        matchNote: cleanReason
+      };
 
-      const ledgerAccounts = await ensureMerchantLedgerAccounts(tx, merchantId);
       const ledgerLines = [
         { accountId: ledgerAccounts[LEDGER_ACCOUNT_CODES.UNMATCHED_SUSPENSE].id, amountVnd: amountVnd }
       ];
@@ -1584,6 +1609,7 @@ async function manualMatchUnmatchedEvent({
           paymentIntentId: intent.id,
           referenceCode: intent.referenceCode
         },
+        merchantAccounts: ledgerAccounts,
         lines: ledgerLines
       });
 
@@ -1592,7 +1618,7 @@ async function manualMatchUnmatchedEvent({
         paymentIntent: serializeIntent(updatedIntent, { includeSvg: false }),
         ledgerEntryId: ledgerResult.entry.id
       };
-    });
+    }, getPrismaTransactionOptions());
   } catch (err) {
     throw wrapDbError(err);
   }

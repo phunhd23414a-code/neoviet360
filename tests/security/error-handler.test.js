@@ -108,4 +108,26 @@ describe("errorHandler — Prisma Error Classification & Production Sanitization
     assert.equal(resGeneric.statusCode, 500);
     assert.equal(resGeneric.body.message, "Internal server error");
   });
+
+  it("maps Prisma P2028 interactive-transaction timeout to HTTP 503 with a retry-safe message", () => {
+    for (const env of ["production", "test"]) {
+      process.env.NODE_ENV = env;
+      const p2028 = new Error(
+        "Transaction API error: Transaction already closed: A query cannot be executed on an expired transaction. The timeout for this transaction was 5000 ms, however 8123 ms passed since the start of the transaction."
+      );
+      p2028.code = "P2028";
+
+      const res = invokeErrorHandler(p2028, {
+        path: "/api/v1/merchants/me/simulate-bank-event",
+        method: "POST"
+      });
+      assert.equal(res.statusCode, 503, `Expected 503 for P2028 in ${env}, got ${res.statusCode}`);
+      assert.equal(res.body.code, "P2028");
+      assert.match(res.body.message, /retry|timed out|try again/i);
+      assert.ok(
+        !/prisma\.|5000 ms|8123 ms|expired transaction/i.test(res.body.message),
+        "Must not leak internal Prisma transaction timing details"
+      );
+    }
+  });
 });
