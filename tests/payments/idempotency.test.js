@@ -14,7 +14,7 @@ const app = require("../../neoviet360-backend/src/app");
 
 function signToken(userId) {
   return jwt.sign(
-    { sub: userId, email: `${userId}@example.com`, name: userId },
+    { typ: "access", sub: userId, email: `${userId}@example.com`, name: userId },
     process.env.JWT_SECRET,
     { algorithm: "HS256", expiresIn: "1h" }
   );

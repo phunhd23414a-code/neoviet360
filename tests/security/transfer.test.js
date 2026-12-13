@@ -14,7 +14,7 @@ const app = require("../../neoviet360-backend/src/app");
 
 function signToken(userId) {
   return jwt.sign(
-    { sub: userId, email: `${userId}@example.com`, name: userId },
+    { typ: "access", sub: userId, email: `${userId}@example.com`, name: userId },
     process.env.JWT_SECRET,
     { algorithm: "HS256", expiresIn: "1h" }
   );
@@ -33,6 +33,7 @@ function postTransfer(server, token, body, extraHeaders = {}) {
           "Content-Type": "application/json",
           "Content-Length": Buffer.byteLength(payload),
           Authorization: `Bearer ${token}`,
+          "Idempotency-Key": require("crypto").randomUUID(),
           ...extraHeaders
         }
       },
@@ -202,15 +203,15 @@ describe("Transfer Atomicity, Decimal, Currency & Idempotency", () => {
     const res = await postTransfer(server, tokenA, {
       fromAccountId: "acc-a-vnd",
       toAccountId: "acc-b-vnd",
-      amount: "125000.50"
+      amount: "125000"
     });
     assert.equal(res.status, 201);
     assert.equal(db.calls.updateMany.length, 1, "Must use atomic conditional updateMany for debit");
     assert.equal(db.calls.updateMany[0].where.id, "acc-a-vnd");
     assert.equal(db.calls.updateMany[0].where.userId, "user-a");
     assert.ok(db.calls.updateMany[0].where.balance?.gte instanceof Prisma.Decimal);
-    assert.equal(db.accounts.get("acc-a-vnd").balance.toFixed(2), "374999.50");
-    assert.equal(db.accounts.get("acc-b-vnd").balance.toFixed(2), "225000.50");
+    assert.equal(db.accounts.get("acc-a-vnd").balance.toFixed(2), "375000.00");
+    assert.equal(db.accounts.get("acc-b-vnd").balance.toFixed(2), "225000.00");
   });
 
   it("fails with 400 and does NOT credit destination if atomic conditional debit returns count === 0", async () => {
@@ -226,7 +227,7 @@ describe("Transfer Atomicity, Decimal, Currency & Idempotency", () => {
     assert.equal(db.accounts.get("acc-b-vnd").balance.toFixed(2), "100000.00");
   });
 
-  it("rejects non-positive, invalid, or >2 decimal amounts", async () => {
+  it("rejects non-positive, invalid, or fractional VND amounts", async () => {
     createMockDb();
     for (const badAmount of [0, -100, "0", "-50", "abc", 10.123]) {
       const res = await postTransfer(server, tokenA, {

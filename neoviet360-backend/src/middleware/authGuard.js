@@ -27,6 +27,9 @@ const authGuard = asyncHandler(async (req, res, next) => {
 
   // Pin the algorithm so a token cannot pick its own (e.g. "none" or an asymmetric confusion attack).
   const payload = jwt.verify(token, getJwtSecret(), { algorithms: [JWT_ALGORITHM] });
+  if (payload.typ !== "access" || typeof payload.sub !== "string" || !payload.sub) {
+    throw httpError(401, "Invalid access token");
+  }
   req.isMockToken = payload.mock === true;
 
   if (payload.mock === true) {

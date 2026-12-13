@@ -30,7 +30,7 @@ const transfer = asyncHandler(async (req, res) => {
     throw httpError(400, "Cannot transfer to the same account");
   }
 
-  const idempotencyKey = extractIdempotencyKey(req);
+  const idempotencyKey = extractIdempotencyKey(req, { required: true });
   const routePath = req.baseUrl || "/api/transfer";
   const requestHash = idempotencyKey ? computeRequestHash(req.method, routePath, data) : null;
 

@@ -230,7 +230,7 @@ const CollectPage = {
           <div class="bg-black/30 border border-white/10 rounded-2xl p-4 text-left text-[12px] font-mono text-ai-muted space-y-1.5 mb-6">
             <div class="text-white font-semibold mb-1">Quản trị viên cần áp dụng migration cơ sở dữ liệu:</div>
             <div>1. Chạy migration <span class="text-status-highlight">20261212000000_vietqr_payments_ledger</span></div>
-            <div>2. Cấu hình biến môi trường <span class="text-status-highlight">PAYMENTS_SECRET_ENCRYPTION_KEY</span></div>
+            <div>2. Cấu hình biến môi trường <span class="text-status-highlight">PAYMENTS_ENCRYPTION_KEY</span></div>
             <div>3. Tải lại trang để thiết lập tài khoản ngân hàng nhận tiền</div>
           </div>
           <button id="btn-collect-retry" class="px-6 py-3 rounded-xl bg-status-highlight/20 hover:bg-status-highlight/30 text-status-highlight border border-status-highlight/40 font-bold text-sm transition-all">

@@ -1,7 +1,7 @@
 # Security Policy — NeoViet 360
 
 ## Secrets never live in this repository
-- Runtime secrets (`DATABASE_URL`, `JWT_SECRET`, OAuth client secrets, `GEMINI_API_KEY`) are set only in
+- Runtime secrets (`DATABASE_URL`, `JWT_SECRET`, `PAYMENTS_ENCRYPTION_KEY`, OAuth client secrets, `GEMINI_API_KEY`) are set only in
   **Vercel → Project → Settings → Environment Variables** (production) and in a local, gitignored
   `neoviet360-backend/.env` (development). Copy `neoviet360-backend/.env.example` and fill in your own values.
 - `.gitignore` excludes `.env` and `.env.*` everywhere (only `.env.example` is tracked, with placeholders).
@@ -22,3 +22,11 @@
 ## Reporting a vulnerability
 Please open a private security advisory on GitHub (Security → Advisories → Report a vulnerability) instead of a
 public issue.
+
+## Card data and PCI DSS scope
+No full PAN is stored: cards retain only last4, brand, and a random opaque token.
+All card responses are masked. The card metadata migration removes historical PAN
+values while preserving card IDs and financial fields. The current API receives a
+PAN transiently, so this change alone does not establish PCI DSS compliance or
+remove the application from scope. Use provider-hosted tokenization before enabling
+real card payments, and never log card request bodies or retain PAN in telemetry.

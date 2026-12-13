@@ -8,6 +8,7 @@
 const DEV_FALLBACK_SECRET = "dev-only-secret-change-me";
 const MIN_SECRET_LENGTH = 32;
 const JWT_ALGORITHM = "HS256";
+const ACCESS_TOKEN_TTL = process.env.JWT_EXPIRES_IN || "2h";
 
 const isProductionRuntime = () =>
   process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
@@ -26,4 +27,4 @@ function getJwtSecret() {
   return secret || DEV_FALLBACK_SECRET;
 }
 
-module.exports = { getJwtSecret, isProductionRuntime, JWT_ALGORITHM, MIN_SECRET_LENGTH, DEV_FALLBACK_SECRET };
+module.exports = { getJwtSecret, isProductionRuntime, JWT_ALGORITHM, ACCESS_TOKEN_TTL, MIN_SECRET_LENGTH, DEV_FALLBACK_SECRET };

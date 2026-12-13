@@ -37,27 +37,18 @@ const positiveInt = z
     message: "Must be a positive integer"
   });
 
-const positiveDecimal2 = z
-  .union([z.number(), z.string()])
-  .refine(
-    (val) => {
-      if (typeof val === "number") {
-        if (!Number.isFinite(val) || val <= 0) return false;
-        const str = val.toString();
-        if (/[eE]/.test(str)) return false;
-        const frac = str.split(".")[1];
-        return !frac || frac.length <= 2;
-      }
-      if (typeof val === "string") {
-        const trimmed = val.trim();
-        if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) return false;
-        return Number(trimmed) > 0;
-      }
-      return false;
-    },
-    { message: "Amount must be a positive decimal with at most 2 decimal places" }
-  )
-  .transform((val) => (typeof val === "string" ? val.trim() : val.toString()));
+// Keep VND exact: strings stay strings; numeric inputs must be safe integers.
+const vndAmount = (allowZero = false) => z.union([z.number(), z.string()])
+  .refine(value => {
+    if (typeof value === "number") return Number.isSafeInteger(value) && (allowZero ? value >= 0 : value > 0);
+    const text = value.trim();
+    if (!/^\d+$/.test(text) || text.length > 16) return false;
+    const n = BigInt(text);
+    return n <= BigInt(Number.MAX_SAFE_INTEGER) && (allowZero ? n >= 0n : n > 0n);
+  }, { message: "Amount must be an integer VND amount within the safe range" })
+  .transform(value => typeof value === "string" ? value.trim() : value);
+const positiveVnd = vndAmount();
+const nonNegativeVnd = vndAmount(true);
 
 const validDate = z
   .union([z.string().trim().min(1), z.date()])
@@ -99,7 +90,7 @@ const updateAccountSchema = z
 const createBudgetSchema = z
   .object({
     category: nonEmptyString(80),
-    limitAmount: positiveNumber,
+    limitAmount: positiveVnd,
     period: z.enum(BUDGET_PERIODS).optional(),
     startDate: validDate.optional(),
     endDate: validDate.nullable().optional()
@@ -109,7 +100,7 @@ const createBudgetSchema = z
 const updateBudgetSchema = z
   .object({
     category: nonEmptyString(80).optional(),
-    limitAmount: positiveNumber.optional(),
+    limitAmount: positiveVnd.optional(),
     period: z.enum(BUDGET_PERIODS).optional(),
     startDate: validDate.optional(),
     endDate: validDate.optional()
@@ -121,7 +112,7 @@ const createSavingsGoalSchema = z
   .object({
     accountId: nonEmptyString(64).nullable().optional(),
     name: nonEmptyString(120),
-    targetAmount: positiveNumber,
+    targetAmount: positiveVnd,
     deadline: validDate.nullable().optional()
   })
   .strict();
@@ -130,7 +121,7 @@ const updateSavingsGoalSchema = z
   .object({
     accountId: nonEmptyString(64).nullable().optional(),
     name: nonEmptyString(120).optional(),
-    targetAmount: positiveNumber.optional(),
+    targetAmount: positiveVnd.optional(),
     deadline: validDate.nullable().optional()
   })
   .strict();
@@ -138,10 +129,10 @@ const updateSavingsGoalSchema = z
 // ==================== LOANS ====================
 const createLoanSchema = z
   .object({
-    amount: positiveNumber,
+    amount: positiveVnd,
     interestRate: nonNegativeNumber,
     termMonths: positiveInt.optional(),
-    monthlyPayment: positiveNumber.optional()
+    monthlyPayment: positiveVnd.optional()
   })
   .strict();
 
@@ -149,9 +140,9 @@ const createLoanSchema = z
 const createCardSchema = z
   .object({
     accountId: nonEmptyString(64),
-    cardNumber: nonEmptyString(32),
+    cardNumber: z.string().trim().regex(/^\d{12,19}$/, "Invalid card number"),
     type: z.enum(CARD_TYPES).optional(),
-    limitAmount: nonNegativeNumber.optional(),
+    limitAmount: nonNegativeVnd.optional(),
     expiresAt: validDate.optional()
   })
   .strict();
@@ -164,7 +155,7 @@ const createBillSchema = z
     name: nonEmptyString(160).optional(),
     billerCode: nonEmptyString(80).optional(),
     customerCode: nonEmptyString(80).optional(),
-    amount: positiveNumber,
+    amount: positiveVnd,
     category: nonEmptyString(80).optional(),
     dueDate: validDate.optional(),
     isRecurring: z.boolean().optional(),
@@ -178,7 +169,7 @@ const createBillSchema = z
 const updateBillSchema = z
   .object({
     name: nonEmptyString(160).optional(),
-    amount: positiveNumber.optional(),
+    amount: positiveVnd.optional(),
     category: nonEmptyString(80).optional(),
     dueDate: validDate.optional(),
     isRecurring: z.boolean().optional()
@@ -190,7 +181,7 @@ const splitBillMemberSchema = z
   .object({
     id: nonEmptyString(64).optional(),
     name: nonEmptyString(120),
-    amount: nonNegativeNumber,
+    amount: nonNegativeVnd,
     paid: z.boolean().optional(),
     status: nonEmptyString(32).optional()
   })
@@ -199,7 +190,7 @@ const splitBillMemberSchema = z
 const createSplitBillSchema = z
   .object({
     title: nonEmptyString(160),
-    totalAmount: positiveNumber,
+    totalAmount: positiveVnd,
     members: z.array(splitBillMemberSchema).max(50).optional(),
     transactionId: nonEmptyString(64).nullable().optional()
   })
@@ -230,7 +221,7 @@ const createTopupSchema = z
   .object({
     phone: nonEmptyString(32).optional(),
     phoneNumber: nonEmptyString(32).optional(),
-    amount: positiveNumber,
+    amount: positiveVnd,
     accountId: nonEmptyString(64).nullable().optional(),
     provider: nonEmptyString(64).optional()
   })
@@ -243,7 +234,7 @@ const createEwalletSchema = z
   .object({
     toWallet: nonEmptyString(120).optional(),
     action: nonEmptyString(64).optional(),
-    amount: positiveNumber,
+    amount: positiveVnd,
     accountId: nonEmptyString(64).nullable().optional()
   })
   .strict()
@@ -255,7 +246,7 @@ const createQrPaySchema = z
   .object({
     qrData: nonEmptyString(1024).optional(),
     qrContent: nonEmptyString(1024).optional(),
-    amount: positiveNumber,
+    amount: positiveVnd,
     accountId: nonEmptyString(64).nullable().optional(),
     merchantName: nonEmptyString(160).nullable().optional()
   })
@@ -269,7 +260,7 @@ const createScheduledPaymentSchema = z
     accountId: nonEmptyString(64),
     type: z.enum(SCHEDULED_TYPES),
     recipient: nonEmptyString(160),
-    amount: positiveNumber,
+    amount: positiveVnd,
     frequency: z.enum(SCHEDULED_FREQUENCIES).optional(),
     nextRunAt: validDate.optional()
   })
@@ -280,7 +271,7 @@ const updateScheduledPaymentSchema = z
     accountId: nonEmptyString(64).optional(),
     type: z.enum(SCHEDULED_TYPES).optional(),
     recipient: nonEmptyString(160).optional(),
-    amount: positiveNumber.optional(),
+    amount: positiveVnd.optional(),
     frequency: z.enum(SCHEDULED_FREQUENCIES).optional(),
     nextRunAt: validDate.optional(),
     isActive: z.boolean().optional()
@@ -293,7 +284,7 @@ const payBillSchema = z
     accountId: nonEmptyString(64).nullable().optional(),
     billerCode: nonEmptyString(80).optional(),
     customerCode: nonEmptyString(80).optional(),
-    amount: positiveNumber.optional(),
+    amount: positiveVnd.optional(),
     recurring: z.boolean().optional()
   })
   .strict()
@@ -314,7 +305,7 @@ const transferSchema = z
     fromAccountId: nonEmptyString(64),
     toAccountId: nonEmptyString(64).optional(),
     toAccountNumber: nonEmptyString(64).optional(),
-    amount: positiveDecimal2,
+    amount: positiveVnd,
     description: z.string().trim().max(500).optional(),
     category: nonEmptyString(80).optional()
   })

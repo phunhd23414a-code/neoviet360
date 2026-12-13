@@ -16,11 +16,37 @@ function timingSafeEqualStr(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function isPaymentsCryptoConfigured() {
+  return (process.env.PAYMENTS_ENCRYPTION_KEY || "").trim().length >= 32;
+}
+
 function getEncryptionKeyBuffer() {
-  const raw =
-    (process.env.PAYMENTS_SECRET_ENCRYPTION_KEY && process.env.PAYMENTS_SECRET_ENCRYPTION_KEY.trim()) ||
-    getJwtSecret();
+  const raw = (process.env.PAYMENTS_ENCRYPTION_KEY || "").trim();
+  if (raw.length < 32) {
+    throw new Error("PAYMENTS_ENCRYPTION_KEY must be a dedicated secret of at least 32 characters");
+  }
   return crypto.createHash("sha256").update(raw, "utf8").digest();
+}
+
+function getLegacyEncryptionKeyBuffer() {
+  const legacyRaw =
+    process.env.PAYMENTS_SECRET_ENCRYPTION_KEY && process.env.PAYMENTS_SECRET_ENCRYPTION_KEY.trim();
+  if (legacyRaw) {
+    return crypto.createHash("sha256").update(legacyRaw, "utf8").digest();
+  }
+  try {
+    const jwtRaw = getJwtSecret();
+    return crypto.createHash("sha256").update(jwtRaw, "utf8").digest();
+  } catch {
+    return null;
+  }
+}
+
+function decryptWithKeyBuffer(ivBuf, tagBuf, dataBuf, key) {
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, ivBuf);
+  decipher.setAuthTag(tagBuf);
+  const decrypted = Buffer.concat([decipher.update(dataBuf), decipher.final()]);
+  return decrypted.toString("utf8");
 }
 
 function encryptSecret(plaintext) {
@@ -32,7 +58,9 @@ function encryptSecret(plaintext) {
   return `v1:${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
 }
 
-function decryptSecret(encoded) {
+function decryptSecretWithFallback(encoded) {
+  // Always enforce PAYMENTS_ENCRYPTION_KEY first (fail closed if missing or short).
+  const primaryKey = getEncryptionKeyBuffer();
   if (typeof encoded !== "string" || !encoded.startsWith("v1:")) {
     throw new Error("Invalid encrypted secret format");
   }
@@ -41,14 +69,36 @@ function decryptSecret(encoded) {
     throw new Error("Malformed encrypted secret");
   }
   const [, ivHex, tagHex, dataHex] = parts;
-  const key = getEncryptionKeyBuffer();
-  const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(ivHex, "hex"));
-  decipher.setAuthTag(Buffer.from(tagHex, "hex"));
-  const decrypted = Buffer.concat([
-    decipher.update(Buffer.from(dataHex, "hex")),
-    decipher.final()
-  ]);
-  return decrypted.toString("utf8");
+  const ivBuf = Buffer.from(ivHex, "hex");
+  const tagBuf = Buffer.from(tagHex, "hex");
+  const dataBuf = Buffer.from(dataHex, "hex");
+
+  try {
+    return {
+      plaintext: decryptWithKeyBuffer(ivBuf, tagBuf, dataBuf, primaryKey),
+      usedLegacyKey: false
+    };
+  } catch (primaryErr) {
+    // Read-only legacy decryption fallback (PAYMENTS_SECRET_ENCRYPTION_KEY or old JWT_SECRET derivation).
+    const legacyKey = getLegacyEncryptionKeyBuffer();
+    if (legacyKey && !legacyKey.equals(primaryKey)) {
+      try {
+        const plaintext = decryptWithKeyBuffer(ivBuf, tagBuf, dataBuf, legacyKey);
+        return {
+          plaintext,
+          usedLegacyKey: true,
+          reencrypted: encryptSecret(plaintext)
+        };
+      } catch {
+        // Neither key could decrypt; fall through to throw primary error.
+      }
+    }
+    throw primaryErr;
+  }
+}
+
+function decryptSecret(encoded) {
+  return decryptSecretWithFallback(encoded).plaintext;
 }
 
 function generateApiKey() {
@@ -129,19 +179,25 @@ function verifySepayWebhookRequest({
       return { ok: false, reason: "Webhook timestamp outside allowed tolerance" };
     }
 
-    let secret;
+    let decrypted;
     try {
-      secret = decryptSecret(merchant.webhookSecretEncrypted);
+      decrypted = decryptSecretWithFallback(merchant.webhookSecretEncrypted);
     } catch {
       return { ok: false, reason: "Unable to decrypt merchant webhook secret" };
     }
 
-    const expected = computeSepaySignature(tsNum, rawBody, secret);
+    const expected = computeSepaySignature(tsNum, rawBody, decrypted.plaintext);
     const provided = String(sigHeader).trim().toLowerCase();
     if (!timingSafeEqualStr(expected.toLowerCase(), provided)) {
       return { ok: false, reason: "Invalid webhook HMAC signature" };
     }
-    return { ok: true, method: "HMAC" };
+    return {
+      ok: true,
+      method: "HMAC",
+      ...(decrypted.usedLegacyKey && decrypted.reencrypted
+        ? { reencryptedSecret: decrypted.reencrypted }
+        : {})
+    };
   }
 
   // 2. Authorization: Apikey <secret> verification
@@ -159,9 +215,15 @@ function verifySepayWebhookRequest({
     }
     if (merchant.webhookSecretEncrypted) {
       try {
-        const secret = decryptSecret(merchant.webhookSecretEncrypted);
-        if (timingSafeEqualStr(secret, providedKey)) {
-          return { ok: true, method: "APIKEY" };
+        const decrypted = decryptSecretWithFallback(merchant.webhookSecretEncrypted);
+        if (timingSafeEqualStr(decrypted.plaintext, providedKey)) {
+          return {
+            ok: true,
+            method: "APIKEY",
+            ...(decrypted.usedLegacyKey && decrypted.reencrypted
+              ? { reencryptedSecret: decrypted.reencrypted }
+              : {})
+          };
         }
       } catch {
         return { ok: false, reason: "Unable to decrypt merchant webhook secret" };
@@ -176,8 +238,10 @@ function verifySepayWebhookRequest({
 module.exports = {
   sha256Hex,
   timingSafeEqualStr,
+  isPaymentsCryptoConfigured,
   encryptSecret,
   decryptSecret,
+  decryptSecretWithFallback,
   generateApiKey,
   generateWebhookSecret,
   generateReferenceCode,

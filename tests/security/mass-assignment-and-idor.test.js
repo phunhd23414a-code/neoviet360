@@ -12,7 +12,7 @@ const app = require("../../neoviet360-backend/src/app");
 
 function signTestToken(userId, email = `${userId}@example.com`) {
   return jwt.sign(
-    { sub: userId, email, name: userId, fullName: userId },
+    { typ: "access", sub: userId, email, name: userId, fullName: userId },
     process.env.JWT_SECRET,
     { algorithm: "HS256", expiresIn: "1h" }
   );

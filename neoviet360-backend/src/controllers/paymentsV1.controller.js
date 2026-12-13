@@ -26,11 +26,7 @@ function isSimulatorEnabled() {
 }
 
 function isMockMerchantSession(req) {
-  const userId = String(req?.userId || req?.user?.id || "");
-  if (userId.startsWith("mock-")) return true;
-  if (req?.isMockToken === true) return true;
-  if (req?.isMockToken === undefined && req?.user?.mock === true) return true;
-  return false;
+  return req?.isMockToken === true;
 }
 
 async function requireMerchantForRequest(req) {
@@ -131,7 +127,7 @@ const getMyMerchant = asyncHandler(async (req, res) => {
   return res.json({
     activated: true,
     demoMode: isMock,
-    simulatorEnabled: isSimulatorEnabled(),
+    simulatorEnabled: isMock && isSimulatorEnabled(),
     merchant: serializeMerchant(merchant),
     banks: VIETNAM_BANKS
   });
@@ -144,7 +140,7 @@ const upsertMyMerchant = asyncHandler(async (req, res) => {
   const result = await upsertMerchantForUser(req.userId, req.body || {});
   return res.status(result.created ? 201 : 200).json({
     ...result,
-    simulatorEnabled: isSimulatorEnabled()
+    simulatorEnabled: false
   });
 });
 
@@ -256,7 +252,10 @@ const simulateBankEvent = asyncHandler(async (req, res) => {
   if (!isSimulatorEnabled()) {
     throw httpError(404, "Bank event simulator is disabled");
   }
-  const merchant = await requireMerchantForRequest(req);
+  if (!isMockMerchantSession(req)) {
+    throw httpError(403, "Mô phỏng chỉ dành cho phiên Demo và cửa hàng Demo dùng chung.");
+  }
+  const merchant = await ensureDemoMerchant();
   const { amountVnd, content, transferType = "in", gateway = "SIMULATOR_BANK" } = req.body || {};
   const nowVn = new Date(Date.now() + 7 * 60 * 60 * 1000)
     .toISOString()
@@ -269,6 +268,7 @@ const simulateBankEvent = asyncHandler(async (req, res) => {
     gateway,
     transactionDate: nowVn,
     accountNumber: merchant.accountNumber,
+    bankBin: merchant.bankBin,
     subAccount: "",
     code: null,
     content: String(content || "").trim(),

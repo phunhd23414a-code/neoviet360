@@ -31,7 +31,9 @@ Supabase gói Free sẽ tự động **pause project sau ~7 ngày không có tru
 Bắt buộc cho chế độ Live DB:
 - `DATABASE_URL`: Supabase **Transaction pooler** URI (port `6543`, có `pgbouncer=true`)
 - `DIRECT_URL`: Supabase **Session pooler** URI (port `5432`)
-- `JWT_SECRET`: chuỗi bí mật ký JWT
+- `JWT_SECRET`: chuỗi bí mật ký JWT (tối thiểu 32 ký tự)
+- `JWT_EXPIRES_IN`: `2h` (thời hạn access token, mặc định `2h`)
+- `PAYMENTS_ENCRYPTION_KEY`: chuỗi bí mật độc lập (tối thiểu 32 ký tự, khác `JWT_SECRET`) dùng mã hóa AES-256-GCM cho webhook secret SePay của tính năng Thu tiền VietQR
 - `FRONTEND_ORIGIN`: `https://neoviet360.vercel.app`
 - `NODE_ENV`: `production`
 
@@ -44,12 +46,14 @@ Tùy chọn (khuyên dùng):
 
 ## 4. Deploy & Kiểm Tra Sau Deploy
 
-Sau khi push lên nhánh `main` của GitHub, Vercel sẽ tự động build (`npm run build`) và deploy.
-
-Nếu vừa khôi phục DB mới hoặc có migration mới, chạy 1 lần từ local:
-```bash
-npm run db:deploy
-```
+**Thứ tự deploy bắt buộc khi có thay đổi schema / migration:**
+1. Đảm bảo đã cấu hình đầy đủ biến môi trường trên Vercel Dashboard (bao gồm `PAYMENTS_ENCRYPTION_KEY` độc lập >= 32 ký tự và `JWT_EXPIRES_IN=2h`).
+2. **Áp dụng migration cơ sở dữ liệu TRƯỚC khi push/deploy code thay đổi schema** (tránh lỗi runtime do code mới truy vấn bảng/cột chưa tồn tại):
+   ```bash
+   npm run db:deploy
+   ```
+   (hoặc chỉ áp dụng migration không chạy seed: `npx prisma migrate deploy --schema=neoviet360-backend/prisma/schema.prisma`)
+3. Sau khi migration áp dụng thành công, push lên nhánh `main` của GitHub để Vercel tự động build (`npm run build`) và deploy.
 
 Kiểm tra nhanh sau deploy:
 1. **System Health & DB Status**: `https://neoviet360.vercel.app/api/health`

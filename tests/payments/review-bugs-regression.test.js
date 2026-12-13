@@ -10,7 +10,7 @@ const { Prisma } = require("@prisma/client");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret-review-bugs-regression-32chars";
-process.env.PAYMENTS_SECRET_ENCRYPTION_KEY = "test-payments-encryption-key-32-chars-min";
+process.env.PAYMENTS_ENCRYPTION_KEY = "test-payments-encryption-key-32-chars-min";
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const prisma = require("../../neoviet360-backend/src/config/prisma");
@@ -35,7 +35,7 @@ const { createFakePaymentsPrisma } = require("./fakePrisma");
 
 function signJwt(userId, extra = {}) {
   return jwt.sign(
-    { sub: userId, email: `${userId}@example.com`, name: userId, ...extra },
+    { typ: "access", sub: userId, email: `${userId}@example.com`, name: userId, ...extra },
     process.env.JWT_SECRET,
     { algorithm: "HS256", expiresIn: "1h" }
   );
@@ -44,7 +44,7 @@ function signJwt(userId, extra = {}) {
 function sendReq(server, { method = "GET", path: reqPath, headers = {}, body = undefined }) {
   return new Promise((resolve, reject) => {
     const payload = body !== undefined ? Buffer.from(JSON.stringify(body), "utf8") : null;
-    const reqHeaders = { ...headers };
+    const reqHeaders = { ...(reqPath === "/api/transfer" ? { "Idempotency-Key": require("crypto").randomUUID() } : {}), ...headers };
     if (payload !== null) {
       if (!reqHeaders["Content-Type"]) reqHeaders["Content-Type"] = "application/json";
       reqHeaders["Content-Length"] = payload.length;
@@ -118,7 +118,7 @@ describe("Independent Review Bugs — Regression Suite (Bugs 1–11)", () => {
         merchantId: merchant.id,
         rawBody: Buffer.from("{}"),
         headers: {},
-        payload: {
+        payload: { accountNumber: "1017588888", bankBin: "970436",
           id: "ev-b1-1",
           transferType: "in",
           transferAmount: 60000,
@@ -130,7 +130,7 @@ describe("Independent Review Bugs — Regression Suite (Bugs 1–11)", () => {
         merchantId: merchant.id,
         rawBody: Buffer.from("{}"),
         headers: {},
-        payload: {
+        payload: { accountNumber: "1017588888", bankBin: "970436",
           id: "ev-b1-2",
           transferType: "in",
           transferAmount: 60000,
@@ -167,7 +167,7 @@ describe("Independent Review Bugs — Regression Suite (Bugs 1–11)", () => {
       merchantId: merchant.id,
       rawBody: Buffer.from("{}"),
       headers: {},
-      payload: {
+      payload: { accountNumber: "1017588888", bankBin: "970436",
         id: "ev-b2-unmatched",
         transferType: "in",
         transferAmount: 50000,
@@ -225,7 +225,7 @@ describe("Independent Review Bugs — Regression Suite (Bugs 1–11)", () => {
       merchantId: merchantA.id,
       rawBody: Buffer.from("{}"),
       headers: {},
-      payload: { id: "1001", transferType: "in", transferAmount: 100000, content: intentA.referenceCode },
+      payload: { accountNumber: "1017588888", bankBin: "970436", id: "1001", transferType: "in", transferAmount: 100000, content: intentA.referenceCode },
       skipAuth: true
     });
     assert.equal(resA.duplicate, false);
@@ -235,7 +235,7 @@ describe("Independent Review Bugs — Regression Suite (Bugs 1–11)", () => {
       merchantId: merchantB.id,
       rawBody: Buffer.from("{}"),
       headers: {},
-      payload: { id: "1001", transferType: "in", transferAmount: 200000, content: intentB.referenceCode },
+      payload: { accountNumber: "1017588888", bankBin: "970436", id: "1001", transferType: "in", transferAmount: 200000, content: intentB.referenceCode },
       skipAuth: true
     });
     assert.equal(resB.duplicate, false, "Merchant B must not collide with Merchant A provider_event_id");
@@ -289,7 +289,7 @@ describe("Independent Review Bugs — Regression Suite (Bugs 1–11)", () => {
       merchantId: merchant.id,
       rawBody: Buffer.from("{}"),
       headers: {},
-      payload: {
+      payload: { accountNumber: "1017588888", bankBin: "970436",
         id: "ev-b4-1",
         transferType: "in",
         transferAmount: 150000,
@@ -330,7 +330,7 @@ describe("Independent Review Bugs — Regression Suite (Bugs 1–11)", () => {
       merchantId: merchant.id,
       rawBody: Buffer.from("{}"),
       headers: {},
-      payload: { id: "ev-b4-2", transferType: "in", transferAmount: 180000, content: intent2.referenceCode },
+      payload: { accountNumber: "1017588888", bankBin: "970436", id: "ev-b4-2", transferType: "in", transferAmount: 180000, content: intent2.referenceCode },
       skipAuth: true
     });
     // Yield so webhook acquires payment_intents FOR UPDATE lock and pauses before commit
@@ -374,7 +374,7 @@ describe("Independent Review Bugs — Regression Suite (Bugs 1–11)", () => {
       merchantId: merchant.id,
       rawBody: Buffer.from("{}"),
       headers: {},
-      payload: {
+      payload: { accountNumber: "1017588888", bankBin: "970436",
         id: "ev-b5-timely",
         transferType: "in",
         transferAmount: 80000,
@@ -400,7 +400,7 @@ describe("Independent Review Bugs — Regression Suite (Bugs 1–11)", () => {
       merchantId: merchant.id,
       rawBody: Buffer.from("{}"),
       headers: {},
-      payload: {
+      payload: { accountNumber: "1017588888", bankBin: "970436",
         id: "ev-b6-midnight",
         transferType: "in",
         transferAmount: 100000,
@@ -789,7 +789,7 @@ describe("Bug 7: Transfer Step-Up Token & verify-password (Live, OAuth, Demo)", 
       body: { password: "LiveSecret@2026" }
     });
     const wrongPurposeToken = jwt.sign(
-      { sub: "u-live", purpose: "profile", type: "step_up" },
+      { typ: "step_up", sub: "u-live", purpose: "profile" },
       process.env.JWT_SECRET,
       { algorithm: "HS256", expiresIn: "5m" }
     );

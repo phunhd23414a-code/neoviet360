@@ -1,11 +1,12 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
 const axios = require("axios");
 const { OAuth2Client } = require("google-auth-library");
 const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
-const { getJwtSecret, JWT_ALGORITHM } = require("../config/jwt");
+const { getJwtSecret, JWT_ALGORITHM, ACCESS_TOKEN_TTL, isProductionRuntime } = require("../config/jwt");
 const {
   DEMO_USERS,
   DEMO_PASSWORDS,
@@ -29,13 +30,14 @@ const signToken = (user, { mock = false } = {}) =>
   jwt.sign(
     {
       sub: user.id,
+      typ: "access",
       email: user.email,
       name: user.name || user.fullName,
       fullName: user.fullName || user.name,
       ...(mock ? { mock: true } : {})
     },
     getJwtSecret(),
-    { algorithm: JWT_ALGORITHM, expiresIn: process.env.JWT_EXPIRES_IN || (mock ? "24h" : "7d") }
+    { algorithm: JWT_ALGORITHM, expiresIn: ACCESS_TOKEN_TTL }
   );
 
 const signStepUpToken = (userId, purpose = "transfer") =>
@@ -43,7 +45,7 @@ const signStepUpToken = (userId, purpose = "transfer") =>
     {
       sub: userId,
       purpose,
-      type: "step_up"
+      typ: "step_up"
     },
     getJwtSecret(),
     { algorithm: JWT_ALGORITHM, expiresIn: STEP_UP_TTL_SECONDS }
@@ -61,7 +63,7 @@ const verifyStepUpToken = (token, { userId, purpose = "transfer" } = {}) => {
   }
   if (
     !payload ||
-    payload.type !== "step_up" ||
+    payload.typ !== "step_up" ||
     payload.purpose !== purpose ||
     !userId ||
     payload.sub !== userId
@@ -255,6 +257,9 @@ const verifyPassword = asyncHandler(async (req, res) => {
 
   // Demo/mock session verification
   if (req.user?.mock) {
+    if (req.isMockToken === false) {
+      throw httpError(503, "Không thể xác minh mật khẩu khi cơ sở dữ liệu chưa sẵn sàng.");
+    }
     const emailKey = String(req.user.email || "").toLowerCase();
     const expectedDemoPassword = DEMO_PASSWORDS[emailKey];
     if (expectedDemoPassword !== undefined) {
@@ -268,7 +273,9 @@ const verifyPassword = asyncHandler(async (req, res) => {
         throw httpError(401, "Mật khẩu xác nhận không chính xác.");
       }
     }
-    // DB-outage fallback sessions without a local cached hash succeed in demo fallback mode
+    else {
+      throw httpError(503, "Không thể xác minh mật khẩu lúc này. Vui lòng đăng nhập lại khi dịch vụ khôi phục.");
+    }
     return res.json({
       ok: true,
       verified: true,
@@ -298,8 +305,64 @@ const verifyPassword = asyncHandler(async (req, res) => {
   });
 });
 
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+
+function getOAuthStateCookieConfig(provider) {
+  return {
+    name: `nv_${provider}_state`,
+    options: {
+      httpOnly: true,
+      secure: isProductionRuntime(),
+      sameSite: "lax",
+      path: `/api/auth/${provider}`
+    }
+  };
+}
+
+function issueOAuthStateCookie(res, provider) {
+  const { name, options } = getOAuthStateCookieConfig(provider);
+  const state = jwt.sign(
+    { typ: "oauth_state", provider, nonce: crypto.randomBytes(32).toString("hex") },
+    getJwtSecret(),
+    { algorithm: JWT_ALGORITHM, expiresIn: "10m" }
+  );
+  res.cookie(name, state, { ...options, maxAge: OAUTH_STATE_TTL_MS });
+  return state;
+}
+
+function verifyOAuthStateCookie(req, res, provider, invalidMessage) {
+  const { name, options } = getOAuthStateCookieConfig(provider);
+  const prefix = `${name}=`;
+  const rawCookie = String(req.headers?.cookie || "")
+    .split(";")
+    .map((s) => s.trim())
+    .find((s) => s.startsWith(prefix))
+    ?.slice(prefix.length);
+  const state = req.query?.state;
+  res.clearCookie(name, options);
+  try {
+    const cookie = rawCookie ? decodeURIComponent(rawCookie) : "";
+    if (typeof state !== "string" || !cookie) {
+      throw new Error("missing state");
+    }
+    const cookieBuf = Buffer.from(cookie, "utf8");
+    const stateBuf = Buffer.from(state, "utf8");
+    if (cookieBuf.length !== stateBuf.length || !crypto.timingSafeEqual(cookieBuf, stateBuf)) {
+      throw new Error("state mismatch");
+    }
+    const claims = jwt.verify(state, getJwtSecret(), { algorithms: [JWT_ALGORITHM] });
+    if (claims.typ !== "oauth_state" || claims.provider !== provider || !claims.nonce) {
+      throw new Error("invalid state");
+    }
+  } catch {
+    throw httpError(400, invalidMessage);
+  }
+}
+
 const googleStart = (req, res) => {
+  const state = issueOAuthStateCookie(res, "google");
   const params = new URLSearchParams({
+    state,
     client_id: process.env.GOOGLE_CLIENT_ID || "",
     redirect_uri: process.env.GOOGLE_CALLBACK_URL || "http://localhost:3001/api/auth/google/callback",
     response_type: "code",
@@ -311,6 +374,12 @@ const googleStart = (req, res) => {
 };
 
 const googleCallback = asyncHandler(async (req, res) => {
+  verifyOAuthStateCookie(
+    req,
+    res,
+    "google",
+    "Phiên đăng nhập Google không hợp lệ hoặc đã hết hạn. Vui lòng thử lại."
+  );
   const { code } = req.query;
   if (!code) throw httpError(400, "Missing Google authorization code");
 
@@ -348,7 +417,9 @@ const googleCallback = asyncHandler(async (req, res) => {
 });
 
 const zaloStart = (req, res) => {
+  const state = issueOAuthStateCookie(res, "zalo");
   const params = new URLSearchParams({
+    state,
     app_id: process.env.ZALO_APP_ID || "",
     redirect_uri: process.env.ZALO_CALLBACK_URL || "http://localhost:3001/api/auth/zalo/callback"
   });
@@ -356,6 +427,12 @@ const zaloStart = (req, res) => {
 };
 
 const zaloCallback = asyncHandler(async (req, res) => {
+  verifyOAuthStateCookie(
+    req,
+    res,
+    "zalo",
+    "Phiên đăng nhập Zalo không hợp lệ hoặc đã hết hạn. Vui lòng thử lại."
+  );
   const { code } = req.query;
   if (!code) throw httpError(400, "Missing Zalo authorization code");
 

@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { tokenizeCard, maskCard } = require("../utils/cardMetadata");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const {
@@ -246,13 +247,14 @@ const createLoan = asyncHandler(async (req, res) => {
 const getCards = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
-    return res.json(getDemoCards(req.userId));
+    return res.json(getDemoCards(req.userId).map(maskCard));
   }
-  res.json(await prisma.card.findMany({ where: { userId: req.userId }, include: { account: true } }));
+  res.json((await prisma.card.findMany({ where: { userId: req.userId }, include: { account: true } })).map(maskCard));
 });
 
 const createCard = asyncHandler(async (req, res) => {
   const data = validateBody(createCardSchema, req.body);
+  const cardMetadata = tokenizeCard(data.cardNumber);
   const expiresAt = data.expiresAt || new Date("2029-12-31T00:00:00.000Z");
 
   if (await shouldUseDemoFallback(req)) {
@@ -262,7 +264,7 @@ const createCard = asyncHandler(async (req, res) => {
       id: `card-demo-${Date.now()}`,
       userId: req.userId,
       accountId: data.accountId,
-      cardNumber: data.cardNumber,
+      ...maskCard(cardMetadata),
       type: data.type || "DEBIT",
       limitAmount: data.limitAmount || 0,
       spent: 0,
@@ -280,7 +282,7 @@ const createCard = asyncHandler(async (req, res) => {
     data: {
       userId: req.userId,
       accountId: data.accountId,
-      cardNumber: data.cardNumber,
+      ...cardMetadata,
       type: data.type || "DEBIT",
       limitAmount: data.limitAmount || 0,
       spent: 0,
@@ -288,7 +290,7 @@ const createCard = asyncHandler(async (req, res) => {
       expiresAt
     }
   });
-  res.status(201).json(card);
+  res.status(201).json(maskCard(card));
 });
 
 const toggleCardFreeze = asyncHandler(async (req, res) => {
@@ -297,11 +299,11 @@ const toggleCardFreeze = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
     const card = getDemoCards(req.userId).find((c) => c.id === req.params.id) || getDemoCards(req.userId)[0];
-    return res.json({ ...card, isFrozen: !card.isFrozen, updatedAt: new Date().toISOString(), mode: "demo" });
+    return res.json({ ...maskCard(card), isFrozen: !card.isFrozen, updatedAt: new Date().toISOString(), mode: "demo" });
   }
   const card = await prisma.card.findUnique({ where: { id: req.params.id } });
   if (!card || card.userId !== req.userId) throw httpError(404, "Card not found");
-  res.json(await prisma.card.update({ where: { id: card.id }, data: { isFrozen: !card.isFrozen } }));
+  res.json(maskCard(await prisma.card.update({ where: { id: card.id }, data: { isFrozen: !card.isFrozen } })));
 });
 
 // Bills
