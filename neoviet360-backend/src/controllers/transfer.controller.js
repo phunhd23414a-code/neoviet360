@@ -1,3 +1,5 @@
+const { fromPrisma } = require("../outbox/outbox");
+const { enqueueTransfer: enqueueAmlTransfer } = require("../outbox/aml");
 const { Prisma } = require("@prisma/client");
 const prisma = require("../config/prisma");
 const { getPrismaTransactionOptions } = require("../utils/prismaTx");
@@ -150,6 +152,10 @@ const transfer = asyncHandler(async (req, res) => {
           status: "COMPLETED"
         }
       });
+
+      // AML monitoring event, committed with the transfer itself (transactional outbox). Delivery happens
+      // later in the dispatcher, so the AML service can never block or slow a transfer.
+      await enqueueAmlTransfer(fromPrisma(tx), { transaction, from, to });
 
       const rewardPoints = amountDecimal.div(1000).floor().toNumber();
       if (rewardPoints > 0) {
