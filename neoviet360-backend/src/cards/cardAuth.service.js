@@ -223,6 +223,12 @@ const defaultLogger = {
 const DEADLINE_MESSAGE =
   "Không đủ thời gian xử lý thanh toán thẻ; chưa gửi tới mạng thẻ. Vui lòng thử lại với cùng Idempotency-Key.";
 
+// REVERSAL_PENDING: the network may still hold the amount, the reversal is not confirmed yet. Fixed text,
+// whatever caused the reversal (a cause-specific message like "đã được hoàn" would claim a refund that has
+// not been confirmed). claimForReversal only claims rows with no local debit, so "chưa bị trừ tiền" holds.
+const REVERSAL_PENDING_MESSAGE =
+  "Thanh toán thẻ không thành công và tài khoản chưa bị trừ tiền. Lệnh hoàn (reversal) tới mạng thẻ chưa được xác nhận; hệ thống sẽ tự động thử lại.";
+
 const OUTCOME_UNKNOWN_MESSAGE =
   "Chưa xác nhận được kết quả thanh toán thẻ; hệ thống sẽ tự đối soát. Vui lòng thử lại sau với cùng Idempotency-Key.";
 
@@ -473,7 +479,7 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
         error: opts.reason
       },
       opts.httpStatus,
-      opts.message,
+      status === "REVERSAL_PENDING" ? REVERSAL_PENDING_MESSAGE : opts.message,
       "REVERSAL_PENDING",
       deadline
     );
@@ -769,7 +775,10 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
   async function finalizeRecovered(row, token, fields, deadline) {
     const keep = row.http_status != null && fields.status !== "APPROVED";
     const httpStatus = keep ? Number(row.http_status) : RECOVERY_DEFAULT_STATUS[fields.status];
-    const keptMessage = keep && row.response_body && row.response_body.message;
+    // The stored status code is kept for a replay, but not the "reversal not confirmed yet" text once the row
+    // has settled (it would contradict the new status).
+    const storedMessage = keep && row.response_body && row.response_body.message;
+    const keptMessage = storedMessage === REVERSAL_PENDING_MESSAGE ? null : storedMessage;
     const message = fields.status === "DECLINED"
       ? declineMessage(fields.responseCode)
       : keptMessage || RECOVERY_MESSAGES[fields.status];
@@ -778,8 +787,9 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
     return res;
   }
 
-  // Not confirmed yet: REVERSAL_PENDING (stored response kept as it was) so the next
-  // sweep tries again. Swallows "already moved on" (lease lost to another sweeper).
+  // Not confirmed yet: REVERSAL_PENDING (stored status code kept; a stored body gets the fixed
+  // REVERSAL_PENDING message) so the next sweep tries again. Swallows "already moved on"
+  // (lease lost to another sweeper).
   async function keepReversalPending(row, token, rev, deadline) {
     await finalize(
       row.id,
@@ -790,7 +800,7 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
         error: row.error || "RECOVERY_REVERSAL_UNCONFIRMED"
       },
       null,
-      null,
+      REVERSAL_PENDING_MESSAGE,
       "RECOVERING",
       deadline,
       token
@@ -1031,6 +1041,7 @@ function pgliteDbAdapter(pg) {
 
 module.exports = {
   DECLINE_MESSAGES,
+  REVERSAL_PENDING_MESSAGE,
   TIMING_DEFAULTS,
   MIN_RECOVERY_AGE_MS,
   RECOVERY_LEASE_MS,

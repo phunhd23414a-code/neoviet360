@@ -367,6 +367,11 @@ client          NeoViet API                         card_authorizations / accoun
   settled row stores its HTTP status and response body, so a retry with the same key replays it
   (`Idempotency-Replayed: true`).
 - **Statuses:** `PENDING`, `APPROVED`, `DECLINED`, `REVERSED`, `REVERSAL_PENDING`, `RECOVERING`, `ERROR`.
+- `REVERSAL_PENDING` always answers with one fixed message (payment failed, account not debited, reversal not
+  confirmed yet, retried automatically), never a cause-specific "already reversed" text; once recovery settles the
+  row the replay keeps the stored HTTP status but no longer carries that message.
+- The simulator's `/status` `detail` is reduced to an allowlist (`stan_mismatch`, `reversal_received_first`, else
+  `other`) before it is logged or used, so network free text never reaches the logs.
 
 | HTTP | When |
 |---|---|
