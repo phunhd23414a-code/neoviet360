@@ -1,5 +1,6 @@
 // neoviet360/banking/savings.js
-// Savings goals: how far along each one is, and a form for a new one. Goals live in this browser only (neoviet_goals).
+// Savings goals: how far along each one is, and a form for a new one.
+// The list is what the server has, plus goals made here, which stay in this browser only (neoviet_goals).
 const SavingsPage = {
   MIN: 1_000_000,
   TERMS: [[1, 4.5], [3, 5.0], [6, 6.0], [12, 7.0]], // months, % a year
@@ -44,6 +45,17 @@ const SavingsPage = {
   _minimum: () => `Tối thiểu ${UI.money(SavingsPage.MIN)}`,
   _rate: (rate) => `${Number(rate).toLocaleString('vi-VN', { minimumFractionDigits: 1 })}%/năm`,
 
+  /** Goals of the account: null when they cannot be loaded. The demo falls back to its file. */
+  _accountGoals: async () => {
+    try {
+      const rows = await api.savings.list();
+      if (Array.isArray(rows)) return rows;
+    } catch (error) {
+      console.warn('Savings goals unavailable:', error?.message);
+    }
+    return state.isLiveSession() ? null : (await api.fetchJSON('./data/savings-goals.json')) || [];
+  },
+
   _goals: () => {
     try {
       const goals = JSON.parse(localStorage.getItem('neoviet_goals'));
@@ -60,21 +72,27 @@ const SavingsPage = {
 
   renderGoals: async () => {
     const container = document.getElementById('goals-list-container');
-    const goals = SavingsPage._goals();
+    container.innerHTML = UI.loading(3, 'Đang tải mục tiêu…');
+    const fromAccount = await SavingsPage._accountGoals();
+    if (!container.isConnected) return; // đã rời trang trong lúc chờ
+    const goals = [...SavingsPage._goals().map((goal) => ({ ...goal, here: true })), ...(fromAccount || [])]
+      .map((goal) => ({ ...goal, currentAmount: Number(goal.currentAmount) || 0, targetAmount: Number(goal.targetAmount) || 0 }));
+    const problem = fromAccount ? '' : UI.problem('Chưa tải được mục tiêu của tài khoản.', { retryId: 'btn-goals-retry' });
 
-    if (goals.length === 0) {
+    if (goals.length === 0 && !problem) {
       container.innerHTML = UI.empty('Chưa có mục tiêu nào', { icon: 'target', text: 'Đặt tên, số tiền và ngày muốn đạt được. Tiến độ sẽ hiện ở đây.' });
       return;
     }
-    container.innerHTML = UI.rows(goals.map((goal) => {
+    container.innerHTML = problem + (goals.length ? UI.rows(goals.map((goal) => {
       const progress = goal.targetAmount > 0 ? Math.min(100, (goal.currentAmount / goal.targetAmount) * 100) : 0;
       return `<div class="nv-row"><span class="nv-ring">${UI.icon('target')}</span>
         <div class="nv-row-text">
           <div class="flex flex-wrap items-baseline justify-between gap-x-4"><b>${UI.esc(goal.name)}</b><b class="nv-num">${UI.money(goal.currentAmount)}</b></div>
-          <div class="flex flex-wrap items-baseline justify-between gap-x-4"><small>Hạn ${UI.esc(SavingsPage._day(goal.deadline))}</small><small>${Math.round(progress)}% của ${UI.money(goal.targetAmount)}</small></div>
+          <div class="flex flex-wrap items-baseline justify-between gap-x-4"><small>Hạn ${UI.esc(SavingsPage._day(goal.deadline))}${progress < 100 && new Date(goal.deadline) < new Date() ? ', đã qua' : ''}${goal.here ? ' · Lưu trên trình duyệt này' : ''}</small><small>${Math.round(progress)}% của ${UI.money(goal.targetAmount)}</small></div>
           ${UI.share(progress, `Tiến độ ${goal.name}`)}
         </div></div>`;
-    }));
+    })) : '');
+    document.getElementById('btn-goals-retry')?.addEventListener('click', SavingsPage.renderGoals);
   },
 
   bindEvents: () => {
