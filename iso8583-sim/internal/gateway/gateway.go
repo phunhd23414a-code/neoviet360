@@ -1,0 +1,295 @@
+// Package gateway exposes the issuer over HTTP/JSON for hosts that only allow
+// HTTP (for example Render's free tier). Every request is turned into real
+// ISO 8583 bytes, unpacked again, answered by the issuer and packed back, so
+// the HTTP path exercises exactly the same codec as the TCP path.
+package gateway
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/phunhd23414a-code/neoviet360/iso8583-sim/iso8583"
+	"github.com/phunhd23414a-code/neoviet360/iso8583-sim/issuer"
+)
+
+// MaxBodyBytes caps request bodies.
+const MaxBodyBytes = 8 << 10
+
+// ictZone is Vietnam time (UTC+7, no DST); a fixed zone avoids needing tzdata.
+var ictZone = time.FixedZone("ICT", 7*60*60)
+
+// Gateway is the HTTP front end.
+type Gateway struct {
+	Issuer *issuer.Issuer
+	Logger *slog.Logger
+	Now    func() time.Time
+}
+
+// TxnRequest is the JSON body of POST /authorize and POST /reverse.
+type TxnRequest struct {
+	PAN          string `json:"pan"`
+	AmountMinor  int64  `json:"amount_minor"`
+	Currency     string `json:"currency"`
+	STAN         string `json:"stan"`
+	RRN          string `json:"rrn"`
+	TerminalID   string `json:"terminal_id"`
+	MerchantID   string `json:"merchant_id"`
+	Expiry       string `json:"expiry"`
+	OriginalSTAN string `json:"original_stan,omitempty"` // reversal only; defaults to stan
+}
+
+// TxnResponse is the JSON answer.
+type TxnResponse struct {
+	MTI          string            `json:"mti"`
+	ResponseCode string            `json:"response_code"`
+	ResponseText string            `json:"response_text"`
+	Approved     bool              `json:"approved"`
+	AuthCode     string            `json:"auth_code,omitempty"`
+	RequestHex   string            `json:"request_hex"`
+	ResponseHex  string            `json:"response_hex"`
+	Fields       map[string]string `json:"fields"`
+}
+
+type errorBody struct {
+	Error string `json:"error"`
+}
+
+// Handler returns the HTTP routes.
+func (g *Gateway) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("POST /authorize", func(w http.ResponseWriter, r *http.Request) { g.handle(w, r, "0100") })
+	mux.HandleFunc("POST /reverse", func(w http.ResponseWriter, r *http.Request) { g.handle(w, r, "0400") })
+	return mux
+}
+
+func (g *Gateway) logger() *slog.Logger {
+	if g.Logger != nil {
+		return g.Logger
+	}
+	return slog.Default()
+}
+
+func (g *Gateway) now() time.Time {
+	if g.Now != nil {
+		return g.Now()
+	}
+	return time.Now()
+}
+
+func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, mti string) {
+	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	var in TxnRequest
+	if err := dec.Decode(&in); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, errorBody{"request body too large"})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, errorBody{"invalid JSON body"})
+		return
+	}
+	if dec.More() {
+		writeJSON(w, http.StatusBadRequest, errorBody{"invalid JSON body: trailing data"})
+		return
+	}
+	req, err := g.build(mti, in)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
+		return
+	}
+	reqBytes, err := req.Pack()
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
+		return
+	}
+	// Decode the wire bytes again so the issuer only ever sees what was on the wire.
+	wireReq, err := iso8583.Unpack(reqBytes)
+	if err != nil {
+		g.logger().Error("gateway: request round-trip failed", "err", err)
+		writeJSON(w, http.StatusInternalServerError, errorBody{"internal codec error"})
+		return
+	}
+	resp, err := g.Issuer.Handle(wireReq)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
+		return
+	}
+	respBytes, err := resp.Pack()
+	if err != nil {
+		g.logger().Error("gateway: response pack failed", "err", err)
+		writeJSON(w, http.StatusInternalServerError, errorBody{"internal codec error"})
+		return
+	}
+	wireResp, err := iso8583.Unpack(respBytes)
+	if err != nil {
+		g.logger().Error("gateway: response round-trip failed", "err", err)
+		writeJSON(w, http.StatusInternalServerError, errorBody{"internal codec error"})
+		return
+	}
+	rc := wireResp.Fields[39]
+	out := TxnResponse{
+		MTI:          wireResp.MTI,
+		ResponseCode: rc,
+		ResponseText: issuer.ResponseText[rc],
+		Approved:     rc == issuer.RCApproved,
+		AuthCode:     wireResp.Fields[38],
+		RequestHex:   iso8583.MaskedHex(reqBytes),
+		ResponseHex:  iso8583.MaskedHex(respBytes),
+		Fields:       MaskedFields(wireResp),
+	}
+	g.logger().Info("iso8583 exchange",
+		"channel", "http",
+		"req_mti", wireReq.MTI,
+		"resp_mti", wireResp.MTI,
+		"pan", iso8583.MaskPAN(wireReq.Fields[2]),
+		"stan", wireReq.Fields[11],
+		"rrn", wireReq.Fields[37],
+		"amount_minor", wireReq.Fields[4],
+		"rc", rc,
+		"request_hex", out.RequestHex,
+	)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// MaskedFields renders a message's fields as strings keyed by field number,
+// with the PAN masked.
+func MaskedFields(m *iso8583.Message) map[string]string {
+	out := make(map[string]string, len(m.Fields))
+	for n, v := range m.Fields {
+		if n == 2 {
+			v = iso8583.MaskPAN(v)
+		}
+		out[strconv.Itoa(n)] = v
+	}
+	return out
+}
+
+func (g *Gateway) build(mti string, in TxnRequest) (*iso8583.Message, error) {
+	if in.AmountMinor <= 0 || in.AmountMinor > 999_999_999_999 {
+		return nil, errors.New("amount_minor must be between 1 and 999999999999")
+	}
+	currency := in.Currency
+	if currency == "" {
+		currency = iso8583.CurrencyVND
+	}
+	stan, err := padNumeric("stan", in.STAN, 6)
+	if err != nil {
+		return nil, err
+	}
+	rrn, err := padLeft("rrn", in.RRN, 12, '0')
+	if err != nil {
+		return nil, err
+	}
+	tid, err := padRight("terminal_id", in.TerminalID, 8)
+	if err != nil {
+		return nil, err
+	}
+	mid, err := padRight("merchant_id", in.MerchantID, 15)
+	if err != nil {
+		return nil, err
+	}
+	now := g.now()
+	utc := now.UTC()
+	local := now.In(ictZone)
+	m := iso8583.NewMessage(mti)
+	set := func(n int, v, name string) error {
+		if err := m.Set(n, v); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		return nil
+	}
+	steps := []struct {
+		n    int
+		v    string
+		name string
+	}{
+		{2, in.PAN, "pan"},
+		{3, "000000", "processing_code"},
+		{4, fmt.Sprintf("%012d", in.AmountMinor), "amount_minor"},
+		{7, utc.Format("0102150405"), "transmission_time"},
+		{11, stan, "stan"},
+		{12, local.Format("150405"), "local_time"},
+		{13, local.Format("0102"), "local_date"},
+		{22, "010", "pos_entry_mode"}, // 01x = manual key entry (card-not-present)
+		{37, rrn, "rrn"},
+		{41, tid, "terminal_id"},
+		{42, mid, "merchant_id"},
+		{49, currency, "currency"},
+	}
+	for _, s := range steps {
+		if err := set(s.n, s.v, s.name); err != nil {
+			return nil, err
+		}
+	}
+	if mti == "0100" {
+		if in.Expiry == "" {
+			return nil, errors.New("expiry is required (YYMM)")
+		}
+		if err := set(14, in.Expiry, "expiry"); err != nil {
+			return nil, err
+		}
+	} else {
+		if in.Expiry != "" {
+			if err := set(14, in.Expiry, "expiry"); err != nil {
+				return nil, err
+			}
+		}
+		orig := in.OriginalSTAN
+		if orig == "" {
+			orig = in.STAN
+		}
+		origSTAN, err := padNumeric("original_stan", orig, 6)
+		if err != nil {
+			return nil, err
+		}
+		// MTI(4) + STAN(6) + original date/time (unknown here: zeros) + 2 x 11-digit institution ids.
+		if err := set(90, "0100"+origSTAN+strings.Repeat("0", 32), "original_data"); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
+}
+
+func padNumeric(name, v string, n int) (string, error) {
+	if v == "" || len(v) > n {
+		return "", fmt.Errorf("%s must be 1..%d digits", name, n)
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return "", fmt.Errorf("%s must be 1..%d digits", name, n)
+		}
+	}
+	return strings.Repeat("0", n-len(v)) + v, nil
+}
+
+func padLeft(name, v string, n int, pad byte) (string, error) {
+	if v == "" || len(v) > n {
+		return "", fmt.Errorf("%s must be 1..%d characters", name, n)
+	}
+	return strings.Repeat(string(pad), n-len(v)) + v, nil
+}
+
+func padRight(name, v string, n int) (string, error) {
+	if v == "" || len(v) > n {
+		return "", fmt.Errorf("%s must be 1..%d characters", name, n)
+	}
+	return v + strings.Repeat(" ", n-len(v)), nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

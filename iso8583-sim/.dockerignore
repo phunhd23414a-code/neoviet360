@@ -1,0 +1,5 @@
+Dockerfile
+render.yaml
+README.md
+**/testdata/fuzz
+*.exe

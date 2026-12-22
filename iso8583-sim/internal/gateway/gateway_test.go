@@ -1,0 +1,183 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/phunhd23414a-code/neoviet360/iso8583-sim/iso8583"
+	"github.com/phunhd23414a-code/neoviet360/iso8583-sim/issuer"
+)
+
+const testPAN = "4111111111111111"
+
+var fixedNow = func() time.Time { return time.Date(2026, 12, 22, 2, 30, 15, 0, time.UTC) }
+
+func newServer(t *testing.T) (*httptest.Server, *bytes.Buffer, *issuer.Issuer) {
+	t.Helper()
+	var logs bytes.Buffer
+	iss := issuer.New(issuer.Config{Now: fixedNow})
+	gw := &Gateway{Issuer: iss, Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Now: fixedNow}
+	srv := httptest.NewServer(gw.Handler())
+	t.Cleanup(srv.Close)
+	return srv, &logs, iss
+}
+
+func post(t *testing.T, srv *httptest.Server, path, body string) (int, []byte) {
+	t.Helper()
+	resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b
+}
+
+func body(pan string, amount int64, stan, rrn string) string {
+	b, _ := json.Marshal(TxnRequest{
+		PAN: pan, AmountMinor: amount, Currency: "704", STAN: stan, RRN: rrn,
+		TerminalID: "NV000001", MerchantID: "NEOVIET360", Expiry: "2912",
+	})
+	return string(b)
+}
+
+func TestAuthorizeApproveAndMasking(t *testing.T) {
+	srv, logs, _ := newServer(t)
+	code, raw := post(t, srv, "/authorize", body(testPAN, 150_000, "123", "777"))
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %s", code, raw)
+	}
+	var out TxnResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.MTI != "0110" || out.ResponseCode != "00" || !out.Approved || len(out.AuthCode) != 6 {
+		t.Fatalf("unexpected: %+v", out)
+	}
+	if out.Fields["2"] != "411111******1111" {
+		t.Fatalf("field 2 = %q", out.Fields["2"])
+	}
+	if out.Fields["11"] != "000123" || out.Fields["37"] != "000000000777" || out.Fields["42"] != "NEOVIET360     " {
+		t.Fatalf("padding: %v", out.Fields)
+	}
+	// Field 7 is UTC; 12/13 are Vietnam time (UTC+7).
+	if out.Fields["7"] != "1222023015" {
+		t.Fatalf("field 7 %q", out.Fields["7"])
+	}
+	// request_hex is the real wire message with only the PAN middle digits masked.
+	reqBytes, err := iso8583.FromHex(out.RequestHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(reqBytes[:4]) != "0100" || !bytes.Contains(reqBytes, []byte("16411111******1111")) {
+		t.Fatalf("request bytes %q", reqBytes)
+	}
+	if _, err := iso8583.FromHex(out.ResponseHex); err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]string{"response body": string(raw), "logs": logs.String()} {
+		if strings.Contains(s, testPAN) || strings.Contains(s, iso8583.Hex([]byte(testPAN))) {
+			t.Fatalf("unmasked PAN in %s", name)
+		}
+	}
+	if !strings.Contains(logs.String(), "411111******1111") {
+		t.Fatalf("masked PAN not logged: %s", logs.String())
+	}
+}
+
+func TestDeclineAndReverse(t *testing.T) {
+	srv, _, iss := newServer(t)
+	lowBal := strings.Replace(body("5555555555554444", 2_000_000, "1", "R1"), `"expiry":"2912"`, `"expiry":"2812"`, 1)
+	_, raw := post(t, srv, "/authorize", lowBal)
+	var out TxnResponse
+	_ = json.Unmarshal(raw, &out)
+	if out.ResponseCode != "51" || out.Approved || out.AuthCode != "" {
+		t.Fatalf("expected 51: %+v", out)
+	}
+
+	_, raw = post(t, srv, "/authorize", body(testPAN, 2_000_000, "2", "R2"))
+	_ = json.Unmarshal(raw, &out)
+	if out.ResponseCode != "00" {
+		t.Fatalf("auth: %+v", out)
+	}
+	if _, held, _ := iss.CardSnapshot(testPAN); held != 2_000_000 {
+		t.Fatalf("held %d", held)
+	}
+	code, raw := post(t, srv, "/reverse", body(testPAN, 2_000_000, "2", "R2"))
+	_ = json.Unmarshal(raw, &out)
+	if code != 200 || out.MTI != "0410" || out.ResponseCode != "00" {
+		t.Fatalf("reverse: %d %s", code, raw)
+	}
+	if !strings.HasPrefix(out.Fields["2"], "411111") || strings.Contains(string(raw), testPAN) {
+		t.Fatal("reverse leaked PAN")
+	}
+	if _, held, _ := iss.CardSnapshot(testPAN); held != 0 {
+		t.Fatalf("held after reverse %d", held)
+	}
+	_, raw = post(t, srv, "/reverse", body(testPAN, 1000, "3", "UNKNOWN"))
+	_ = json.Unmarshal(raw, &out)
+	if out.ResponseCode != "25" {
+		t.Fatalf("unknown reversal: %+v", out)
+	}
+}
+
+func TestValidationErrors(t *testing.T) {
+	srv, logs, _ := newServer(t)
+	cases := map[string]string{
+		"not json":       "{",
+		"unknown field":  `{"pan":"4111111111111111","bogus":1}`,
+		"zero amount":    body(testPAN, 0, "1", "1"),
+		"short pan":      body("41111", 100, "1", "1"),
+		"letter in pan":  body("41111111111111x1", 100, "1", "1"),
+		"long stan":      body(testPAN, 100, "1234567", "1"),
+		"alpha stan":     body(testPAN, 100, "12a", "1"),
+		"long rrn":       body(testPAN, 100, "1", "1234567890123"),
+		"bad rrn chars":  body(testPAN, 100, "1", "AB-1"),
+		"missing expiry": `{"pan":"4111111111111111","amount_minor":100,"stan":"1","rrn":"1","terminal_id":"T","merchant_id":"M"}`,
+		"trailing json":  body(testPAN, 100, "1", "1") + "{}",
+	}
+	for name, b := range cases {
+		code, raw := post(t, srv, "/authorize", b)
+		if code != http.StatusBadRequest {
+			t.Errorf("%s: status %d %s", name, code, raw)
+		}
+		if strings.Contains(string(raw), testPAN) {
+			t.Errorf("%s: PAN echoed in error", name)
+		}
+	}
+	if strings.Contains(logs.String(), testPAN) {
+		t.Fatal("PAN in logs")
+	}
+	big := `{"pan":"` + strings.Repeat("1", MaxBodyBytes+10) + `"}`
+	if code, _ := post(t, srv, "/authorize", big); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("big body: %d", code)
+	}
+}
+
+func TestHealthAndMethods(t *testing.T) {
+	srv, _, _ := newServer(t)
+	resp, err := http.Get(srv.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(b), `"ok"`) {
+		t.Fatalf("health %d %s", resp.StatusCode, b)
+	}
+	resp, err = http.Get(srv.URL + "/authorize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /authorize: %d", resp.StatusCode)
+	}
+}
