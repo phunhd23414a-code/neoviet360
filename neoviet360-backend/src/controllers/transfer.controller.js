@@ -1,3 +1,4 @@
+const outboxKick = require("../outbox/kick");
 const { fromPrisma } = require("../outbox/outbox");
 const { enqueueTransfer: enqueueAmlTransfer } = require("../outbox/aml");
 const { Prisma } = require("@prisma/client");
@@ -232,6 +233,8 @@ const transfer = asyncHandler(async (req, res) => {
   }
 
   res.status(201).json(result);
+  // Deliver the committed AML event now instead of waiting for a (possibly late) schedule.
+  outboxKick.kickDispatch({ prisma });
 });
 
 module.exports = { transfer, _resetIdempotencyCache };
