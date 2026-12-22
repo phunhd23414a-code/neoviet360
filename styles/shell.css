@@ -207,6 +207,7 @@
 .nv-login-demo { display: grid; gap: 12px; margin: 16px 0 26px; padding: 16px; border-radius: var(--nv-r-box); background: var(--nv-band); }
 .nv .nv-login-demo .nv-btn { min-height: 54px; border-color: var(--nv-green); color: var(--nv-green-ink); font-size: 17px; font-weight: 700; flex-direction: row-reverse; }
 .nv-login-accounts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 379px) { .nv-login-accounts { grid-template-columns: 1fr; } }
 .nv-login-accounts button { min-width: 0; padding: 10px 12px; border: 1px solid var(--nv-line-green); border-radius: var(--nv-r); transition: background-color 160ms; }
 .nv-login-accounts button:hover { background: var(--nv-hover); }
 .nv-login-accounts button[aria-pressed="true"] { border-color: var(--nv-green); background: var(--nv-ring); }
@@ -220,7 +221,7 @@
 @media (min-width: 1000px) {
   .nv-login { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
   .nv-login-side { height: auto; }
-  .nv-login-side p { display: block; position: relative; max-width: 15ch; padding: 30vh 0 0 clamp(40px, 5vw, 72px); max-width: 480px; font-size: clamp(28px, 2.7vw, 40px); font-weight: 800; letter-spacing: -.02em; line-height: 1.2; text-wrap: balance; }
+  .nv-login-side p { display: block; position: relative; padding: 30vh 32px 0 clamp(40px, 5vw, 72px); max-width: 512px; font-size: clamp(28px, 2.7vw, 40px); font-weight: 800; letter-spacing: -.02em; line-height: 1.2; text-wrap: balance; }
   .nv-login-wave { top: auto; bottom: -40px; right: -60px; width: 105%; }
   .nv-login-main { display: flex; flex-direction: column; justify-content: center; width: 100%; padding-block: 32px; }
   .nv-login .nv-logo { position: static; width: auto; margin: 0 0 22px; font-size: 26px; }
