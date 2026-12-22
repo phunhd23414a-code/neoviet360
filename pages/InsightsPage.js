@@ -2,7 +2,7 @@
 // Phân tích has two views on one route:
 //   the customer's own money (first), from state.transactions, and
 //   "Góc nhìn nhân viên": simulated data of 200 users, forecasts, alerts and models.
-// The staff view is kept in history.state, so Back, Forward and reload work without a second route.
+// The staff view has its own address, #/insights?staff=<tab>, so Back, Forward, reload and a shared link work without a second route.
 // Staff data: GET /api/analytics/dashboard → fallback ./data/analytics_snapshot.json
 const InsightsPage = {
   _charts: [],
@@ -329,7 +329,7 @@ const InsightsPage = {
   },
 
   _readHistory: () => {
-    const tab = window.history.state?.insights;
+    const tab = router.param('staff');
     InsightsPage._view = tab ? 'staff' : 'mine';
     if (tab) InsightsPage._tab = tab;
   },
@@ -337,7 +337,7 @@ const InsightsPage = {
   _listen: () => {
     if (InsightsPage._listening) return;
     InsightsPage._listening = true;
-    const active = () => state.currentPage === 'insights' && /^#\/insights$/.test(window.location.hash);
+    const active = () => state.currentPage === 'insights' && router.parse().page === 'insights';
     window.addEventListener('popstate', () => {
       if (!active()) return;
       const before = `${InsightsPage._view}/${InsightsPage._tab}`;
@@ -354,14 +354,14 @@ const InsightsPage = {
   showStaff: (tab = 'overview') => {
     InsightsPage._view = 'staff';
     InsightsPage._tab = tab;
-    window.history.pushState({ insights: tab }, '', window.location.href);
+    window.history.pushState(null, '', `#/insights?staff=${tab}`);
     InsightsPage._draw({ moved: true });
   },
 
   showMine: () => {
     if (InsightsPage._view === 'mine') return;
     InsightsPage._view = 'mine';
-    window.history.pushState({ insights: null }, '', window.location.href);
+    window.history.pushState(null, '', '#/insights');
     InsightsPage._draw({ moved: true });
   },
 
@@ -669,7 +669,7 @@ const InsightsPage = {
       return;
     }
     P._tab = valid;
-    window.history.replaceState({ insights: valid }, '', window.location.href); // Back leaves the staff view in one step
+    window.history.replaceState(null, '', `#/insights?staff=${valid}`); // Back leaves the staff view in one step
     const button = document.querySelector(`[data-insights-tab="${valid}"]`);
     if (button) UI.setTab(button);
     P._renderTab();

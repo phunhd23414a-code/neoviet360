@@ -32,3 +32,21 @@ describe('customer analytics', () => {
     a.close();
   });
 });
+
+describe('address of the staff view', () => {
+  it('follows the tabs, survives a sign-in, and Back returns to the own view', async () => {
+    const a = await openApp({ routes: liveBackend().routes });
+    a.window.router._wanted = '#/insights?staff=ml'; // the link was opened while signed out
+    a.type('login-username', 'admin@neoviet360.vn');
+    a.type('login-password', 'password123');
+    a.submit('spa-login-form');
+    await a.waitFor(() => a.document.querySelector('[data-insights-tab="ml"][aria-pressed="true"]'), 'the staff tab of the link');
+    a.window.InsightsPage.switchTab('segments');
+    assert.equal(a.window.location.hash, '#/insights?staff=segments');
+    a.window.InsightsPage.showMine();
+    assert.equal(a.window.location.hash, '#/insights');
+    a.window.history.back();
+    await a.waitFor(() => a.document.querySelector('[data-insights-tab="segments"][aria-pressed="true"]'), 'the staff view again');
+    a.close();
+  });
+});

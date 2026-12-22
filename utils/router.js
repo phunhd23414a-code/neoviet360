@@ -4,6 +4,27 @@ const router = {
   _history: [],
   _maxHistory: 20,
 
+  /** Địa chỉ mở lúc chưa đăng nhập; dùng một lần sau khi đăng nhập xong. */
+  _wanted: '',
+
+  /** '#/insights?staff=ml' → { page: 'insights', query: 'staff=ml' } */
+  parse(hash = window.location.hash) {
+    const [page, query = ''] = hash.replace(/^#\/?/, '').split('?');
+    return { page, query };
+  },
+
+  /** Tham số trong địa chỉ của trang đang mở, ví dụ router.param('staff'). */
+  param(name) {
+    return new URLSearchParams(this.parse().query).get(name);
+  },
+
+  /** Sau khi đăng nhập: về trang chủ, hoặc tới liên kết mà người dùng đã mở trước đó. */
+  enter() {
+    const { page, query } = this.parse(this._wanted);
+    this._wanted = '';
+    this.navigate(page || 'dashboard', { query });
+  },
+
   /** Lưu trang trước khi điều hướng,
    *  tránh lưu nếu navigate('login') liên tục */
   _pushHistory(page) {
@@ -49,7 +70,7 @@ const router = {
     // Cập nhật URL hash cho mọi trang — tạo "địa chỉ" riêng cho từng trang
     // Dùng history.replaceState cho replace (không fire hashchange, không tạo entry mới)
     // Dùng window.location.hash cho normal (tạo entry browser history)
-    const newHash = page === 'login' ? '#/login' : `#/${page}`;
+    const newHash = `#/${page}${opts.query ? `?${opts.query}` : ''}`;
     if (window.location.hash !== newHash) {
       if (opts.replace) {
         history.replaceState(null, '', newHash);
@@ -174,12 +195,12 @@ const router = {
       }
 
       if (auth.isLoggedIn()) {
-        const hash = window.location.hash.replace('#/', '');
-        const page = hash ? hash : 'dashboard';
-        router._showLoading(page);
+        const { page = '', query } = router.parse();
+        router._showLoading(page || 'dashboard');
         await state.initData();
-        router.navigate(page);
+        router.navigate(page || 'dashboard', { query });
       } else {
+        if (!['', 'login', 'register'].includes(router.parse().page)) router._wanted = window.location.hash;
         router.navigate('login');
       }
     } catch (err) {
@@ -191,10 +212,10 @@ const router = {
 
     // Lắng nghe hashchange (Back/Forward của trình duyệt)
     window.addEventListener('hashchange', () => {
-      const hash = window.location.hash.replace('#/', '');
-      if (hash && hash !== state.currentPage) {
-        router.navigate(hash || 'login', { replace: true });
-      } else if (!hash) {
+      const { page, query } = router.parse();
+      if (page && page !== state.currentPage) {
+        router.navigate(page, { replace: true, query });
+      } else if (!page) {
         router.navigate('login', { replace: true });
       }
     });

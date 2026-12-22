@@ -177,7 +177,7 @@ const LoginPage = {
         }
 
         if (window.router) {
-          router.navigate('dashboard');
+          router.enter();
         }
       } catch (error) {
         console.error('Login error:', error);
@@ -201,7 +201,7 @@ const LoginPage = {
         }
 
         if (window.router) {
-          router.navigate('dashboard');
+          router.enter();
         }
       } catch (error) {
         console.error('Quick demo login error:', error);
@@ -304,7 +304,7 @@ const LoginPage = {
         }
 
         if (window.router) {
-          router.navigate('dashboard');
+          router.enter();
         }
       } catch (error) {
         console.error('Lỗi đăng ký:', error);
