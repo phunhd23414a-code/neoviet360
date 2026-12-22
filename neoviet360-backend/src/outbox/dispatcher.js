@@ -7,18 +7,30 @@
 const crypto = require("node:crypto");
 const outbox = require("./outbox");
 const aml = require("./aml");
+const webhooks = require("./webhooks");
 
-function buildHandlers(env = process.env, { fetchFn } = {}) {
+function buildHandlers(env = process.env, { fetchFn, prisma, cryptoConfigured, decrypt } = {}) {
   const handlers = {};
   const amlCfg = aml.amlConfig(env);
   if (amlCfg) handlers[aml.TOPIC] = aml.makeAmlHandler({ ...amlCfg, ...(fetchFn ? { fetchFn } : {}) });
+  if (prisma && cryptoConfigured) {
+    const loadEndpoint = async (merchantId) => {
+      const m = await prisma.merchant.findUnique({ where: { id: merchantId } });
+      if (!m || !m.outboundWebhookUrl || !m.outboundWebhookSecretEncrypted) return null;
+      return { url: m.outboundWebhookUrl, secret: decrypt(m.outboundWebhookSecretEncrypted) };
+    };
+    handlers[webhooks.TOPIC] = webhooks.makeWebhookHandler({ loadEndpoint, ...(fetchFn ? { fetchFn } : {}) });
+  }
   return handlers;
 }
 
 async function runDispatch({ prisma, env = process.env, fetchFn, rounds = 3, budgetMs = 20_000, now = Date.now } = {}) {
   const deadline = now() + budgetMs; // stays well inside the 30 s Vercel function limit
   const db = outbox.fromPrisma(prisma);
-  const handlers = buildHandlers(env, { fetchFn });
+  const crypto_ = require("../payments/crypto");
+  const handlers = buildHandlers(env, {
+    fetchFn, prisma, cryptoConfigured: crypto_.isPaymentsCryptoConfigured(), decrypt: crypto_.decryptSecret,
+  });
   const totals = {};
   // A few rounds per call drain a backlog without exceeding the serverless time limit.
   for (let i = 0; i < rounds && deadline - now() > 2_000; i += 1) {
