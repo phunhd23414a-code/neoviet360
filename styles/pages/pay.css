@@ -93,5 +93,6 @@
 [aria-pressed="true"] > .pay-tick { background: var(--nv-green); border-color: var(--nv-green); color: var(--nv-page); }
 .pay-tick .nv-i { width: 18px; height: 18px; stroke-width: 3; }
 .pay-mine { display: grid; justify-items: start; gap: 14px; }
+.pay-mine > .nv-section-head { margin-bottom: -8px; }
 .pay-mine-qr { width: 216px; padding: 12px; border: 1px solid var(--nv-line); border-radius: var(--nv-r-box); }
 .pay-mine-qr :is(img, canvas) { max-width: 100%; }

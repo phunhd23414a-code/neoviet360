@@ -27,6 +27,7 @@
 .nvi-figure h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--nv-t-row); font-weight: 650; }
 .nvi-figure .nv-amount-lg { font-size: min(var(--nv-t-figure), calc((100vw - 4 * var(--nv-gutter)) / (var(--len, 13) * .56))); } /* the band has its own padding */
 .nvi-figure .nv-facts > div { border-color: var(--nv-line-green); }
+.nvi-figure h2 { margin-bottom: 4px; }
 .nvi-figure p { max-width: 62ch; }
 
 /* ---- Góc nhìn nhân viên ---- */
@@ -54,6 +55,7 @@
 .nvi-reason { min-width: 280px; }
 .nvi-stack td :is(.nv-btn, .nvi-when) { white-space: nowrap; }
 .nvi-wide td:first-child { min-width: 136px; }
+.nvi-wide td:not(.nv-r):nth-child(2) { min-width: 110px; }
 .nvi-best { background: var(--nv-band); }
 .nvi-heat .nv-table :is(tbody th, td) { padding: 2px; border: 0; text-align: center; vertical-align: middle; }
 .nvi-heat .nv-table tbody th { padding-right: 12px; text-align: left; }

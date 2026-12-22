@@ -64,9 +64,8 @@ const RewardsPage = {
       ${data ? RewardsPage.summary(data) : UI.problem('Chưa tải được điểm thưởng.', { retryId: 'btn-rewards-retry' })}
       <div class="nv-split">
         ${UI.section({
-          title: 'Đổi quà', actions: UI.simulated(),
-          body: `<p class="nv-small nv-muted mb-2">Quà mẫu, không phải chương trình thật của các thương hiệu được nhắc tên.</p>
-            ${UI.rows(RewardsPage.OFFERS.map((offer) => RewardsPage.offer(offer, data?.points ?? null)))}`
+          title: 'Đổi quà', actions: UI.simulated(), note: 'Quà mẫu, không phải chương trình thật của các thương hiệu được nhắc tên.',
+          body: UI.rows(RewardsPage.OFFERS.map((offer) => RewardsPage.offer(offer, data?.points ?? null)))
         })}
         ${data ? UI.section({
           title: 'Lịch sử điểm', actions: data.simulated ? UI.simulated() : '',

@@ -651,6 +651,7 @@ const InsightsPage = {
     bind();
     container.querySelector('[data-insights-open="export"]').addEventListener('click', () => P.exportData());
     container.querySelectorAll('[data-insights-tab]').forEach((b) => b.addEventListener('click', () => P.switchTab(b.dataset.insightsTab)));
+    UI.setTab(container.querySelector(`[data-insights-tab="${P._tab}"]`)); // a link may open a tab that is off to the side on a phone
     if (loading && document.activeElement === document.body) P._focusTitle(); // drawing the result dropped the focus
     P._renderTab();
   },

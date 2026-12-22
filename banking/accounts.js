@@ -28,7 +28,7 @@ const AccountsPage = {
   _row: (acc) => UI.row({
     icon: AccountsPage.ICONS[acc.type] || 'wallet',
     title: AccountsPage._name(acc),
-    note: [AccountsPage.TYPES[acc.type], AccountsPage._number(acc)].filter(Boolean).join(' · '),
+    note: [AccountsPage.TYPES[acc.type], AccountsPage._number(acc).replace(/ /g, '\u00a0')].filter(Boolean).join(' · '),
     value: AccountsPage._money(acc),
     valueClass: 'nv-num'
   }),

@@ -46,7 +46,7 @@ const ScheduledPage = {
 
     container.innerHTML = UI.rows(ScheduledPage._items.map((item) => `
       <div class="pay-item pay-item-wide">
-        <div><b>${UI.esc(item.recipient)}</b><small>${UI.esc(ScheduledPage.FREQUENCY[item.frequency] || item.frequency)}, lần tới ${ScheduledPage._date(item)}</small></div>
+        <div class="flex items-center gap-3"><span class="nv-ring">${UI.icon('receipt-text')}</span><div class="min-w-0"><b>${UI.esc(item.recipient)}</b><small>${UI.esc(ScheduledPage.FREQUENCY[item.frequency] || item.frequency)}, lần tới ${ScheduledPage._date(item)}</small></div></div>
         <div class="pay-item-money"><b class="nv-num">${UI.money(item.amount)}</b><small>Dự kiến</small></div>
         <div class="pay-item-tail">
           ${item.isActive === false ? UI.status('Đang tạm dừng') : UI.status('Đang chạy', 'ok')}

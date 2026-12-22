@@ -1,6 +1,6 @@
 /* Accounts, transfer, savings, cards, loan, invest, budget. Only what styles/components.css does not have. */
 
-.nv-fig-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 44px; font-weight: 600; }
+.nv-fig-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 44px; padding-bottom: 4px; font-weight: 600; }
 .nv-stack { display: grid; gap: 18px; }
 .nv-stack > * { min-width: 0; }
 

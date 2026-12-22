@@ -26,7 +26,7 @@ const QRPayPage = {
           <p class="nv-f-help">Đây là luồng mô phỏng, không trừ tiền trong tài khoản thật.</p>
         </section>
         <section class="pay-mine" aria-label="Mã nhận tiền cá nhân">
-          <h2 class="nv-h2">Mã nhận tiền cá nhân</h2>
+          <div class="nv-section-head"><h2>Mã nhận tiền cá nhân</h2></div>
           <div class="pay-mine-qr" id="qrcode-display" role="img" aria-label="Mã QR nhận tiền của bạn"></div>
           ${phone ? `<b class="nv-h3">${UI.esc(phone)}</b>` : ''}
           <p class="nv-muted">Bán hàng và cần biết khách đã trả đủ chưa? Dùng trang Thu tiền.</p>

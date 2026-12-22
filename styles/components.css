@@ -30,7 +30,8 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
 .nv-page-narrow { max-width: 760px; }
 .nv-page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 60px; margin-bottom: 14px; }
 @media (max-width: 599px) { .nv-page-head { row-gap: 12px; } }
-.nv-page-title { flex: 1 1 240px; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nv-page-title { flex: 1 1 240px; display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.nv-page-title > .nv-back { margin-block: calc((var(--nv-t-title) * 1.15 - 44px) / 2); } /* level with the first line of the title */
 .nv-page-title h1 { font-size: var(--nv-t-title); font-weight: 800; letter-spacing: -.02em; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
 .nv-page-title p { margin-top: 4px; max-width: 68ch; font-size: var(--nv-t-small); color: var(--nv-ink-2); }
 .nv-page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -40,7 +41,7 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
 /* ---- UI.section: heading, open rows, no card ---- */
 .nv-section { margin-top: var(--nv-gap); }
 .nv-page-head + .nv-section { margin-top: 0; }
-.nv-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; min-height: 44px; margin-bottom: 6px; }
+.nv-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; min-height: 48px; margin-bottom: 6px; }
 .nv-section-head h2, .nv-h2 { font-size: var(--nv-t-section); font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
 .nv-section-head p { flex: 0 0 100%; margin-bottom: 6px; padding-right: max(0px, 100% - 68ch); font-size: var(--nv-t-small); color: var(--nv-ink-2); }
 .nv-h3 { font-size: var(--nv-t-row); font-weight: 700; }

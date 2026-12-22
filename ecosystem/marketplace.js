@@ -10,7 +10,7 @@ const MarketplacePage = {
       container.innerHTML = UI.page(`
         ${UI.pageHead({ title: 'Hệ sinh thái' })}
         <div class="nv-split">
-          ${UI.section({ title: 'Sản phẩm', actions: UI.simulated(), body: `<p class="nv-small nv-muted mb-2">Sản phẩm mẫu. Lãi suất, mức hoàn tiền và ưu đãi chỉ để minh họa, không phải lời chào bán.</p>${products}` })}
+          ${UI.section({ title: 'Sản phẩm', actions: UI.simulated(), note: 'Sản phẩm mẫu. Lãi suất, mức hoàn tiền và ưu đãi chỉ để minh họa, không phải lời chào bán.', body: products })}
           ${UI.section({
             title: 'Dịch vụ khác',
             body: UI.rows([

@@ -291,7 +291,7 @@ const UI = {
 
   /** On/off line. The caller handles the click and calls UI.setToggle(el, on). */
   toggle({ label, note = '', on = false, icon = '', attrs = '' }) {
-    return `<button type="button" class="nv-row" role="switch" aria-checked="${on}" ${attrs}>${icon ? this.icon(icon) : ''}
+    return `<button type="button" class="nv-row" role="switch" aria-checked="${on}" ${attrs}>${icon ? `<span class="nv-ring">${this.icon(icon)}</span>` : ''}
       <span class="nv-row-text"><b>${this.esc(label)}</b>${note ? `<small>${this.esc(note)}</small>` : ''}</span><span class="nv-switch" aria-hidden="true"></span></button>`;
   },
 
