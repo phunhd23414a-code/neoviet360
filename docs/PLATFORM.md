@@ -367,6 +367,11 @@ client          NeoViet API                         card_authorizations / accoun
   settled row stores its HTTP status and response body, so a retry with the same key replays it
   (`Idempotency-Replayed: true`).
 - **Statuses:** `PENDING`, `APPROVED`, `DECLINED`, `REVERSED`, `REVERSAL_PENDING`, `RECOVERING`, `ERROR`.
+- `REVERSAL_PENDING` always answers with one fixed message (payment failed, account not debited, reversal not
+  confirmed yet, retried automatically), never a cause-specific "already reversed" text; once recovery settles the
+  row the replay keeps the stored HTTP status but no longer carries that message.
+- The simulator's `/status` `detail` is reduced to an allowlist (`stan_mismatch`, `reversal_received_first`, else
+  `other`) before it is logged or used, so network free text never reaches the logs.
 
 | HTTP | When |
 |---|---|
@@ -544,9 +549,13 @@ Open follow-ups recorded after review (MEDIUM/LOW findings deferred per the revi
 **Webhooks (N3)**
 - No real-TLS end-to-end test of `httpsPost` with the pinned lookup (tests use a local plain-http server through
   the same code path).
-- The response-size cap test asserts the status, not the number of bytes read.
-- An `EXPIRED` intent can still be paid by a late bank event (pre-existing behaviour), so a merchant may get
-  `payment_intent.expired` and later `payment_intent.paid` for the same intent.
+- **Expired, then paid (intended).** A transfer made at or before `expiresAt` still pays the intent when its
+  bank notification arrives after the sweep moved the intent to `EXPIRED` (delayed in transit, see
+  [PAYMENTS_DESIGN.md](PAYMENTS_DESIGN.md) "Late payment after expiry"). The merchant then receives
+  `payment_intent.expired` followed by `payment_intent.paid` for the same intent, and must treat `paid` as final
+  (event ids differ: `evt_<id>_EXPIRED_0`, `evt_<id>_PAID_<amount>`). A transfer made after `expiresAt` never
+  pays it: it is booked `LATE_UNMATCHED` to suspense with no webhook. Pinned by
+  `tests/payments/expired-then-paid.test.js`.
 - Under a long outage, deferral still spends attempts across runs; no per-host circuit breaker.
 - The topic-rotation counter adds one statement per run; the outcome reserve is estimated from earlier
   statements in the same run.
@@ -561,8 +570,8 @@ Open follow-ups recorded after review (MEDIUM/LOW findings deferred per the revi
   differs slightly from `issuer.go`; the CI `gofmt` step can pass when `gofmt` itself fails.
 
 **Card authorization (N5)**
-- `/status` `detail` free text reaches logs; request-hash collisions are possible for different PANs with the
-  same first 6 + last 4; `last4` on cards is nullable; `REVERSAL_PENDING` user messages can be improved.
+- Request-hash collisions are possible for different PANs with the same first 6 + last 4; `last4` on cards is
+  nullable.
 - Recovery is tested with a fake simulator and PGlite, not end to end through the real dispatcher and the real
   Go simulator.
 - The claim/approval race is tested on PGlite (one connection), not with two real PostgreSQL sessions.

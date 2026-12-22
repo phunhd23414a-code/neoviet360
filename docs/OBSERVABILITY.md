@@ -64,7 +64,7 @@ Applied to the message and every field, at any depth (max depth 6, strings trunc
 
 | Rule | Result |
 |---|---|
-| Keys containing `authorization`, `cookie`, `password`/`passwd`/`passphrase`, `secret`, `token`, `apikey`/`api_key`/`x-api-key`, `privatekey`, `accesskey`, `signature`, `credential`, `cardnumber`, `accountnumber`; or exactly `pin`, `cvv`, `cvc`, `cvv2`, `pan`, `jwt`, `session`, `sessionid`, `key`, `otp`, `otpcode` (case/punctuation-insensitive) | value → `[REDACTED]` |
+| Keys containing `authorization`, `cookie`, `password`/`passwd`/`passphrase`, `secret`, `token`, `apikey`/`api_key`/`x-api-key`, `privatekey`, `accesskey`, `signature`, `credential`, `cardnumber`, `accountnumber`, `phone`, `fullname`, `address`, `dateofbirth`, `birthdate`; or exactly `pin`, `cvv`, `cvc`, `cvv2`, `pan`, `jwt`, `session`, `sessionid`, `key`, `otp`, `otpcode`, `dob` (case/punctuation-insensitive) | value → `[REDACTED]` |
 | `Bearer …` / `Basic …` in text | `Bearer [REDACTED]` |
 | JWT-looking strings (`eyJ….….…`) | `[REDACTED]` |
 | `token=…`, `password: …`, `api_key=…`, `secret=…`, `signature=…`, `authorization=…` in text | value → `[REDACTED]` |
@@ -85,6 +85,11 @@ leading `+` allowed; covers VN phones `0xx…`/`+84…`/`84…`, 10-digit accoun
 Prisma `cuid()` ids, UUIDs, and long letter+digit tokens. It is lossy on purpose: a 6+ digit amount written
 without separators is masked too.
 
+`HttpError` `details` returned to clients go through `redactDetails()`: the structure is kept (objects, arrays,
+numbers, booleans), every string is passed through `redactStrict()`, values under sensitive keys become
+`[REDACTED]`, functions are dropped and cycles become `[Circular]`. The only exception is an `id` field holding a
+server-generated, type-prefixed id (`cauth_<uuid>`), which the client needs to follow up.
+
 ## Trace context
 
 * Incoming `traceparent` is validated per W3C Trace Context (lowercase hex, version ≠ `ff`, non-zero ids,
@@ -104,8 +109,10 @@ await fetch(amlUrl, { method: "POST", headers: outgoingHeaders({ "Content-Type":
 ```
 
 Returns `{ ...extra, traceparent, "x-request-id" }` inside a request (works across `await`s via
-`AsyncLocalStorage`) and just `{ ...extra }` outside one. Intended for the AML service, merchant webhooks and the
-ISO 8583 simulator. The outbound `traceparent` uses the server span as parent (no separate client span yet).
+`AsyncLocalStorage`) and just `{ ...extra }` outside one. Used by the AML ingest (`outbox/aml.js`), merchant
+webhooks (`outbox/webhooks.js`, through `httpsPost`) and the ISO 8583 simulator client (`cards/issuerClient.js`).
+The outbox dispatcher runs inside the internal dispatch request, so its deliveries join that request's trace; a
+call made outside any request simply sends no trace headers. The outbound `traceparent` uses the server span as parent (no separate client span yet).
 
 ## Metrics (`GET /api/metrics`)
 

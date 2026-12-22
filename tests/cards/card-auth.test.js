@@ -26,6 +26,7 @@ const {
   hashIdempotencyKey,
   txIdFor,
   DECLINE_MESSAGES,
+  REVERSAL_PENDING_MESSAGE,
   MIN_RECOVERY_AGE_MS
 } = require("../../neoviet360-backend/src/cards/cardAuth.service");
 
@@ -890,6 +891,31 @@ describe("card authorization hardening", () => {
       const s = await sweep();
       assert.equal(s.pending, 1);
       assert.equal((await authRow(row.id)).status, "REVERSAL_PENDING");
+    });
+
+    it("REVERSAL_PENDING answers carry the fixed message, whatever the cause; once REVERSED the replay says so", async () => {
+      // Cause 1: authorization timeout, reversal never confirmed.
+      sim.handler = async (p) => (p === "/authorize" ? { hang: true } : { status: 500, json: {} });
+      const key = crypto.randomUUID();
+      const body = { pan: PAN_VISA, expiry: "2912", amount_vnd: 4650 };
+      const first = await authorize(body, { key });
+      assert.equal(first.body.status, "REVERSAL_PENDING");
+      assert.equal(first.body.message, REVERSAL_PENDING_MESSAGE);
+      assert.doesNotMatch(first.body.message, /đã được hoàn/); // never claims a refund that is not confirmed
+      const replay = await authorize(body, { key });
+      assert.equal(replay.body.message, REVERSAL_PENDING_MESSAGE);
+      // Still unconfirmed after a sweep: the same fixed text.
+      sim.handler = async (p) => (p === "/status" ? statusAnswer("held", "00", 4650) : revIso("12"));
+      assert.equal((await sweep()).pending, 1);
+      assert.equal((await authorize(body, { key })).body.message, REVERSAL_PENDING_MESSAGE);
+      // Settled: status code kept (504), message no longer says "not confirmed".
+      sim.handler = async (p) => (p === "/status" ? statusAnswer("held", "00", 4650) : revIso("00"));
+      assert.equal((await sweep()).reversed, 1);
+      const settled = await authorize(body, { key });
+      assert.equal(settled.httpStatus, 504);
+      assert.equal(settled.body.status, "REVERSED");
+      assert.notEqual(settled.body.message, REVERSAL_PENDING_MESSAGE);
+      assert.match(settled.body.message, /hoàn \(reversal\)/);
     });
 
     it("status call failing or a mismatching amount leaves the row untouched", async () => {
@@ -2036,5 +2062,38 @@ describe("PAN hygiene", () => {
       assert.ok(!resp.includes(pan), `PAN found in responses`);
     }
     assert.ok(logs.includes("411111******1111"), "logs should carry the masked PAN");
+  });
+});
+
+describe("follow-up: /status `detail` is never logged as free text", () => {
+  async function statusWith(detail) {
+    const lines = [];
+    const log = { info: (m, meta) => lines.push(JSON.stringify({ m, meta })), warn: (m, meta) => lines.push(JSON.stringify({ m, meta })) };
+    const client = createIssuerClient({
+      config: { enabled: true, baseUrl: "http://sim.local", timeoutMs: 500, reversalAttempts: 1, reversalBackoffMs: 0, authRetriesOn91: 0, terminalId: "NV000001", merchantId: "NEOVIET360" },
+      fetchImpl: async () => new Response(JSON.stringify({ rrn: "R1", stan: "000001", state: "unknown", detail }), { status: 200 }),
+      logger: log
+    });
+    const out = await client.status({ rrn: "R1", stan: "000001" });
+    return { out, text: lines.join("\n") };
+  }
+
+  it("free text (PAN, customer name) becomes 'other' in the result and the logs", async () => {
+    const { out, text } = await statusWith("card 4111111111111111 of Nguyen Van A was seen");
+    assert.equal(out.outcome, "RESPONSE");
+    assert.equal(out.detail, "other");
+    assert.ok(!text.includes("4111111111111111"), text);
+    assert.ok(!text.includes("Nguyen"), text);
+    assert.match(text, /"detail":"other"/);
+  });
+
+  it("documented values pass through; absent stays null", async () => {
+    for (const d of ["stan_mismatch", "reversal_received_first"]) {
+      const { out, text } = await statusWith(d);
+      assert.equal(out.detail, d);
+      assert.match(text, new RegExp(`"detail":"${d}"`));
+    }
+    assert.equal((await statusWith(undefined)).out.detail, null);
+    assert.equal((await statusWith(42)).out.detail, "other");
   });
 });

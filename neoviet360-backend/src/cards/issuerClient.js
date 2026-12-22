@@ -9,6 +9,7 @@
 // with the request, never kept).
 
 const crypto = require("crypto");
+const { outgoingHeaders } = require("../observability/context");
 
 const DEFAULTS = Object.freeze({
   timeoutMs: 5000,
@@ -95,6 +96,10 @@ const MIN_CALL_MS = 25;
 const CURRENCY_VND = "704";
 
 const STATUS_STATES = new Set(["held", "reversed", "declined", "unknown"]);
+// `detail` of a /status answer (iso8583-sim gateway: only set for "unknown"). Free text from the network is
+// never logged or passed on: anything outside this list becomes "other".
+const STATUS_DETAILS = new Set(["reversal_received_first", "stan_mismatch"]);
+const statusDetail = (v) => (v == null || v === "" ? null : STATUS_DETAILS.has(v) ? v : "other");
 
 // The simulator's pre-processing refusal (iso8583-sim/internal/gateway errorBody):
 // HTTP 400/413 with exactly {"error": "<string>"}. Only this shape proves the issuer
@@ -170,7 +175,7 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
     try {
       const res = await doFetch(`${cfg.baseUrl}${path}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        headers: outgoingHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
         body: JSON.stringify(payload),
         signal: controller.signal
       });
@@ -370,7 +375,7 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
     const out = {
       outcome: "RESPONSE",
       state: json.state,
-      detail: typeof json.detail === "string" ? json.detail : null,
+      detail: statusDetail(json.detail),
       responseCode: rc,
       amountMinor,
       currency

@@ -1,6 +1,6 @@
 const { HttpError } = require("../utils/httpError");
 const { logger } = require("../observability/logger");
-const { redactStrict } = require("../observability/redact");
+const { redactStrict, redactDetails } = require("../observability/redact");
 const { routeTemplate } = require("../observability/middleware");
 
 const MALFORMED_JSON_MESSAGE = "Malformed JSON request body";
@@ -176,7 +176,8 @@ function buildResponse(err, parseError) {
       body: {
         message: redactStrict(err.message),
         ...(err.code ? { code: err.code } : {}),
-        details: err.details
+        // details can interpolate client input (validation messages, ids): strings are strictly redacted.
+        details: redactDetails(err.details)
       }
     };
   }

@@ -16,6 +16,7 @@ const dns = require("node:dns").promises;
 const https = require("node:https");
 const net = require("node:net");
 const outbox = require("./outbox");
+const { outgoingHeaders } = require("../observability/context");
 
 const TOPIC = "merchant.webhook";
 const EVENT_TYPES = Object.freeze({
@@ -436,12 +437,13 @@ function makeWebhookHandler({
         const body = JSON.stringify(e.payload.event);
         const ts = Math.floor(now() / 1000);
         const resp = await transport(url, {
-          headers: {
+          // traceparent / x-request-id let the merchant correlate the delivery with our trace.
+          headers: outgoingHeaders({
             "Content-Type": "application/json",
             "User-Agent": "NeoViet360-Webhooks/1.0",
             "X-NeoViet-Event-Id": e.payload.event.id,
             "X-NeoViet-Signature": sign(endpoint.secret, ts, body),
-          },
+          }),
           body,
           timeoutMs: Math.min(timeoutMs, left),
           lookup: safeLookup,

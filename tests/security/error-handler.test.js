@@ -131,3 +131,48 @@ describe("errorHandler — Prisma Error Classification & Production Sanitization
     }
   });
 });
+
+describe("errorHandler — HttpError details are strictly redacted for clients", () => {
+  const { HttpError } = require("../../neoviet360-backend/src/utils/httpError");
+
+  it("redacts every string in details recursively and keeps the structure", () => {
+    const err = new HttpError(400, "Invalid request payload", [
+      { path: "toAccountNumber", code: "custom", message: "Account 0912345678 not found for acc-abc123" },
+      { path: "email", code: "invalid", message: "bad value nguyen.van.a@example.com", nested: { list: ["4111 1111 1111 1111", 3, true, null] } }
+    ]);
+    const { statusCode, body } = invokeErrorHandler(err);
+    assert.equal(statusCode, 400);
+    assert.ok(Array.isArray(body.details));
+    assert.equal(body.details.length, 2);
+    assert.equal(body.details[0].path, "toAccountNumber");
+    assert.equal(body.details[0].code, "custom");
+    const text = JSON.stringify(body.details);
+    for (const leaked of ["0912345678", "acc-abc123", "nguyen.van.a@", "4111 1111 1111 1111"]) {
+      assert.ok(!text.includes(leaked), `details leaked ${leaked}: ${text}`);
+    }
+    assert.match(body.details[0].message, /\[REDACTED\]/);
+    assert.deepEqual(body.details[1].nested.list.slice(1), [3, true, null]);
+  });
+
+  it("replaces values under sensitive keys and drops functions; cycles do not throw", () => {
+    const details = { code: "X", password: "hunter2", token: "abc", fn() {} };
+    details.self = details;
+    const { body } = invokeErrorHandler(new HttpError(422, "nope", details));
+    assert.equal(body.details.code, "X");
+    assert.equal(body.details.password, "[REDACTED]");
+    assert.equal(body.details.token, "[REDACTED]");
+    assert.equal("fn" in body.details, false);
+    assert.equal(body.details.self, "[Circular]");
+  });
+
+  it("keeps machine codes and server-generated prefixed ids the client needs; no details stays absent", () => {
+    const id = "cauth_123e4567-e89b-42d3-a456-426614174000";
+    const { body } = invokeErrorHandler(new HttpError(503, "outcome unknown", { code: "CARD_AUTH_OUTCOME_UNKNOWN", id }));
+    assert.deepEqual(body.details, { code: "CARD_AUTH_OUTCOME_UNKNOWN", id });
+    // A bare UUID or client-looking id under `id` is still redacted.
+    const other = invokeErrorHandler(new HttpError(404, "x", { id: "123e4567-e89b-42d3-a456-426614174000" }));
+    assert.equal(other.body.details.id, "[REDACTED]");
+    const none = invokeErrorHandler(new HttpError(400, "plain"));
+    assert.equal(JSON.parse(JSON.stringify(none.body)).details, undefined);
+  });
+});

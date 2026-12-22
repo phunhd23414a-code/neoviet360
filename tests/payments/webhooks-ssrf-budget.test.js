@@ -154,6 +154,29 @@ test('redirects are not followed, slow endpoints time out, big bodies are cut of
   assert.equal(big.status, 200);
 });
 
+test('the response body cap is enforced on bytes actually read, not only on the status', async () => {
+  const lookup = wh.makeSafeLookup({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], isAllowed: loopbackOnly });
+  // Count every byte the response stream hands to the transport (the server offers 64 MiB).
+  let bytesRead = 0;
+  let ended = false;
+  const countingRequest = (opts, cb) => http.request(opts, (res) => {
+    res.on('data', (c) => { bytesRead += c.length; });
+    res.on('end', () => { ended = true; });
+    cb(res);
+  });
+  for (const cap of [1, 32 * 1024, 64 * 1024]) {
+    bytesRead = 0;
+    ended = false;
+    const res = await post('/huge', lookup, { maxResponseBytes: cap, requestFn: countingRequest });
+    assert.equal(res.status, 200);
+    await new Promise((r) => setTimeout(r, 50)); // anything still buffered would show up here
+    assert.ok(bytesRead > cap, `cap ${cap}: read ${bytesRead} bytes, the cap must have been crossed to stop`);
+    // At most one socket read past the cap (a read is <= 64 KiB), far below the 64 MiB offered.
+    assert.ok(bytesRead <= cap + 64 * 1024, `cap ${cap}: read ${bytesRead} bytes`);
+    assert.equal(ended, false, 'the body was cut off, never read to the end');
+  }
+});
+
 test('without a lookup the transport refuses to run', async () => {
   await assert.rejects(wh.httpsPost('https://shop.example.com/h', {}), /lookup/);
 });

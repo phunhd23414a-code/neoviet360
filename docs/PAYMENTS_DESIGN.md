@@ -98,5 +98,6 @@ Status as of 2026-12-22 (`main` at `191a20d`). The platform work is described in
   simulator ([§7](PLATFORM.md#7-card-authorization)).
 - **Still open:** refund tracking (structured refund ledger entries against `OVERPAYMENT_LIABILITY`) and
   multiple receiving bank accounts per merchant.
-- **Known gap:** an `EXPIRED` intent can still be paid by a late bank event, so a merchant may receive
-  `payment_intent.expired` and later `payment_intent.paid` ([PLATFORM.md §10](PLATFORM.md#10-known-limits)).
+- **By design:** a transfer made before `expiresAt` whose notification arrives after the sweep still pays the
+  intent (the late-payment rule above), so a merchant may receive `payment_intent.expired` and then
+  `payment_intent.paid`; `paid` is final ([PLATFORM.md §10](PLATFORM.md#10-known-limits)).

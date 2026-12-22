@@ -9,6 +9,7 @@
  */
 const crypto = require("node:crypto");
 const outbox = require("./outbox");
+const { outgoingHeaders } = require("../observability/context");
 
 const TOPIC = "aml.transaction";
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -137,7 +138,8 @@ function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 8_000, bu
     try {
       resp = await fetchFn(`${apiUrl}/api/v1/transactions`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-API-Key": apiKey, "Idempotency-Key": idempotencyKey },
+        // traceparent / x-request-id join the AML ingest to the dispatcher request's trace ({} outside a request).
+        headers: outgoingHeaders({ "Content-Type": "application/json", "X-API-Key": apiKey, "Idempotency-Key": idempotencyKey }),
         body: JSON.stringify({ transactions: [e.payload.row] }),
         redirect: "manual", // a redirect is never an acknowledgement
         signal: controller.signal,
