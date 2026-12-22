@@ -1,4 +1,5 @@
 // neoviet360/payment/topup.js
+// Plain markup, not UI.*: tests/payments/findings-5-6.test.js runs this page without the rest of the app.
 const TopupPage = {
   _esc: (val) =>
     String(val ?? '')
@@ -18,31 +19,24 @@ const TopupPage = {
     );
   },
 
+  _icon: (name, className = '') => `<i data-lucide="${name}" class="nv-i ${className}"></i>`,
+
+  _head: (badge) => `
+    <header class="nv-page-head">
+      <div class="nv-page-title">${BackButton.render('payments')}<div><h1>Nạp tiền điện thoại</h1></div></div>
+      ${badge ? '<div class="nv-page-actions"><span data-simulation-badge class="nv-status" data-tone="note" title="Dữ liệu mô phỏng, không phải tiền thật">Mô phỏng</span></div>' : ''}
+    </header>`,
+
   render: (container) => {
     if (!TopupPage._isDemoSession()) {
       container.innerHTML = `
-        <div class="max-w-3xl mx-auto w-full pt-4 animate__animated animate__fadeIn">
-          <div class="flex items-center gap-3 mb-8">
-            ${BackButton.render()}
-            <h2 class="text-xl font-bold text-white tracking-wide">Nạp Tiền Điện Thoại</h2>
-          </div>
-
-          <div id="topup-unavailable-notice" class="layer-primary rounded-3xl p-8 text-center space-y-5 border border-status-warning/30">
-            <div class="w-16 h-16 rounded-2xl bg-status-warning/15 border border-status-warning/40 flex items-center justify-center mx-auto text-status-warning">
-              <i data-lucide="qr-code" class="w-8 h-8"></i>
-            </div>
-            <h3 class="text-xl font-bold text-white">Nạp tiền điện thoại chưa hỗ trợ giao dịch thật</h3>
-            <p class="text-[14px] text-ai-muted leading-relaxed max-w-xl mx-auto">
-              Tính năng nạp tiền điện thoại hiện chưa hỗ trợ thanh toán thật cho tài khoản Live.
-              Để thu và đối soát giao dịch thật qua chuyển khoản ngân hàng, vui lòng sử dụng trang
-              <b class="text-white">Thu tiền VietQR</b>.
-            </p>
-            <div class="pt-2">
-              <button type="button" id="btn-goto-collect-topup" onclick="router.navigate('collect')"
-                      class="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-status-highlight text-black font-bold text-sm hover:opacity-90 transition-all">
-                <i data-lucide="store" class="w-4 h-4"></i> Đi tới trang Thu tiền VietQR →
-              </button>
-            </div>
+        <div class="nv nv-page">
+          ${TopupPage._head(false)}
+          <div class="nv-blank" id="topup-unavailable-notice">
+            <span class="nv-ring">${TopupPage._icon('info')}</span>
+            <b>Nạp tiền điện thoại chưa hỗ trợ giao dịch thật</b>
+            <p>Phần này mới chỉ chạy trong bản Demo. Nếu cần nhận tiền qua ngân hàng, bạn dùng trang Thu tiền VietQR.</p>
+            <button type="button" id="btn-goto-collect-topup" class="nv-btn nv-btn-main" onclick="router.navigate('collect')">${TopupPage._icon('store')}<span>Mở trang Thu tiền VietQR</span></button>
           </div>
         </div>
       `;
@@ -51,84 +45,69 @@ const TopupPage = {
     }
 
     container.innerHTML = `
-      <div class="max-w-3xl mx-auto w-full pt-4 animate__animated animate__fadeIn">
-        <div class="flex items-center justify-between gap-3 mb-6">
-          <div class="flex items-center gap-3">
-            ${BackButton.render()}
-            <h2 class="text-xl font-bold text-white tracking-wide">Nạp Tiền Điện Thoại</h2>
+      <div class="nv nv-page nv-page-narrow">
+        ${TopupPage._head(true)}
+        <form id="topup-form" class="nv-form">
+          <div class="nv-f">
+            <label for="topup-phone-input">Số điện thoại</label>
+            <div class="nv-input-box"><input type="tel" inputmode="tel" id="topup-phone-input" value="${TopupPage._esc(auth.getUser()?.phone || '')}" required maxlength="32" autocomplete="tel" aria-describedby="topup-phone-input-error"></div>
+            <p class="nv-f-error" id="topup-phone-input-error" role="alert" hidden></p>
           </div>
-          <span data-simulation-badge class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-status-warning/15 text-status-warning border border-status-warning/40">Mô phỏng</span>
-        </div>
-
-        <p class="text-[12px] text-status-warning/90 mb-6">
-          Màn hình mô phỏng (phiên Demo): giao dịch nạp tiền chỉ dùng thử nghiệm, không trừ tiền tài khoản thật.
-        </p>
-
-        <div class="layer-primary rounded-3xl p-8">
-          <form id="topup-form" class="space-y-6">
-            <div>
-              <label class="block text-[12px] font-mono text-ai-muted mb-2 uppercase tracking-widest">Số điện thoại</label>
-              <div class="relative">
-                <i data-lucide="smartphone" class="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-ai-muted"></i>
-                <input type="text" id="topup-phone-input" value="${TopupPage._esc(auth.getUser()?.phone || '')}" placeholder="Nhập số điện thoại" required
-                       class="w-full bg-ai-surface border border-white/10 rounded-xl pl-12 pr-4 py-4 text-white font-mono placeholder-ai-muted/30 outline-none focus:border-status-highlight/50 transition-colors">
-              </div>
+          <div>
+            <span class="nv-label" id="topup-label">Mệnh giá</span>
+            <div class="pay-choices" id="topup-options" role="group" aria-labelledby="topup-label">
+              ${[50, 100, 200, 300, 500].map((val, idx) => `<button type="button" class="topup-item pay-choice ${idx === 1 ? 'active' : ''}" data-amount="${val}" aria-pressed="${idx === 1}">${val}.000 ₫</button>`).join('')}
             </div>
-
-            <div>
-              <label class="block text-[12px] font-mono text-ai-muted mb-2 uppercase tracking-widest">Mệnh giá</label>
-              <div class="grid grid-cols-3 gap-4" id="topup-options">
-                ${[50, 100, 200, 300, 500].map((val, idx) => `
-                  <div class="topup-item layer-tertiary p-4 rounded-xl text-center cursor-pointer hover:border-status-highlight/50 transition-colors border ${idx === 1 ? 'border-status-highlight bg-status-highlight/10 active' : 'border-transparent'}" data-amount="${val}">
-                    <div class="text-white font-bold">${val}.000 ₫</div>
-                  </div>
-                `).join('')}
-              </div>
-            </div>
-
-            <button id="btn-submit-topup" type="button" class="w-full bg-status-highlight/20 hover:bg-status-highlight/30 text-status-highlight border border-status-highlight/50 py-4 rounded-xl font-bold tracking-wide transition-all shadow-[0_0_15px_rgba(0,245,255,0.1)] flex justify-center items-center gap-2 mt-4">
-              XÁC NHẬN NẠP TIỀN (MÔ PHỎNG)
-            </button>
-          </form>
-        </div>
+          </div>
+          <div id="topup-problem"></div>
+          <button id="btn-submit-topup" type="button" class="nv-btn nv-btn-main nv-btn-block"><span>Nạp 100.000 ₫</span></button>
+          <p class="nv-f-help">Đây là giao dịch mô phỏng để dùng thử, không trừ tiền trong tài khoản thật.</p>
+        </form>
       </div>
     `;
     if (window.lucide) lucide.createIcons();
     TopupPage.bindEvents();
   },
 
-  bindEvents: () => {
-    const options = document.querySelectorAll('.topup-item');
-    options.forEach(opt => {
-      opt.addEventListener('click', (e) => {
-        options.forEach(o => {
-          o.classList.remove('border-status-highlight', 'bg-status-highlight/10', 'active');
-          o.classList.add('border-transparent');
-        });
-        const current = e.currentTarget;
-        current.classList.remove('border-transparent');
-        current.classList.add('border-status-highlight', 'bg-status-highlight/10', 'active');
-      });
-    });
+  _phoneError: (message) => {
+    const line = document.getElementById('topup-phone-input-error');
+    if (!line) return;
+    line.textContent = message;
+    line.hidden = !message;
+  },
 
-    const form = document.getElementById('topup-form');
+  bindEvents: () => {
     const btnSubmit = document.getElementById('btn-submit-topup');
     if (!btnSubmit) return;
+    const chosen = () => document.querySelector('.topup-item.active')?.getAttribute('data-amount') || '100';
+    const label = () => `<span>Nạp ${chosen()}.000 ₫</span>`;
+
+    const options = document.querySelectorAll('.topup-item');
+    options.forEach((opt) => opt.addEventListener('click', () => {
+      options.forEach((o) => {
+        o.classList.toggle('active', o === opt);
+        o.setAttribute('aria-pressed', String(o === opt));
+      });
+      btnSubmit.innerHTML = label();
+    }));
+
+    const phoneInput = document.getElementById('topup-phone-input');
+    phoneInput?.addEventListener('input', () => TopupPage._phoneError(''));
 
     const handleSubmit = async () => {
-      const phoneInput = document.getElementById('topup-phone-input');
+      if (btnSubmit.disabled) return;
       const phoneNumber = String(phoneInput?.value || '').trim();
       if (!phoneNumber) {
-        if (window.Toast) Toast.error('Vui lòng nhập số điện thoại cần nạp.');
+        TopupPage._phoneError('Nhập số điện thoại cần nạp.');
         phoneInput?.focus();
         return;
       }
 
-      const activeOpt = document.querySelector('.topup-item.active');
-      const amount = activeOpt ? activeOpt.getAttribute('data-amount') : '100';
-
+      const amount = chosen();
+      const problem = document.getElementById('topup-problem');
+      if (problem) problem.innerHTML = '';
       btnSubmit.disabled = true;
-      btnSubmit.innerHTML = '<i data-lucide="loader-2" class="w-5 h-5 animate-spin"></i> ĐANG XỬ LÝ...';
+      btnSubmit.innerHTML = `${TopupPage._icon('loader', 'nv-spin')}<span>Đang nạp…</span>`;
       if (window.lucide) lucide.createIcons();
 
       try {
@@ -148,50 +127,28 @@ const TopupPage = {
           provider: 'mobile'
         });
 
-        Modal.open(`
-          <div class="p-6 text-center border-b border-white/5 relative">
-            <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">
-              <i data-lucide="x" class="w-5 h-5"></i>
-            </button>
-            <div class="w-16 h-16 rounded-full bg-status-success/20 border border-status-success/30 flex items-center justify-center mx-auto mb-4">
-              <i data-lucide="check" class="w-8 h-8 text-status-success"></i>
-            </div>
-            <h3 class="text-white text-lg font-bold mb-1">Nạp Tiền Thành Công (Mô Phỏng)</h3>
-            <p class="text-[14px] text-ai-muted">Đã ghi nhận nạp mô phỏng ${amount}.000 ₫ vào số điện thoại ${TopupPage._esc(phoneNumber)}.</p>
+        Modal.open(`<div class="nv nv-dialog">
+          <div class="nv-dialog-head"><h2>Đã nạp tiền (mô phỏng)</h2>
+            <button type="button" class="nv-tool" data-do="close" aria-label="Đóng">${TopupPage._icon('x')}</button></div>
+          <div class="nv-dialog-body">
+            <span class="nv-amount nv-amount-md">${amount}.000 ₫</span>
+            <dl class="nv-facts"><div><dt>Số điện thoại</dt><dd>${TopupPage._esc(phoneNumber)}</dd></div></dl>
+            <p class="nv-muted">Đã ghi nhận nạp mô phỏng, không có tiền thật bị trừ.</p>
           </div>
-          <div class="p-6 bg-white/5">
-            <button onclick="Modal.close(); router.navigate('dashboard');" class="w-full bg-white/10 hover:bg-white/20 text-white py-3 rounded-xl font-bold transition-all">
-              VỀ TRANG CHỦ
-            </button>
+          <div class="nv-dialog-foot">
+            <button type="button" class="nv-btn" data-do="close"><span>Đóng</span></button>
+            <button type="button" class="nv-btn nv-btn-main" onclick="Modal.close(); router.navigate('dashboard');"><span>Về trang chủ</span></button>
           </div>
-        `);
-        if (window.lucide) lucide.createIcons();
+        </div>`);
       } catch (error) {
-        Modal.open(`
-          <div class="p-6 text-center border-b border-white/5 relative">
-            <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">
-              <i data-lucide="x" class="w-5 h-5"></i>
-            </button>
-            <div class="w-16 h-16 rounded-full bg-status-error/20 border border-status-error/30 flex items-center justify-center mx-auto mb-4">
-              <i data-lucide="alert-circle" class="w-8 h-8 text-status-error"></i>
-            </div>
-            <h3 class="text-white text-lg font-bold mb-1">Nạp Tiền Thất Bại</h3>
-            <p class="text-[14px] text-ai-muted">${TopupPage._esc(error.message || 'Không thể thực hiện nạp tiền lúc này.')}</p>
-          </div>
-          <div class="p-6 bg-white/5">
-            <button onclick="Modal.close()" class="w-full bg-white/10 hover:bg-white/20 text-white py-3 rounded-xl font-bold transition-all">
-              ĐÃ HIỂU
-            </button>
-          </div>
-        `);
-        if (window.lucide) lucide.createIcons();
+        if (problem) problem.innerHTML = UI.notice(UI.errorText(error, 'Không thể thực hiện nạp tiền lúc này.'), { tone: 'bad', title: 'Chưa nạp được' });
       } finally {
         btnSubmit.disabled = false;
-        btnSubmit.innerHTML = 'XÁC NHẬN NẠP TIỀN (MÔ PHỎNG)';
+        btnSubmit.innerHTML = label();
       }
     };
 
-    form?.addEventListener('submit', (e) => {
+    document.getElementById('topup-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       handleSubmit();
     });
