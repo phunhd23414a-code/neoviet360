@@ -36,9 +36,9 @@ const FxExchangePage = {
     show(`<div class="nv-split max-[999px]:gap-0">
       <form id="fx-form" class="nv-form content-start" novalidate>
         ${UI.field({
-          id: 'fx-send-amount', label: 'Số tiền đổi', type: 'number', value: '1000000', money: true, suffix: '<b aria-hidden="true">₫</b>',
+          id: 'fx-send-amount', label: 'Số tiền đổi', value: '1000000', money: true,
           help: account ? `Trừ từ ${account.name || 'tài khoản'}, còn ${UI.money(account.balance, account.currency)}` : 'Bạn chưa có tài khoản để đổi tiền',
-          attrs: 'min="1" inputmode="numeric" oninput="FxExchangePage.calculate()"'
+          attrs: 'oninput="FxExchangePage.calculate()"'
         })}
         ${UI.field({
           id: 'fx-target-currency', label: 'Đổi sang', type: 'select', value: currencies[0],
@@ -85,7 +85,7 @@ const FxExchangePage = {
 
   /** What the form says right now. */
   quote: () => {
-    const amountVND = parseFloat(document.getElementById('fx-send-amount').value) || 0;
+    const amountVND = MoneyInput.read(document.getElementById('fx-send-amount'));
     const currency = document.getElementById('fx-target-currency').value;
     const rate = FxExchangePage.currentRates[currency];
     const fee = amountVND * FxExchangePage.FEE;

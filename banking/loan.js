@@ -16,7 +16,7 @@ const LoanPage = {
         ${UI.section({
           title: 'Khoản vay',
           body: `<form id="loan-form" class="nv-form max-w-[620px]" novalidate>
-            ${UI.field({ id: 'loan-amount', label: 'Số tiền muốn vay', type: 'number', money: true, placeholder: '0', suffix: '<span>₫</span>', help: LoanPage._range(), required: true, attrs: 'min="3000000" max="500000000" inputmode="numeric"' })}
+            ${UI.field({ id: 'loan-amount', label: 'Số tiền muốn vay', money: true, help: LoanPage._range(), required: true })}
             ${UI.field({ id: 'loan-term', label: 'Thời hạn vay', type: 'select', value: '12', options: [['3', '3 tháng (mua trước trả sau, lãi 0%)'], ['6', '6 tháng'], ['12', '12 tháng'], ['24', '24 tháng'], ['36', '36 tháng']] })}
           </form>`
         })}
@@ -53,12 +53,11 @@ const LoanPage = {
     };
 
     const calculateEMI = () => {
-      const P = Math.max(0, parseFloat(amountInput.value) || 0);
+      const P = MoneyInput.read(amountInput);
       const n = parseInt(termInput.value, 10);
       // Logic BNPL 0% lãi suất cho kỳ hạn 3 tháng
       const ratePerYear = n === 3 ? 0 : standardRatePerYear;
       document.getElementById('rate-result').textContent = ratePerYear === 0 ? '0% (mua trước trả sau)' : '9,9%/năm';
-      document.getElementById('loan-amount-help').textContent = P >= LoanPage.MIN && P <= LoanPage.MAX ? UI.money(P) : LoanPage._range();
 
       if (ratePerYear === 0) {
         show(P / n, P, P); // Chia đều không lãi
@@ -74,9 +73,9 @@ const LoanPage = {
 
     document.getElementById('loan-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const amount = Number(amountInput.value);
-      if (!Number.isInteger(amount) || amount < LoanPage.MIN || amount > LoanPage.MAX) {
-        UI.fieldError('loan-amount', `Nhập số tiền ${LoanPage._range().toLowerCase()}, không có phần lẻ.`);
+      const amount = MoneyInput.read(amountInput);
+      if (amount < LoanPage.MIN || amount > LoanPage.MAX) {
+        UI.fieldError('loan-amount', `Nhập số tiền ${LoanPage._range().toLowerCase()}.`);
         amountInput.focus();
         return;
       }

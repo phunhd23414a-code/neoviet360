@@ -221,7 +221,8 @@ const UI = {
   // ---- Forms ----
   /**
    * Label on top, help under it, error under that. type: any input type, 'textarea' or 'select' (options: [[value, label], ...]).
-   * money: big digits. icon: at the start. suffix: HTML at the end, such as ₫ or a show-password button.
+   * money: an amount in đồng, grouped while typing; read it with MoneyInput.read(input). icon: at the start.
+   * suffix: HTML at the end, such as a show-password button; money already ends with ₫.
    */
   field({ id, label, type = 'text', value = '', help = '', error = '', placeholder = '', required = false, options = [], money = false, icon = '', suffix = '', attrs = '' }) {
     const common = `id="${id}" ${required ? 'required' : ''} aria-describedby="${id}-help ${id}-error" ${error ? 'aria-invalid="true"' : ''} ${attrs}`;
@@ -231,11 +232,14 @@ const UI = {
     } else if (type === 'textarea') {
       control = `<textarea ${common} placeholder="${this.esc(placeholder)}">${this.esc(value)}</textarea>`;
     } else {
-      control = `<input type="${type}" class="${money ? 'nv-input-money' : ''}" value="${this.esc(value)}" placeholder="${this.esc(placeholder)}" ${common}>`;
+      const text = money ? MoneyInput.group(value) : value;
+      control = money
+        ? `<input type="text" inputmode="numeric" autocomplete="off" class="nv-input-money" data-money="${text}" value="${text}" placeholder="0" ${common}>${suffix}<span class="nv-input-unit" aria-hidden="true">₫</span>`
+        : `<input type="${type}" value="${this.esc(value)}" placeholder="${this.esc(placeholder)}" ${common}>`;
     }
     return `<div class="nv-f ${error ? 'nv-f-bad' : ''}">
       <label for="${id}">${this.esc(label)}</label>
-      <div class="nv-input-box">${icon ? this.icon(icon) : ''}${control}${suffix}</div>
+      <div class="nv-input-box">${icon ? this.icon(icon) : ''}${control}${money ? '' : suffix}</div>
       <p class="nv-f-help" id="${id}-help" ${help ? '' : 'hidden'}>${this.esc(help)}</p>
       <p class="nv-f-error" id="${id}-error" role="alert" ${error ? '' : 'hidden'}>${this.esc(error)}</p>
     </div>`;

@@ -51,11 +51,7 @@
 .pay-tabs { margin-bottom: 20px; }
 .pay-after { margin-top: var(--nv-gap); }
 .pay-form { max-width: 560px; }
-.pay-form .nv-input-box input[type="number"] { appearance: textfield; }
-.pay-form .nv-input-box input::-webkit-inner-spin-button { display: none; }
-.pay-form .nv-input-money { min-width: 0; }
 .nv .pay-zeros { flex: none; min-width: 64px; min-height: 44px; margin-right: -6px; padding: 0 12px; border-radius: var(--nv-r-tag); background: var(--nv-ring); color: var(--nv-green-ink); font-size: 18px; font-weight: 700; text-align: center; }
-.pay-read { margin-top: 6px; min-height: 1.5em; font-weight: 650; color: var(--nv-green-ink); }
 .pay-more summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; color: var(--nv-green-ink); cursor: pointer; }
 .pay-more summary .nv-i { margin-left: 6px; transition: transform 160ms; }
 .pay-more[open] summary .nv-i { transform: rotate(180deg); }

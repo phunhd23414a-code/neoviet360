@@ -62,7 +62,7 @@ const TransferPage = {
             ${UI.field({ id: 'tf-target', label: 'Số tài khoản hoặc số thẻ người nhận', placeholder: 'Nhập số tài khoản hoặc tên người dùng', required: true, attrs: 'maxlength="64" autocomplete="off"' })}
             <p id="tf-target-name" class="hidden mt-2 font-semibold text-status-success" role="status"></p>
           </div>
-          ${UI.field({ id: 'tf-amount', label: 'Số tiền', type: 'number', money: true, placeholder: '0', suffix: '<span>₫</span>', help: `Tối thiểu ${UI.money(TransferPage.MIN)}`, required: true, attrs: 'min="1000" inputmode="numeric"' })}
+          ${UI.field({ id: 'tf-amount', label: 'Số tiền', money: true, help: `Tối thiểu ${UI.money(TransferPage.MIN)}`, required: true })}
           ${UI.field({ id: 'tf-source', label: 'Từ tài khoản', type: 'select' })}
           ${UI.field({ id: 'tf-note', label: 'Nội dung chuyển khoản', value: `${currentUser?.fullName || 'Khach hang'} chuyen tien`, required: true, attrs: 'maxlength="500"' })}
           ${UI.button('Tiếp tục', { kind: 'main', type: 'submit', block: true })}
@@ -202,28 +202,22 @@ const TransferPage = {
       people.forEach((b) => b.setAttribute('aria-pressed', 'false'));
       UI.fieldError('tf-target');
     });
-    // The typed number has no separators, so the line under it says the amount again.
-    amountInput.addEventListener('input', () => {
-      const amount = parseFloat(amountInput.value) || 0;
-      byId('tf-amount-help').textContent = amount >= TransferPage.MIN ? UI.money(amount) : `Tối thiểu ${UI.money(TransferPage.MIN)}`;
-      UI.fieldError('tf-amount');
-    });
+    amountInput.addEventListener('input', () => UI.fieldError('tf-amount'));
     byId('tf-note').addEventListener('input', () => UI.fieldError('tf-note'));
 
     byId('transfer-form').addEventListener('submit', (e) => {
       e.preventDefault();
 
       const sourceId = source.value;
-      const amount = parseFloat(amountInput.value);
+      const amount = MoneyInput.read(amountInput);
       const targetStr = target.value.trim();
       const note = byId('tf-note').value.trim();
       const sourceAcc = accounts.find(a => a.id === sourceId);
 
       const errors = [
         ['tf-target', targetStr ? '' : 'Nhập số tài khoản hoặc số thẻ người nhận.'],
-        ['tf-amount', !(amount >= TransferPage.MIN) ? `Nhập từ ${UI.money(TransferPage.MIN)} trở lên.`
-          : !Number.isInteger(amount) ? 'Nhập số tiền chẵn, không có phần lẻ.'
-            : sourceAcc && sourceAcc.balance < amount ? `Số dư không đủ. Tài khoản này còn ${UI.money(sourceAcc.balance)}.` : ''],
+        ['tf-amount', amount < TransferPage.MIN ? `Nhập từ ${UI.money(TransferPage.MIN)} trở lên.`
+          : sourceAcc && sourceAcc.balance < amount ? `Số dư không đủ. Tài khoản này còn ${UI.money(sourceAcc.balance)}.` : ''],
         ['tf-source', sourceAcc ? '' : 'Chưa tải được tài khoản nguồn. Bạn thử tải lại rồi chuyển tiền.'],
         ['tf-note', note ? '' : 'Nhập nội dung chuyển khoản.']
       ];

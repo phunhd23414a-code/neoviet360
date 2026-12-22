@@ -458,15 +458,10 @@ const CollectPage = {
         <section class="pay-form" aria-label="${intent ? 'Thu khoản tiếp theo' : 'Tạo mã thu tiền'}">
           <div class="nv-section-head"><h2>${intent ? 'Thu khoản tiếp theo' : 'Tạo mã thu tiền'}</h2></div>
           <form id="collect-charge-form" class="nv-form" novalidate>
-            <div class="nv-f">
-              <label for="charge-amount">Số tiền cần thu</label>
-              <div class="nv-input-box">
-                <input type="number" inputmode="numeric" id="charge-amount" class="nv-input-money" min="1000" step="1" required aria-describedby="charge-amount-read charge-amount-error">
-                <button type="button" class="pay-zeros" id="btn-charge-zeros" aria-label="Thêm ba số 0">000</button>
-              </div>
-              <p class="pay-read" id="charge-amount-read" aria-live="polite"></p>
-              <p class="nv-f-error" id="charge-amount-error" role="alert" hidden></p>
-            </div>
+            ${UI.field({
+              id: 'charge-amount', label: 'Số tiền cần thu', money: true, help: 'Tối thiểu 1.000 ₫', required: true,
+              suffix: '<button type="button" class="pay-zeros" id="btn-charge-zeros" aria-label="Thêm ba số 0">000</button>'
+            })}
             <details class="pay-more">
               <summary>Thêm mô tả, đổi thời hạn (15 phút)${CollectPage._icon('chevron-down')}</summary>
               <div>
@@ -516,25 +511,21 @@ const CollectPage = {
   _bindChargeForm() {
     const s = CollectPage._state;
     const amountInput = document.getElementById('charge-amount');
-    const showAmount = () => {
-      const value = Number(amountInput.value);
-      document.getElementById('charge-amount-read').textContent = value > 0 ? CollectPage._fmtVnd(value) : '';
-      UI.fieldError('charge-amount');
-    };
-    amountInput?.addEventListener('input', showAmount);
+    amountInput?.addEventListener('input', () => UI.fieldError('charge-amount'));
     document.getElementById('btn-charge-zeros')?.addEventListener('click', () => {
-      if (Number(amountInput.value) > 0 && amountInput.value.length < 10) amountInput.value += '000';
+      const amount = MoneyInput.read(amountInput);
+      if (amount > 0 && amount < 1e9) MoneyInput.set(amountInput, amount * 1000);
       amountInput.focus();
-      showAmount();
+      UI.fieldError('charge-amount');
     });
 
     document.getElementById('collect-charge-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const amount = Number(amountInput.value);
+      const amount = MoneyInput.read(amountInput);
       const description = document.getElementById('charge-desc').value.trim();
       const expiresInSeconds = Number(document.getElementById('charge-expiry').value);
-      const wrong = !Number.isInteger(amount) || amount < 1000
-        ? 'Nhập số tiền từ 1.000 ₫, không có số lẻ.'
+      const wrong = amount < 1000
+        ? 'Nhập từ 1.000 ₫ trở lên.'
         : amount > 999_999_999_999 ? 'Số tiền quá lớn.' : '';
       if (wrong) {
         UI.fieldError('charge-amount', wrong);

@@ -9,8 +9,6 @@
 .nv-stack { display: grid; gap: 18px; }
 .nv-stack > * { min-width: 0; }
 .nv-under { margin-top: var(--nv-gap); }
-.nv-f input[type="number"] { appearance: textfield; }
-.nv-f input[type="number"]::-webkit-inner-spin-button { display: none; } /* a scroll or a stray click must not change an amount */
 
 /* Saved recipients: one row that scrolls sideways on narrow screens */
 .nv-people { display: flex; gap: 4px; margin: 0 -3px; padding: 3px; overflow-x: auto; }

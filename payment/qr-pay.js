@@ -1,5 +1,7 @@
 // neoviet360/payment/qr-pay.js
 const QRPayPage = {
+  MIN: 1000,
+
   _link: () => `https://neoviet360.vn/pay/${auth.getUser()?.id || 'MERCHANT'}`,
 
   render: (container) => {
@@ -10,11 +12,7 @@ const QRPayPage = {
         <section class="pay-form" aria-label="Trả tiền theo mã QR">
           <div class="nv-section-head"><h2>Trả tiền theo mã QR</h2></div>
           <form id="qr-pay-form" class="nv-form" novalidate>
-            <div class="nv-f">
-              <label for="qr-amount-input">Số tiền</label>
-              <div class="nv-input-box"><input type="number" inputmode="numeric" id="qr-amount-input" class="nv-input-money" required min="1000" step="1" aria-describedby="qr-amount-input-error"><b>₫</b></div>
-              <p class="nv-f-error" id="qr-amount-input-error" role="alert" hidden></p>
-            </div>
+            ${UI.field({ id: 'qr-amount-input', label: 'Số tiền', money: true, help: `Tối thiểu ${UI.money(QRPayPage.MIN)}`, required: true })}
             ${UI.field({ id: 'qr-merchant-name', label: 'Người nhận', value: 'Cửa hàng VietQR', required: true, attrs: 'maxlength="160"' })}
             ${UI.field({ id: 'qr-data-input', label: 'Nội dung mã QR', value: QRPayPage._link(), required: true, help: 'Dán chuỗi VietQR hoặc mã đơn hàng', attrs: 'maxlength="1024"' })}
             <div id="qr-problem"></div>
@@ -42,12 +40,12 @@ const QRPayPage = {
 
     document.getElementById('qr-pay-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const amount = Number(amountInput.value);
+      const amount = MoneyInput.read(amountInput);
       const merchantName = document.getElementById('qr-merchant-name').value.trim();
       const qrData = document.getElementById('qr-data-input').value.trim();
 
       const errors = {
-        'qr-amount-input': !Number.isInteger(amount) || amount < 1000 ? 'Nhập số tiền từ 1.000 ₫, không có số lẻ.' : '',
+        'qr-amount-input': amount < QRPayPage.MIN ? `Nhập từ ${UI.money(QRPayPage.MIN)} trở lên.` : '',
         'qr-merchant-name': merchantName ? '' : 'Nhập tên người nhận.',
         'qr-data-input': qrData ? '' : 'Nhập nội dung mã QR.'
       };

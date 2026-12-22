@@ -1,5 +1,7 @@
 // neoviet360/payment/ewallet.js
 const EwalletPage = {
+  MIN: 10_000,
+
   render: (container) => {
     const accounts = state.accounts || [];
     const wallet = accounts.find((a) => String(a.type).toLowerCase() === 'wallet');
@@ -12,11 +14,7 @@ const EwalletPage = {
       </section>
       <section class="nv-section" aria-label="Nạp hoặc rút tiền">
         <form id="ewallet-form" class="nv-form" novalidate>
-          <div class="nv-f">
-            <label for="ewallet-amount-input">Số tiền muốn nạp hoặc rút</label>
-            <div class="nv-input-box"><input type="number" inputmode="numeric" id="ewallet-amount-input" class="nv-input-money" min="10000" step="1" aria-describedby="ewallet-amount-input-error"><b>₫</b></div>
-            <p class="nv-f-error" id="ewallet-amount-input-error" role="alert" hidden></p>
-          </div>
+          ${UI.field({ id: 'ewallet-amount-input', label: 'Số tiền muốn nạp hoặc rút', money: true, help: `Tối thiểu ${UI.money(EwalletPage.MIN)}`, required: true })}
           <div id="ewallet-problem"></div>
           <div class="nv-btns">
             ${UI.button('Rút tiền', { id: 'btn-ewallet-withdraw' })}
@@ -32,9 +30,9 @@ const EwalletPage = {
 
   _readAmount() {
     const input = document.getElementById('ewallet-amount-input');
-    const amount = Number(input?.value || 0);
-    const ok = Number.isSafeInteger(amount) && amount >= 10000;
-    UI.fieldError('ewallet-amount-input', ok ? '' : 'Nhập số tiền từ 10.000 ₫, không có số lẻ.');
+    const amount = MoneyInput.read(input);
+    const ok = amount >= EwalletPage.MIN;
+    UI.fieldError('ewallet-amount-input', ok ? '' : `Nhập từ ${UI.money(EwalletPage.MIN)} trở lên.`);
     if (ok) return amount;
     input?.focus();
     return null;

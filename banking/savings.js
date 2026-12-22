@@ -18,8 +18,8 @@ const SavingsPage = {
           id: 'savings-form-container',
           body: `<form id="savings-form" class="nv-form" novalidate>
             ${UI.field({ id: 'sv-goal-name', label: 'Tên mục tiêu', placeholder: 'Ví dụ: Mua máy tính, đi du lịch', required: true, attrs: 'maxlength="80" autocomplete="off"' })}
-            ${UI.field({ id: 'sv-target-amount', label: 'Số tiền cần đạt', type: 'number', money: true, placeholder: '0', suffix: '<span>₫</span>', help: SavingsPage._minimum(), required: true, attrs: 'min="1000000" inputmode="numeric"' })}
-            ${UI.field({ id: 'sv-initial-amount', label: 'Gửi lần đầu', type: 'number', money: true, placeholder: '0', suffix: '<span>₫</span>', help: SavingsPage._minimum(), required: true, attrs: 'min="1000000" inputmode="numeric"' })}
+            ${UI.field({ id: 'sv-target-amount', label: 'Số tiền cần đạt', money: true, help: SavingsPage._minimum(), required: true })}
+            ${UI.field({ id: 'sv-initial-amount', label: 'Gửi lần đầu', money: true, help: SavingsPage._minimum(), required: true })}
             ${UI.field({ id: 'sv-deadline', label: 'Ngày muốn đạt được', type: 'date', required: true })}
             <div role="group" aria-labelledby="sv-term-label">
               <span class="nv-label" id="sv-term-label">Kỳ hạn gửi</span>
@@ -86,16 +86,10 @@ const SavingsPage = {
 
     // Logic tính lãi suất real-time
     const calculate = () => {
-      const amount = parseFloat(inputInitial.value) || 0;
+      const amount = MoneyInput.read(inputInitial);
       const interest = interestOf(amount);
       document.getElementById('sv-interest').textContent = `+${UI.money(Math.round(interest))}`;
       document.getElementById('sv-total').textContent = UI.money(Math.round(amount + interest));
-    };
-
-    // The typed number has no separators, so the line under it says the amount again.
-    const spell = (input) => {
-      const amount = parseFloat(input.value) || 0;
-      document.getElementById(`${input.id}-help`).textContent = amount >= SavingsPage.MIN ? UI.money(amount) : SavingsPage._minimum();
     };
 
     document.getElementById('btn-new-goal').addEventListener('click', () => {
@@ -113,18 +107,13 @@ const SavingsPage = {
       calculate();
     }));
 
-    inputInitial.addEventListener('input', () => { calculate(); spell(inputInitial); });
-    inputTarget.addEventListener('input', () => spell(inputTarget));
+    inputInitial.addEventListener('input', calculate);
 
     const form = document.getElementById('savings-form');
     form.addEventListener('input', (e) => UI.fieldError(e.target.id));
 
     const errors = () => {
-      const amountError = (input) => {
-        const amount = Number(input.value);
-        if (!input.value || amount < SavingsPage.MIN) return `Nhập từ ${UI.money(SavingsPage.MIN)} trở lên.`;
-        return Number.isInteger(amount) ? '' : 'Nhập số tiền chẵn, không có phần lẻ.';
-      };
+      const amountError = (input) => (MoneyInput.read(input) < SavingsPage.MIN ? `Nhập từ ${UI.money(SavingsPage.MIN)} trở lên.` : '');
       return [
         ['sv-goal-name', document.getElementById('sv-goal-name').value.trim() ? '' : 'Nhập tên mục tiêu.'],
         ['sv-target-amount', amountError(inputTarget)],
@@ -149,8 +138,8 @@ const SavingsPage = {
       if (!form.isConnected) return; // đã rời trang trong lúc chờ
 
       const goalName = document.getElementById('sv-goal-name').value.trim();
-      const initialAmount = parseFloat(inputInitial.value) || 0;
-      const targetAmount = parseFloat(inputTarget.value) || 0;
+      const initialAmount = MoneyInput.read(inputInitial);
+      const targetAmount = MoneyInput.read(inputTarget);
       const deadline = document.getElementById('sv-deadline').value;
       const interest = interestOf(initialAmount);
       const total = Math.round(initialAmount + interest);
@@ -181,8 +170,6 @@ const SavingsPage = {
       SavingsPage.renderGoals();
       form.reset();
       calculate();
-      spell(inputInitial);
-      spell(inputTarget);
       ready();
 
       UI.dialog({

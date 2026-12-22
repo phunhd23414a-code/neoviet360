@@ -114,6 +114,7 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
 .nv-input-box ::placeholder { color: var(--nv-ink-2); opacity: 1; }
 .nv-input-box:has(select) .nv-i:last-child { position: absolute; right: 14px; pointer-events: none; }
 .nv-input-box select { appearance: none; padding-right: 28px; cursor: pointer; text-overflow: ellipsis; }
+.nv-input-unit { flex: none; font-size: 20px; font-weight: 700; color: var(--nv-ink-2); }
 .nv-input-box input.nv-input-money { height: 60px; font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 .nv-f-help { margin-top: 6px; font-size: var(--nv-t-small); color: var(--nv-ink-2); }
 .nv-f-error { display: flex; gap: 6px; margin-top: 6px; font-size: var(--nv-t-small); font-weight: 550; color: var(--nv-bad); }
