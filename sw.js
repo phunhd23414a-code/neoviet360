@@ -6,6 +6,7 @@ const ASSETS = [
   './styles/components.css',
   './styles/shell.css',
   './styles/pages/money.css',
+  './styles/pages/insights.css',
   './styles/legacy.css',
   './styles/tailwind.css',
   './config.js',
