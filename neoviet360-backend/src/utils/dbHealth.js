@@ -171,13 +171,14 @@ const shouldUseDemoFallback = async (req) => {
   return !health.available;
 };
 
+// Same balances as data/accounts.json, which the app shows in a demo session: the assistant must state the same total.
 const getDemoAccounts = (userId = DEMO_USER.id) => [
   {
     id: "acc-main-001",
     userId,
     type: "CHECKING",
     name: "Tài khoản chính NeoViet",
-    balance: 147500000,
+    balance: 45230000,
     currency: "VND",
     accountNumber: "190388886666",
     isDefault: true,
@@ -189,7 +190,7 @@ const getDemoAccounts = (userId = DEMO_USER.id) => [
     userId,
     type: "SAVINGS",
     name: "Tài khoản tiết kiệm thông minh",
-    balance: 52500000,
+    balance: 100000000,
     currency: "VND",
     accountNumber: "190399997777",
     isDefault: false,
@@ -201,9 +202,33 @@ const getDemoAccounts = (userId = DEMO_USER.id) => [
     userId,
     type: "WALLET",
     name: "Ví NeoViet VNPAY-E",
-    balance: 8450000,
+    balance: 2500000,
     currency: "VND",
     accountNumber: "NVW88881234",
+    isDefault: false,
+    createdAt: "2025-03-10T08:00:00.000Z",
+    updatedAt: "2026-06-01T08:00:00.000Z"
+  },
+  {
+    id: "acc-usd-001",
+    userId,
+    type: "CHECKING",
+    name: "Tài khoản USD",
+    balance: 2450.5,
+    currency: "USD",
+    accountNumber: "USD00001234",
+    isDefault: false,
+    createdAt: "2025-03-10T08:00:00.000Z",
+    updatedAt: "2026-06-01T08:00:00.000Z"
+  },
+  {
+    id: "acc-eur-001",
+    userId,
+    type: "CHECKING",
+    name: "Tài khoản EUR",
+    balance: 1200,
+    currency: "EUR",
+    accountNumber: "EUR00005678",
     isDefault: false,
     createdAt: "2025-03-10T08:00:00.000Z",
     updatedAt: "2026-06-01T08:00:00.000Z"
@@ -323,7 +348,7 @@ const getDemoBudgets = (userId = DEMO_USER.id) => {
       id: "budget-demo-001",
       userId,
       category: "FOOD",
-      limitAmount: 10000000,
+      limitAmount: 8000000,
       spent: 4250000,
       period: "MONTHLY",
       startDate: start,
@@ -359,7 +384,7 @@ const getDemoBudgets = (userId = DEMO_USER.id) => {
       id: "budget-demo-004",
       userId,
       category: "BILLS",
-      limitAmount: 4000000,
+      limitAmount: 2000000,
       spent: 1980000,
       period: "MONTHLY",
       startDate: start,
@@ -370,6 +395,7 @@ const getDemoBudgets = (userId = DEMO_USER.id) => {
   ];
 };
 
+// The goals live in the savings account, so together they never hold more than its balance.
 const getDemoSavings = (userId = DEMO_USER.id) => {
   const savingsAccount = getDemoAccounts(userId)[1];
   return [
@@ -379,7 +405,7 @@ const getDemoSavings = (userId = DEMO_USER.id) => {
       accountId: savingsAccount.id,
       name: "Quỹ mua nhà căn hộ",
       targetAmount: 500000000,
-      currentAmount: 175000000,
+      currentAmount: 55000000,
       deadline: "2027-12-31T00:00:00.000Z",
       createdAt: "2025-01-20T08:00:00.000Z",
       updatedAt: "2026-06-01T08:00:00.000Z",
@@ -391,7 +417,7 @@ const getDemoSavings = (userId = DEMO_USER.id) => {
       accountId: savingsAccount.id,
       name: "Du lịch Nhật Bản mùa thu",
       targetAmount: 80000000,
-      currentAmount: 52000000,
+      currentAmount: 20000000,
       deadline: "2026-10-15T00:00:00.000Z",
       createdAt: "2025-03-01T08:00:00.000Z",
       updatedAt: "2026-06-01T08:00:00.000Z",
@@ -403,7 +429,7 @@ const getDemoSavings = (userId = DEMO_USER.id) => {
       accountId: savingsAccount.id,
       name: "Quỹ dự phòng 6 tháng",
       targetAmount: 120000000,
-      currentAmount: 96000000,
+      currentAmount: 25000000,
       deadline: "2026-12-31T00:00:00.000Z",
       createdAt: "2025-01-15T08:00:00.000Z",
       updatedAt: "2026-06-01T08:00:00.000Z",
