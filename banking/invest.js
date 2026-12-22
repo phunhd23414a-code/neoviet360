@@ -54,7 +54,7 @@ const InvestPage = {
       </div>
     `);
 
-    if (!window.Chart) return; // the CDN script did not load; the table has the same numbers
+    if (!window.Chart) return; // the chart script did not load; the table has the same numbers
     InvestPage._chart?.destroy();
     InvestPage._chart = new Chart(document.getElementById('investCanvas'), {
       type: 'line',
