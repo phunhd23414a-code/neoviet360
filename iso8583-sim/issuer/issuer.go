@@ -349,7 +349,9 @@ func (is *Issuer) decide(req *iso8583.Message) (string, int64, *cardState) {
 	return RCApproved, amount, card
 }
 
-var reversalRequired = []int{2, 3, 4, 7, 11, 37, 41, 42, 49}
+// reversalRequired omits DE2: a PAN-less reversal (for acquirers that do not
+// keep the PAN, e.g. a crash-recovery job) is identified by RRN + STAN.
+var reversalRequired = []int{3, 4, 7, 11, 37, 41, 42, 49}
 
 func (is *Issuer) reverse(req *iso8583.Message) *iso8583.Message {
 	if missing(req, reversalRequired...) {
@@ -368,8 +370,8 @@ func (is *Issuer) reverse(req *iso8583.Message) *iso8583.Message {
 	}
 	if !rec.matchesReversal(is, req) {
 		// The RRN exists but the reversal does not describe that authorization
-		// (different PAN, amount, currency, processing code, terminal, merchant
-		// or original STAN). Answer 12 and leave the hold untouched: releasing
+		// (different PAN, amount, currency, processing code, terminal, merchant,
+		// original STAN, or - when PAN-less - STAN). Answer 12 and leave the hold untouched: releasing
 		// it would let a reversal in another currency/amount free a VND hold,
 		// and 25 would wrongly tell the acquirer the issuer never saw the RRN.
 		return respond(req, RCInvalidTxn, "")
@@ -389,9 +391,17 @@ func (is *Issuer) reverse(req *iso8583.Message) *iso8583.Message {
 // the stored authorization. Field lengths are fixed by the codec (DE4 n12,
 // DE49 n3, DE41 ans8, DE42 ans15, DE90 n42), so exact string comparison is
 // the right test; DE4 is compared as received, not as a parsed integer.
+//
+// With DE2 present, the PAN must match (keyed-hash compare). Without DE2
+// (PAN-less reversal for recovery), DE11 must equal the original STAN in
+// addition to the RRN; every other check applies in both cases.
 func (rec *authRecord) matchesReversal(is *Issuer, req *iso8583.Message) bool {
 	f := req.Fields
-	if !sameHash(rec.panHash, is.panHash(f[2])) {
+	if pan, ok := f[2]; ok {
+		if !sameHash(rec.panHash, is.panHash(pan)) {
+			return false
+		}
+	} else if f[11] != rec.stan {
 		return false
 	}
 	if f[4] != rec.amountField || f[49] != rec.currency || f[3] != rec.procCode ||
@@ -405,6 +415,58 @@ func (rec *authRecord) matchesReversal(is *Issuer, req *iso8583.Message) bool {
 		}
 	}
 	return true
+}
+
+// Authorization states reported by Status.
+const (
+	StateUnknown    = "unknown"    // no authorization with that RRN
+	StateTombstoned = "tombstoned" // a reversal arrived first; a late authorization will get 94
+	StateMismatch   = "mismatch"   // the RRN exists but with a different STAN
+	StateHeld       = "held"       // approved and the hold is in place
+	StateReversed   = "reversed"   // approved, then reversed (hold released)
+	StateDeclined   = "declined"   // answered with a non-00 code, nothing held
+)
+
+// AuthStatus is a PAN-free view of an authorization, for reconciliation.
+type AuthStatus struct {
+	State        string
+	ResponseCode string // field 39 of the original answer; "" unless found
+	AuthCode     string // field 38 when approved
+	AmountField  string // DE4 as received (n12); "" unless found
+	Currency     string // DE49; "" unless found
+}
+
+// Status reports, without changing anything, what the issuer knows about the
+// authorization with this RRN and STAN. It never returns the PAN, and it is
+// not subject to chaos (91): reconciliation must be able to rely on it.
+func (is *Issuer) Status(rrn, stan string) AuthStatus {
+	is.mu.Lock()
+	defer is.mu.Unlock()
+	rec, ok := is.auths[rrn]
+	if !ok {
+		if is.tombstones[rrn] {
+			return AuthStatus{State: StateTombstoned}
+		}
+		return AuthStatus{State: StateUnknown}
+	}
+	if rec.stan != stan {
+		return AuthStatus{State: StateMismatch}
+	}
+	st := AuthStatus{
+		ResponseCode: rec.response.Fields[39],
+		AuthCode:     rec.response.Fields[38],
+		AmountField:  rec.amountField,
+		Currency:     rec.currency,
+	}
+	switch {
+	case !rec.approved:
+		st.State = StateDeclined
+	case rec.reversed:
+		st.State = StateReversed
+	default:
+		st.State = StateHeld
+	}
+	return st
 }
 
 func (is *Issuer) network(req *iso8583.Message) *iso8583.Message {

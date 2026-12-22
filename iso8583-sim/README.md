@@ -23,7 +23,7 @@ issuer sees it, so both paths exercise exactly the same codec.
 |---|---|
 | `iso8583/` | Codec: MTI, binary primary/secondary bitmap, field specs, `Pack`/`Unpack`, hex + PAN-masking helpers, Luhn |
 | `issuer/` | In-memory issuer: test cards, holds, reversals, idempotency, chaos (91) |
-| `internal/gateway/` | HTTP gateway: `POST /authorize`, `POST /reverse`, `GET /health` |
+| `internal/gateway/` | HTTP gateway: `POST /authorize`, `POST /reverse`, `POST /status`, `GET /health` |
 | `internal/tcpserver/` | TCP server with 2-byte big-endian length framing |
 | `cmd/iso8583-sim/` | Binary wiring both listeners |
 
@@ -96,7 +96,9 @@ Checks run in this order for an authorization:
 Reversal (`0400`), located by RRN and then checked against the original
 authorization: PAN (2), processing code (3), amount (4, exact n12 value),
 terminal (41), merchant (42), currency (49) and, when present, field 90
-(original MTI `0100` + original STAN) must all match.
+(original MTI `0100` + original STAN) must all match. Field 2 may be left out
+(see "Recovery without the PAN"); then field 11 must equal the original STAN
+instead.
 
 | Code | When |
 |---|---|
@@ -104,7 +106,7 @@ terminal (41), merchant (42), currency (49) and, when present, field 90
 | 12 | An authorization with that RRN exists but the reversal does not match it (different PAN, amount, currency, processing code, terminal, merchant or original STAN). The hold is left unchanged and no tombstone is written; fix the data and resend. This stops, for example, a USD reversal from releasing a VND hold |
 | 25 | No authorization with that RRN. The RRN is remembered, so a late-arriving authorization with it gets 94 and holds nothing |
 | 91 | Chaos (retry) |
-| 30 | Required field missing |
+| 30 | Required field missing (3,4,7,11,37,41,42,49; field 2 is optional, see below) |
 
 12 rather than 25 is used for a mismatch on purpose: 25 tells the acquirer
 "the issuer never saw this RRN, nothing is held", which would be false.
@@ -157,6 +159,56 @@ keeps at most a 4-digit MTI and replaces everything else, bitmap included, with
 an unsupported MTI are logged the same way (no hex).
 
 `GET /health` → `{"status":"ok"}`.
+
+### Recovery without the PAN
+
+NeoViet360 never stores the PAN, so after a crash its recovery job cannot
+repeat it. Two calls support that:
+
+**`POST /status`** — read-only lookup by RRN + STAN (no PAN in or out):
+
+```json
+{"rrn":"NV1","stan":"1"}
+```
+
+```json
+{"rrn":"000000000NV1","stan":"000001","state":"held","response_code":"00",
+ "auth_code":"A00001","amount_minor":150000,"currency":"704"}
+```
+
+`rrn`/`stan` are padded exactly as for `/authorize`. `state` is one of:
+
+| state | Meaning |
+|---|---|
+| `held` | Approved, hold in place: reverse it if the payment is not going ahead |
+| `reversed` | Approved, then reversed: the hold is released |
+| `declined` | Answered with a non-00 code (`response_code`); nothing held |
+| `unknown` | No authorization for that RRN + STAN. `detail` may say `reversal_received_first` (a reversal already tombstoned the RRN; a late authorization will get 94) or `stan_mismatch` (the RRN exists under another STAN; no other data is returned) |
+
+The query never changes state (it does not tombstone an unknown RRN) and
+ignores `ISSUER_CHAOS_RATE`. Invalid input → 400; unknown keys (including
+`pan`) are rejected.
+
+**PAN-less `POST /reverse`** — send the reversal body without `pan`:
+
+```json
+{"amount_minor":150000,"currency":"704","stan":"1","rrn":"NV1",
+ "terminal_id":"NV000001","merchant_id":"NEOVIET360"}
+```
+
+The 0400 then has no field 2. The issuer finds the authorization by RRN and
+requires the STAN (field 11, and field 90's original STAN) to match it, plus
+amount, currency, processing code, terminal and merchant. Outcomes are the same
+as for a reversal with the PAN: `00` releases the hold once (repeats answer
+`00` and release nothing), `12` means a mismatch and the hold is unchanged,
+`25` means unknown RRN (tombstoned). Neither the 0410 nor its `fields` contain
+field 2. A `pan` that is present but malformed is still rejected (400);
+`/authorize` still requires `pan`.
+
+Suggested recovery loop for a PENDING payment: `POST /status`; on `held`,
+PAN-less `POST /reverse` (or keep the authorization if the payment completed);
+on `unknown`, PAN-less `POST /reverse` anyway so the RRN is tombstoned before a
+delayed authorization can land; on `reversed`/`declined`, close the row.
 
 ### How NeoViet360 calls it
 

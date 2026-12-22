@@ -410,3 +410,116 @@ func TestAuthRecordKeepsNoPAN(t *testing.T) {
 		}
 	}
 }
+
+// TestPANlessReversal: without DE2 the reversal is identified by RRN + STAN
+// and must still match amount, currency, processing code, terminal, merchant
+// and DE90; a mismatch answers 12 and keeps the hold.
+func TestPANlessReversal(t *testing.T) {
+	is := newTestIssuer()
+	pan := "4111111111111111"
+	a := auth(pan, "2912", 1_200_000, "000080", "RRN000000080")
+	if rc := roundTrip(t, is, a).Fields[39]; rc != RCApproved {
+		t.Fatalf("auth %s", rc)
+	}
+	panless := func() *iso8583.Message {
+		r := reversal(a)
+		delete(r.Fields, 2)
+		return r
+	}
+	orig90 := "0100" + "000080" + "1222093000" + "0000000000000000000000"
+	bad := map[string]func(m *iso8583.Message){
+		"amount":          func(m *iso8583.Message) { m.Fields[4] = "000001200001" },
+		"currency":        func(m *iso8583.Message) { m.Fields[49] = "840" },
+		"stan":            func(m *iso8583.Message) { m.Fields[11] = "000081" },
+		"terminal":        func(m *iso8583.Message) { m.Fields[41] = "TERM0009" },
+		"merchant":        func(m *iso8583.Message) { m.Fields[42] = "OTHER-MERCHANT1" },
+		"processing code": func(m *iso8583.Message) { m.Fields[3] = "200000" },
+		"DE90 stan":       func(m *iso8583.Message) { m.Fields[90] = "0100" + "000079" + orig90[10:] },
+	}
+	for name, mut := range bad {
+		r := panless()
+		mut(r)
+		resp := roundTrip(t, is, r)
+		if resp.MTI != "0410" || resp.Fields[39] != RCInvalidTxn {
+			t.Fatalf("%s: %s %s", name, resp.MTI, resp.Fields[39])
+		}
+		if _, ok := resp.Fields[2]; ok {
+			t.Fatalf("%s: response carries field 2", name)
+		}
+		if _, held, _ := is.CardSnapshot(pan); held != 1_200_000 {
+			t.Fatalf("%s: held %d", name, held)
+		}
+		if st := is.Status("RRN000000080", "000080"); st.State != StateHeld {
+			t.Fatalf("%s: status %+v", name, st)
+		}
+	}
+	// Correct PAN-less reversal (with and without DE90) releases once.
+	withOrig := panless()
+	withOrig.Fields[90] = orig90
+	for i, r := range []*iso8583.Message{panless(), panless(), withOrig} {
+		if rc := roundTrip(t, is, r).Fields[39]; rc != RCApproved {
+			t.Fatalf("reversal %d: %s", i, rc)
+		}
+		if _, held, _ := is.CardSnapshot(pan); held != 0 {
+			t.Fatalf("reversal %d: held %d", i, held)
+		}
+	}
+	// A reversal with the PAN afterwards is still fine (already reversed).
+	if rc := roundTrip(t, is, reversal(a)).Fields[39]; rc != RCApproved {
+		t.Fatalf("PAN reversal after PAN-less: %s", rc)
+	}
+	if _, held, _ := is.CardSnapshot(pan); held != 0 {
+		t.Fatalf("held %d", held)
+	}
+	// Unknown RRN without PAN: 25 and tombstone.
+	u := panless()
+	u.Fields[37] = "RRN000000089"
+	if rc := roundTrip(t, is, u).Fields[39]; rc != RCNoOriginal {
+		t.Fatalf("unknown: %s", rc)
+	}
+	if st := is.Status("RRN000000089", "000080"); st.State != StateTombstoned {
+		t.Fatalf("tombstone status %+v", st)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	is := newTestIssuer()
+	held := auth("4111111111111111", "2912", 10_000, "000090", "RRN000000090")
+	roundTrip(t, is, held)
+	rev := auth("4111111111111111", "2912", 20_000, "000091", "RRN000000091")
+	roundTrip(t, is, rev)
+	roundTrip(t, is, reversal(rev))
+	dec := auth("5555555555554444", "2812", 2_000_000, "000092", "RRN000000092")
+	roundTrip(t, is, dec)
+
+	cases := []struct {
+		rrn, stan, state, rc, amount string
+	}{
+		{"RRN000000090", "000090", StateHeld, RCApproved, "000000010000"},
+		{"RRN000000091", "000091", StateReversed, RCApproved, "000000020000"},
+		{"RRN000000092", "000092", StateDeclined, RCInsufficientFunds, "000002000000"},
+		{"RRN000000093", "000093", StateUnknown, "", ""},
+		{"RRN000000090", "000099", StateMismatch, "", ""},
+	}
+	for _, c := range cases {
+		st := is.Status(c.rrn, c.stan)
+		if st.State != c.state || st.ResponseCode != c.rc || st.AmountField != c.amount {
+			t.Fatalf("%s/%s: %+v", c.rrn, c.stan, st)
+		}
+		if (c.state == StateHeld) != (st.AuthCode != "") && c.state != StateReversed {
+			t.Fatalf("%s: auth code %q", c.rrn, st.AuthCode)
+		}
+		if dump := fmt.Sprintf("%+v", st); strings.Contains(dump, "4111111111111111") || strings.Contains(dump, "5555555555554444") {
+			t.Fatalf("status leaks PAN: %s", dump)
+		}
+	}
+	// Status is read-only: querying an unknown RRN does not tombstone it.
+	if rc := roundTrip(t, is, auth("4111111111111111", "2912", 1000, "000093", "RRN000000093")).Fields[39]; rc != RCApproved {
+		t.Fatalf("auth after status query: %s", rc)
+	}
+	// And it ignores chaos.
+	chaos := New(Config{Now: fixedNow, ChaosRate: 1, Seed: 3})
+	if st := chaos.Status("X", "000001"); st.State != StateUnknown {
+		t.Fatalf("chaos status %+v", st)
+	}
+}

@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -273,5 +274,161 @@ func TestReverseCurrencyMismatchKeepsHold(t *testing.T) {
 	}
 	if _, held, _ := iss.CardSnapshot(testPAN); held != 0 {
 		t.Fatalf("held %d after reversal", held)
+	}
+}
+
+func panless(amount int64, stan, rrn string, mut func(*TxnRequest)) string {
+	r := TxnRequest{AmountMinor: amount, Currency: "704", STAN: stan, RRN: rrn,
+		TerminalID: "NV000001", MerchantID: "NEOVIET360"}
+	if mut != nil {
+		mut(&r)
+	}
+	b, _ := json.Marshal(r)
+	return string(b)
+}
+
+func status(t *testing.T, srv *httptest.Server, rrn, stan string) (StatusResponse, string) {
+	t.Helper()
+	b, _ := json.Marshal(StatusRequest{RRN: rrn, STAN: stan})
+	code, raw := post(t, srv, "/status", string(b))
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %s", code, raw)
+	}
+	var out StatusResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out, string(raw)
+}
+
+func assertNoPAN(t *testing.T, what, s string, pans ...string) {
+	t.Helper()
+	for _, p := range pans {
+		for _, r := range panRuns(p) {
+			if strings.Contains(s, r) {
+				t.Fatalf("%s leaks %q: %s", what, r, s)
+			}
+		}
+		if strings.Contains(s, iso8583.MaskPAN(p)) {
+			t.Fatalf("%s carries masked PAN: %s", what, s)
+		}
+	}
+}
+
+// TestRecoveryWithoutPAN: the crash-recovery flow. Status finds the stuck
+// authorization, a PAN-less reversal releases it once, bad PAN-less
+// reversals are refused with the hold unchanged, and nothing returns or logs
+// PAN data.
+func TestRecoveryWithoutPAN(t *testing.T) {
+	srv, logs, iss := newServer(t)
+	const lowPAN = "5555555555554444"
+	_, raw := post(t, srv, "/authorize", body(testPAN, 700_000, "41", "REC1"))
+	var out TxnResponse
+	_ = json.Unmarshal(raw, &out)
+	if out.ResponseCode != "00" {
+		t.Fatalf("auth %+v", out)
+	}
+	decl := strings.Replace(body(lowPAN, 2_000_000, "42", "REC2"), `"expiry":"2912"`, `"expiry":"2812"`, 1)
+	_, raw = post(t, srv, "/authorize", decl)
+	_ = json.Unmarshal(raw, &out)
+	if out.ResponseCode != "51" {
+		t.Fatalf("decline %+v", out)
+	}
+	logs.Reset() // only the recovery traffic below is checked for PAN data
+
+	var bodies []string
+	st, sraw := status(t, srv, "REC1", "41")
+	bodies = append(bodies, sraw)
+	if st.State != "held" || st.ResponseCode != "00" || st.AmountMinor != 700_000 || st.Currency != "704" ||
+		st.RRN != "00000000REC1" || st.STAN != "000041" {
+		t.Fatalf("held status %+v", st)
+	}
+	st, sraw = status(t, srv, "REC2", "42")
+	bodies = append(bodies, sraw)
+	if st.State != "declined" || st.ResponseCode != "51" || st.AmountMinor != 2_000_000 {
+		t.Fatalf("declined status %+v", st)
+	}
+	st, sraw = status(t, srv, "NOPE", "43")
+	bodies = append(bodies, sraw)
+	if st.State != "unknown" || st.ResponseCode != "" || st.AmountMinor != 0 || st.Detail != "" {
+		t.Fatalf("unknown status %+v", st)
+	}
+	st, _ = status(t, srv, "REC1", "49")
+	if st.State != "unknown" || st.Detail != "stan_mismatch" || st.AmountMinor != 0 {
+		t.Fatalf("stan mismatch status %+v", st)
+	}
+
+	bad := map[string]string{
+		"amount":   panless(700_001, "41", "REC1", nil),
+		"currency": panless(700_000, "41", "REC1", func(r *TxnRequest) { r.Currency = "840" }),
+		"stan":     panless(700_000, "40", "REC1", nil),
+		"terminal": panless(700_000, "41", "REC1", func(r *TxnRequest) { r.TerminalID = "NV000002" }),
+		"merchant": panless(700_000, "41", "REC1", func(r *TxnRequest) { r.MerchantID = "OTHER" }),
+	}
+	for name, b := range bad {
+		code, raw := post(t, srv, "/reverse", b)
+		var out TxnResponse
+		_ = json.Unmarshal(raw, &out)
+		if code != 200 || out.ResponseCode != "12" || out.Approved {
+			t.Fatalf("%s: %d %s", name, code, raw)
+		}
+		if _, ok := out.Fields["2"]; ok {
+			t.Fatalf("%s: field 2 in response", name)
+		}
+		bodies = append(bodies, string(raw))
+		if _, held, _ := iss.CardSnapshot(testPAN); held != 700_000 {
+			t.Fatalf("%s: held %d", name, held)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		code, raw := post(t, srv, "/reverse", panless(700_000, "41", "REC1", nil))
+		var out TxnResponse
+		_ = json.Unmarshal(raw, &out)
+		if _, ok := out.Fields["2"]; ok {
+			t.Fatalf("reversal %d: field 2 in response", i)
+		}
+		if code != 200 || out.MTI != "0410" || out.ResponseCode != "00" {
+			t.Fatalf("reversal %d: %d %s", i, code, raw)
+		}
+		bodies = append(bodies, string(raw))
+		if _, held, _ := iss.CardSnapshot(testPAN); held != 0 {
+			t.Fatalf("reversal %d: held %d", i, held)
+		}
+	}
+	st, sraw = status(t, srv, "REC1", "41")
+	bodies = append(bodies, sraw)
+	if st.State != "reversed" || st.AmountMinor != 700_000 {
+		t.Fatalf("reversed status %+v", st)
+	}
+	for i, b := range bodies {
+		assertNoPAN(t, fmt.Sprintf("body %d", i), b, testPAN, lowPAN)
+	}
+	assertNoPAN(t, "logs", logs.String(), testPAN, lowPAN)
+}
+
+func TestPANlessOnlyForReverse(t *testing.T) {
+	srv, _, _ := newServer(t)
+	noPAN := panless(1000, "1", "1", func(r *TxnRequest) { r.Expiry = "2912" })
+	if code, raw := post(t, srv, "/authorize", noPAN); code != http.StatusBadRequest {
+		t.Fatalf("authorize without pan: %d %s", code, raw)
+	}
+	for _, p := range []string{"41111", "41111111111111x1", testPAN + "0000"} {
+		b := panless(1000, "1", "1", func(r *TxnRequest) { r.PAN = p })
+		if code, raw := post(t, srv, "/reverse", b); code != http.StatusBadRequest {
+			t.Fatalf("reverse with malformed pan %q: %d %s", p, code, raw)
+		}
+	}
+	for name, b := range map[string]string{
+		"bad stan":    `{"rrn":"1","stan":"12a"}`,
+		"no stan":     `{"rrn":"1"}`,
+		"bad rrn":     `{"rrn":"AB-1","stan":"1"}`,
+		"long rrn":    `{"rrn":"1234567890123","stan":"1"}`,
+		"pan in body": `{"rrn":"1","stan":"1","pan":"` + testPAN + `"}`,
+	} {
+		code, raw := post(t, srv, "/status", b)
+		if code != http.StatusBadRequest {
+			t.Fatalf("status %s: %d %s", name, code, raw)
+		}
+		assertNoPAN(t, name, string(raw), testPAN)
 	}
 }

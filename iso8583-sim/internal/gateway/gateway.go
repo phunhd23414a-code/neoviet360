@@ -68,6 +68,7 @@ func (g *Gateway) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /authorize", func(w http.ResponseWriter, r *http.Request) { g.handle(w, r, "0100") })
 	mux.HandleFunc("POST /reverse", func(w http.ResponseWriter, r *http.Request) { g.handle(w, r, "0400") })
+	mux.HandleFunc("POST /status", g.status)
 	return mux
 }
 
@@ -85,22 +86,91 @@ func (g *Gateway) now() time.Time {
 	return time.Now()
 }
 
-func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, mti string) {
+// decodeJSON reads one strict JSON object into v; on failure it has already
+// written the error response and returns false.
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	var in TxnRequest
-	if err := dec.Decode(&in); err != nil {
+	if err := dec.Decode(v); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			writeJSON(w, http.StatusRequestEntityTooLarge, errorBody{"request body too large"})
-			return
+			return false
 		}
 		writeJSON(w, http.StatusBadRequest, errorBody{"invalid JSON body"})
-		return
+		return false
 	}
 	if dec.More() {
 		writeJSON(w, http.StatusBadRequest, errorBody{"invalid JSON body: trailing data"})
+		return false
+	}
+	return true
+}
+
+// StatusRequest is the JSON body of POST /status. There is no PAN.
+type StatusRequest struct {
+	RRN  string `json:"rrn"`
+	STAN string `json:"stan"`
+}
+
+// StatusResponse is a PAN-free view of one authorization, for reconciliation.
+type StatusResponse struct {
+	RRN          string `json:"rrn"`
+	STAN         string `json:"stan"`
+	State        string `json:"state"`            // held | reversed | declined | unknown
+	Detail       string `json:"detail,omitempty"` // for unknown: reversal_received_first | stan_mismatch
+	ResponseCode string `json:"response_code,omitempty"`
+	AuthCode     string `json:"auth_code,omitempty"`
+	AmountMinor  int64  `json:"amount_minor,omitempty"`
+	Currency     string `json:"currency,omitempty"`
+}
+
+// status answers POST /status. It is read-only: it never places, releases or
+// tombstones anything, and it is not subject to the chaos rate.
+func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
+	var in StatusRequest
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	stan, err := padNumeric("stan", in.STAN, 6)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
+		return
+	}
+	rrn, err := padLeft("rrn", in.RRN, 12, '0')
+	if err == nil {
+		err = iso8583.Specs[37].Validate(rrn)
+		if err != nil {
+			err = errors.New("rrn must be 1..12 letters or digits")
+		}
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
+		return
+	}
+	st := g.Issuer.Status(rrn, stan)
+	out := StatusResponse{RRN: rrn, STAN: stan, ResponseCode: st.ResponseCode, AuthCode: st.AuthCode, Currency: st.Currency}
+	switch st.State {
+	case issuer.StateHeld, issuer.StateReversed, issuer.StateDeclined:
+		out.State = st.State
+	case issuer.StateTombstoned:
+		out.State, out.Detail = "unknown", "reversal_received_first"
+	case issuer.StateMismatch:
+		out.State, out.Detail = "unknown", "stan_mismatch"
+	default:
+		out.State = "unknown"
+	}
+	if st.AmountField != "" {
+		out.AmountMinor, _ = strconv.ParseInt(st.AmountField, 10, 64)
+	}
+	g.logger().Info("status query", "channel", "http", "rrn", rrn, "stan", stan, "state", out.State, "detail", out.Detail)
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, mti string) {
+	var in TxnRequest
+	if !decodeJSON(w, r, &in) {
 		return
 	}
 	req, err := g.build(mti, in)
@@ -238,6 +308,9 @@ func (g *Gateway) build(mti string, in TxnRequest) (*iso8583.Message, error) {
 		{49, currency, "currency"},
 	}
 	for _, s := range steps {
+		if s.n == 2 && s.v == "" && mti == "0400" {
+			continue // PAN-less reversal for recovery: identified by RRN + STAN
+		}
 		if err := set(s.n, s.v, s.name); err != nil {
 			return nil, err
 		}
