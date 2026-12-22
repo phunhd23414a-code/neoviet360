@@ -1,16 +1,18 @@
 {
+  "id": "/",
   "name": "NeoViet 360",
   "short_name": "NeoViet",
-  "description": "Ngân hàng số",
-  "start_url": "./index.html",
+  "description": "Ngân hàng số (bản mô phỏng)",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",
   "icons": [
-    {
-      "src": "./public/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
-    }
+    { "src": "./public/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./public/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "./public/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "./public/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
   ]
 }
