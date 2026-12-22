@@ -110,6 +110,46 @@ function redactStrict(input, maxLen = 512) {
   return s;
 }
 
+// Server-generated, type-prefixed ids (e.g. "cauth_<uuid>") are minted by us, never echo client input, and
+// the client needs them to follow up (CARD_AUTH_OUTCOME_UNKNOWN carries the authorization id).
+const SERVER_ID_RE = /^[a-z]{2,12}_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Client-facing HttpError `details`: same structure (objects, arrays, numbers, booleans kept), every string
+ * run through redactStrict, values under sensitive keys replaced, functions/symbols dropped. Only `id`
+ * fields holding a server-generated prefixed id are kept verbatim. Bounded depth / array length, cycle-safe.
+ */
+function redactDetails(value, depth = 0, seen = new WeakSet(), key = undefined) {
+  if (value === null || value === undefined) return value;
+  const t = typeof value;
+  if (t === "string") return key === "id" && SERVER_ID_RE.test(value) ? value : redactStrict(value);
+  if (t === "number" || t === "boolean") return value;
+  if (t === "bigint") return redactStrict(value.toString());
+  if (t !== "object") return undefined;
+  if (depth >= MAX_DEPTH) return "[MaxDepth]";
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+  if (value instanceof Error) return redactStrict(value.message || "");
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  if (Buffer.isBuffer(value)) return REDACTED;
+  if (Array.isArray(value)) {
+    const arr = value.slice(0, MAX_ARRAY).map((v) => redactDetails(v, depth + 1, seen));
+    if (value.length > MAX_ARRAY) arr.push(`[+${value.length - MAX_ARRAY} more]`);
+    return arr;
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    const safeKey = redactStrict(k, 64);
+    if (isSensitiveKey(k)) {
+      out[safeKey] = REDACTED;
+    } else {
+      const r = redactDetails(v, depth + 1, seen, k);
+      if (r !== undefined) out[safeKey] = r;
+    }
+  }
+  return out;
+}
+
 // Per-process key: fingerprints let operators correlate repeated values within one instance, but
 // cannot be reversed by hashing a dictionary of phone numbers / account numbers offline.
 const FINGERPRINT_KEY = crypto.randomBytes(32);
@@ -167,4 +207,4 @@ function redactValue(value, depth = 0, seen = new WeakSet()) {
   return out;
 }
 
-module.exports = { redactValue, redactString, redactUntrusted, redactStrict, fingerprint, isSensitiveKey, maskCard, REDACTED };
+module.exports = { redactValue, redactString, redactUntrusted, redactStrict, redactDetails, fingerprint, isSensitiveKey, maskCard, REDACTED };
