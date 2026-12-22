@@ -57,6 +57,32 @@ function transferRow({ transaction, from, to, counterpartyName }) {
   return row;
 }
 
+/**
+ * One AML row for money received on a merchant's account (SePay bank event). The bank notification does
+ * not identify the payer, so each receipt gets its own `ext:<bank event id>` payer id: one shared
+ * "external" account would look like a fan-in hub to the AML detectors.
+ */
+function receiptRow({ bankEvent, merchant }) {
+  return {
+    external_id: `nv-be-${bankEvent.id}`,
+    ts: vnTimestamp(bankEvent.receivedAt || bankEvent.createdAt || new Date()),
+    from_account: `ext:${bankEvent.id}`,
+    to_account: String(merchant.accountNumber),
+    amount: decimalString(String(bankEvent.amountVnd)),
+    currency: "VND",
+    payment_format: "Wire",
+  };
+}
+
+async function enqueueReceipt(db, parts) {
+  return outbox.enqueue(db, {
+    topic: TOPIC,
+    aggregateId: parts.bankEvent.id,
+    payload: { row: receiptRow(parts) },
+    idempotencyKey: `bank-event:${parts.bankEvent.id}`,
+  });
+}
+
 /** Enqueue inside the posting transaction (`db` is the transaction, e.g. outbox.fromPrisma(tx)). */
 async function enqueueTransfer(db, parts) {
   const row = transferRow(parts);
@@ -77,12 +103,26 @@ function amlConfig(env = process.env) {
 const RETRYABLE = new Set([408, 425, 429, 500, 502, 503, 504]);
 
 /**
+ * A 200/201 counts only when the body is the AML ingest result for these rows: a JSON object with a
+ * `batch_id` and integer `row_count` equal to the rows sent. A proxy or captive page answering 200 with HTML
+ * must never mark events delivered.
+ */
+function acknowledged(body, rowsSent) {
+  return Boolean(body) && typeof body === "object" && typeof body.batch_id === "string" && body.batch_id.length > 0
+    && Number.isInteger(body.row_count) && body.row_count === rowsSent;
+}
+
+/**
  * Dispatcher handler: one POST per leased batch. 200/201 acknowledge every event (201 new, 200 replay);
  * anything else fails the batch, which the outbox retries with backoff using the same Idempotency-Key.
  */
 function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 25_000, onResult } = {}) {
   if (!apiUrl || !apiKey) throw new Error("AML link is not configured (AML_API_URL, AML_API_KEY)");
   return async function deliver(events) {
+    // The key depends only on which events are in the batch, and their rows never change, so a resent
+    // batch of the same events is an exact replay (200). If a retry groups the events differently (for example
+    // after a lost response), the AML service still stores nothing twice: it dedupes every row on its
+    // external_id (an identical row comes back under "duplicates").
     const keys = events.map((e) => e.idempotency_key).sort();
     const idempotencyKey = uuidv5(`batch:${keys.join("|")}`);
     const controller = new AbortController();
@@ -93,13 +133,18 @@ function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 25_000, o
         method: "POST",
         headers: { "Content-Type": "application/json", "X-API-Key": apiKey, "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({ transactions: events.map((e) => e.payload.row) }),
+        redirect: "manual", // a redirect is never an acknowledgement
         signal: controller.signal,
       });
     } finally {
       clearTimeout(timer);
     }
     if (resp.status === 200 || resp.status === 201) {
-      const body = await resp.json().catch(() => ({}));
+      const body = await resp.json().catch(() => null);
+      if (!acknowledged(body, events.length)) {
+        const error = new Error(`AML answered HTTP ${resp.status} without a valid ingest acknowledgement`);
+        return { delivered: [], failed: events.map((e) => ({ id: e.id, error })) };
+      }
       if (onResult) await onResult({ events, body, idempotencyKey });
       return { delivered: events.map((e) => e.id) };
     }
@@ -110,4 +155,4 @@ function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 25_000, o
   };
 }
 
-module.exports = { TOPIC, uuidv5, vnTimestamp, decimalString, transferRow, enqueueTransfer, amlConfig, makeAmlHandler };
+module.exports = { TOPIC, uuidv5, vnTimestamp, decimalString, transferRow, enqueueTransfer, receiptRow, enqueueReceipt, amlConfig, makeAmlHandler, acknowledged };

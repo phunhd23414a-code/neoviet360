@@ -151,8 +151,10 @@ describe("Interactive Transaction Round Trips, Config Options & P2028 Handling",
     assert.equal(simExact.json.intentStatus, "PAID");
     assert.equal(txCountExact, 1, "Warm simulate-bank-event should open exactly 1 transaction");
     assert.ok(
-      inTxOpsExact.length <= 5,
-      `Expected <= 5 queries inside $transaction for exact simulate-bank-event, got ${inTxOpsExact.length}: [${inTxOpsExact.join(", ")}]`
+      // The AML outbox insert (one statement) is part of the posting by design; everything else stays <= 5.
+      inTxOpsExact.filter((op) => String(op).includes("$queryRawUnsafe")).length === 1 &&
+        inTxOpsExact.filter((op) => !String(op).includes("$queryRawUnsafe")).length <= 5,
+      `Expected 1 outbox insert + <= 5 other queries inside $transaction for exact simulate-bank-event, got ${inTxOpsExact.length}: [${inTxOpsExact.join(", ")}]`
     );
     assert.ok(inTxOpsExact.includes("ledgerEntry.create"));
     assert.ok(inTxOpsExact.includes("ledgerLine.createMany"));
@@ -190,8 +192,10 @@ describe("Interactive Transaction Round Trips, Config Options & P2028 Handling",
       "Cold-start simulate-bank-event for existing demo merchant should only open 1 transaction"
     );
     assert.ok(
-      inTxOpsColdOver.length <= 5,
-      `Expected <= 5 queries inside $transaction for cold-start overpaid simulate-bank-event, got ${inTxOpsColdOver.length}: [${inTxOpsColdOver.join(", ")}]`
+      // The AML outbox insert (one statement) is part of the posting by design; everything else stays <= 5.
+      inTxOpsColdOver.filter((op) => String(op).includes("$queryRawUnsafe")).length === 1 &&
+        inTxOpsColdOver.filter((op) => !String(op).includes("$queryRawUnsafe")).length <= 5,
+      `Expected 1 outbox insert + <= 5 other queries inside $transaction for cold-start overpaid simulate-bank-event, got ${inTxOpsColdOver.length}: [${inTxOpsColdOver.join(", ")}]`
     );
     assert.ok(inTxOpsColdOver.includes("ledgerEntry.create"));
     assert.ok(inTxOpsColdOver.includes("ledgerLine.createMany"));

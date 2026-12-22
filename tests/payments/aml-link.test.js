@@ -37,7 +37,7 @@ const events = (n) => Array.from({ length: n }, (_, i) => ({
 
 test('a batch is one POST with the tenant key and a deterministic Idempotency-Key', async () => {
   const calls = [];
-  const fetchFn = async (url, init) => { calls.push({ url, init }); return new Response(JSON.stringify({ inserted: 2 }), { status: 201 }); };
+  const fetchFn = async (url, init) => { calls.push({ url, init }); return new Response(JSON.stringify({ batch_id: 'b1', row_count: 2, inserted: 2 }), { status: 201 }); };
   const deliver = aml.makeAmlHandler({ apiUrl: 'https://aml.example', apiKey: 'amlk_test01_x', fetchFn });
   const out = await deliver(events(2));
   assert.deepEqual(out.delivered, ['e0', 'e1']);
@@ -49,8 +49,8 @@ test('a batch is one POST with the tenant key and a deterministic Idempotency-Ke
 });
 
 test('a replayed batch (200) is acknowledged; errors fail the batch for a retry with the same key', async () => {
-  const statuses = [200, 503, 422];
-  const fetchFn = async () => new Response('{"detail":"x"}', { status: statuses.shift() });
+  const replies = [[200, '{"batch_id":"b1","row_count":1,"replayed":true}'], [503, '{"detail":"x"}'], [422, '{"detail":"x"}']];
+  const fetchFn = async () => { const [status, body] = replies.shift(); return new Response(body, { status }); };
   const deliver = aml.makeAmlHandler({ apiUrl: 'https://aml.example', apiKey: 'k', fetchFn });
   assert.deepEqual((await deliver(events(1))).delivered, ['e0']);
   const retry = await deliver(events(1));
@@ -87,9 +87,49 @@ test('the AML event rolls back with a failed posting and is written once for a c
   assert.equal(rows[0].payload.row.external_id, 'nv-tx-ok');
   // And the dispatcher hands it to the AML handler.
   const sent = [];
-  const fetchFn = async (_u, init) => { sent.push(JSON.parse(init.body)); return new Response('{}', { status: 201 }); };
+  const fetchFn = async (_u, init) => { sent.push(JSON.parse(init.body)); return new Response(JSON.stringify({ batch_id: 'b2', row_count: 1 }), { status: 201 }); };
   const handler = aml.makeAmlHandler({ apiUrl: 'https://aml.example', apiKey: 'k', fetchFn });
   const summary = await outbox.dispatch(db(pg), { 'aml.transaction': handler });
   assert.equal(summary['aml.transaction'].delivered, 1);
   assert.equal(sent[0].transactions[0].external_id, 'nv-tx-ok');
+});
+
+test('a 200 that is not an AML acknowledgement never marks events delivered, and redirects are not followed', async () => {
+  const seen = [];
+  const replies = [
+    new Response('<html>captive portal</html>', { status: 200 }),
+    new Response(JSON.stringify({ batch_id: 'b', row_count: 99 }), { status: 201 }),
+    new Response(null, { status: 302, headers: { Location: 'https://elsewhere.example' } }),
+  ];
+  const fetchFn = async (_u, init) => { seen.push(init.redirect); return replies.shift(); };
+  const deliver = aml.makeAmlHandler({ apiUrl: 'https://aml.example', apiKey: 'k', fetchFn });
+  for (let i = 0; i < 3; i += 1) {
+    const out = await deliver(events(1));
+    assert.deepEqual(out.delivered, []);
+  }
+  assert.deepEqual(seen, ['manual', 'manual', 'manual']);
+});
+
+test('the same events always give the same Idempotency-Key, whatever their order', () => {
+  const keyOf = async (evs) => {
+    let key;
+    const fetchFn = async (_u, init) => { key = init.headers['Idempotency-Key']; return new Response(JSON.stringify({ batch_id: 'b', row_count: evs.length }), { status: 201 }); };
+    await aml.makeAmlHandler({ apiUrl: 'https://a', apiKey: 'k', fetchFn })(evs);
+    return key;
+  };
+  return Promise.all([keyOf(events(3)), keyOf(events(3).reverse()), keyOf(events(2))]).then(([a, b, c]) => {
+    assert.equal(a, b);
+    assert.notEqual(a, c);
+  });
+});
+
+test('a SePay receipt maps to an AML row with a per-receipt payer id and the merchant account', () => {
+  const row = aml.receiptRow({
+    bankEvent: { id: 'be1', amountVnd: 250000n, receivedAt: new Date('2026-12-22T01:00:00.900Z') },
+    merchant: { accountNumber: '0123456789' },
+  });
+  assert.deepEqual(row, {
+    external_id: 'nv-be-be1', ts: '2026-12-22T08:00:00+07:00', from_account: 'ext:be1',
+    to_account: '0123456789', amount: '250000', currency: 'VND', payment_format: 'Wire',
+  });
 });
