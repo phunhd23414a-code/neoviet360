@@ -1,5 +1,5 @@
 // API Adapter - Kết nối UI với Backend NeoViet 360
-// Thay thế tất cả fetch('./data/xxx.json') bằng gọi API thực
+// Thay thế tất cả fetch('./data') bằng gọi API thực
 
 const DEFAULT_TIMEOUT_MS = 8000;
 

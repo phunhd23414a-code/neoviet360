@@ -7,11 +7,12 @@
  */
 const fs = require("fs");
 const path = require("path");
+const { buildWorker } = require("./sw-assets");
 
 const ROOT = path.resolve(__dirname, "..");
 const DIST = path.join(ROOT, "dist");
 
-const ROOT_FILES = ["index.html", "config.js", "manifest.json", "sw.js"];
+const ROOT_FILES = ["index.html", "404.html", "config.js", "manifest.json", "robots.txt", "sitemap.xml", "favicon.ico"];
 const DIRS = [
   "styles",
   "utils",
@@ -67,7 +68,10 @@ if (fs.existsSync(dataDir)) {
     .forEach((e) => copyFile(path.posix.join("data", e.name)));
 }
 
-// 4. Summary
+// 4. Service worker, with the list of files it keeps and a cache name of this build
+fs.writeFileSync(path.join(DIST, "sw.js"), buildWorker());
+
+// 5. Summary
 console.log("[build-static] Output: " + path.relative(ROOT, DIST) + "/");
 console.log("[build-static] Directories (" + copied.dirs.length + "): " + copied.dirs.join(", "));
 console.log("[build-static] Files (" + copied.files.length + "): " + copied.files.join(", "));
@@ -75,9 +79,9 @@ if (copied.skipped.length) {
   console.warn("[build-static] Missing (skipped): " + copied.skipped.join(", "));
 }
 
-// 5. Verify
+// 6. Verify
 const errors = [];
-["index.html", "styles/tailwind.css", "data/analytics_snapshot.json"].forEach((rel) => {
+["index.html", "404.html", "sw.js", "styles/tailwind.css", "data/analytics_snapshot.json"].forEach((rel) => {
   if (!fs.existsSync(path.join(DIST, rel))) errors.push("missing dist/" + rel);
 });
 ["api", "neoviet360-backend", "src", "tests", ".env", ".git", "node_modules"].forEach((rel) => {
