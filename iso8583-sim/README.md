@@ -1,0 +1,263 @@
+# iso8583-sim — NeoViet360 card-network simulator
+
+A small Go service (standard library only) that plays the role of a card
+network + issuer for NeoViet360. It speaks ASCII ISO 8583:1987-style messages
+over TCP, and offers an HTTP/JSON gateway for hosts that only expose HTTP
+(Render free tier). **It is a simulator: it only knows public test card
+numbers and keeps everything in memory.**
+
+```
+NeoViet360 ──HTTP JSON──▶ gateway ──build 0100/0400 bytes──▶ Unpack ──▶ issuer
+                                                                         │
+NeoViet360 ◀──JSON + masked hex── Unpack ◀── Pack 0110/0410 ◀────────────┘
+
+Any ISO client ──TCP [2-byte BE length][ISO 8583 message]──▶ tcpserver ──▶ issuer
+```
+
+The HTTP path packs a real ISO 8583 message and unpacks it again before the
+issuer sees it, so both paths exercise exactly the same codec.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `iso8583/` | Codec: MTI, binary primary/secondary bitmap, field specs, `Pack`/`Unpack`, hex + PAN-masking helpers, Luhn |
+| `issuer/` | In-memory issuer: test cards, holds, reversals, idempotency, chaos (91) |
+| `internal/gateway/` | HTTP gateway: `POST /authorize`, `POST /reverse`, `POST /status`, `GET /health` |
+| `internal/tcpserver/` | TCP server with 2-byte big-endian length framing |
+| `cmd/iso8583-sim/` | Binary wiring both listeners |
+
+## Message format
+
+`MTI (4 ASCII digits) | primary bitmap (8 bytes binary) | [secondary bitmap (8 bytes)] | fields (ASCII)`
+
+Bit 1 of the primary bitmap flags the secondary bitmap; it is only emitted when a
+field above 64 is present. Unknown fields, wrong lengths, wrong character
+classes, truncated data and trailing bytes are all errors (never panics; covered
+by `FuzzUnpack`).
+
+| Field | Format | Meaning |
+|---|---|---|
+| 2 | n..19 LLVAR (12–19) | PAN |
+| 3 | n6 | Processing code (`000000` purchase) |
+| 4 | n12 | Amount in minor units (VND: 1 = 1 dong) |
+| 7 | n10 | Transmission date/time `MMDDhhmmss`, UTC |
+| 11 | n6 | STAN |
+| 12 | n6 | Local time `hhmmss` (ICT) |
+| 13 | n4 | Local date `MMDD` (ICT) |
+| 14 | n4 | Expiry `YYMM` |
+| 22 | n3 | POS entry mode (`010` manual / card-not-present) |
+| 37 | an12 | RRN |
+| 38 | an6 | Authorization code |
+| 39 | an2 | Response code |
+| 41 | ans8 | Terminal ID (space padded) |
+| 42 | ans15 | Merchant ID (space padded) |
+| 49 | n3 | Currency (`704` = VND, the only accepted currency) |
+| 70 | n3 | Network management code (0800/0810 echo, e.g. `301`) — secondary bitmap |
+| 90 | n42 | Original data elements for reversals (`0100` + original STAN + …) — secondary bitmap |
+
+Known vector (tested): an authorization with fields 2,3,4,7,11,12,13,14,22,37,41,42,49
+has primary bitmap `723C040008C08000`.
+
+MTIs handled: `0100→0110` authorization, `0400/0401→0410/0411` reversal,
+`0800→0810` network echo. Anything else is rejected (TCP connection closed,
+HTTP 400).
+
+## Test cards
+
+All are public test numbers (Luhn-valid, never issued to real cardholders).
+
+| PAN | Expiry | Balance (VND) | Per-txn limit | State |
+|---|---|---|---|---|
+| 4111111111111111 | 2912 | 50,000,000 | 20,000,000 | healthy |
+| 5555555555554444 | 2812 | 1,000,000 | 5,000,000 | low balance |
+| 4000000000000002 | 2912 | 10,000,000 | 10,000,000 | blocked |
+| 4012888888881881 | 2401 | 10,000,000 | 10,000,000 | expired |
+
+## Response codes (field 39)
+
+Checks run in this order for an authorization:
+
+| Code | When |
+|---|---|
+| 30 | Required field missing (2,3,4,7,11,37,41,42,49) |
+| — | Same RRN seen before with identical content → the original response is returned again (no second hold) |
+| 94 | Same RRN with different PAN/amount/STAN/terminal/merchant/currency, or the RRN was already reversed before the authorization arrived |
+| 91 | Chaos: issuer unavailable with probability `ISSUER_CHAOS_RATE` (seeded RNG; not stored, so a retry can succeed) |
+| 12 | Currency is not 704 |
+| 13 | Amount is zero |
+| 14 | PAN fails Luhn, is unknown, or field 14 does not match the card's expiry |
+| 05 | Card blocked (do not honour) |
+| 54 | Card expired |
+| 61 | Amount above the card's per-transaction limit |
+| 51 | Amount above available balance (balance − holds) |
+| 00 | Approved: funds are held, field 38 carries the auth code |
+
+Reversal (`0400`), located by RRN and then checked against the original
+authorization: PAN (2), processing code (3), amount (4, exact n12 value),
+terminal (41), merchant (42), currency (49) and, when present, field 90
+(original MTI `0100` + original STAN) must all match. Field 2 may be left out
+(see "Recovery without the PAN"); then field 11 must equal the original STAN
+instead.
+
+| Code | When |
+|---|---|
+| 00 | Hold released; repeated reversals also answer 00 without releasing twice; reversing a declined authorization answers 00 (nothing held) |
+| 12 | An authorization with that RRN exists but the reversal does not match it (different PAN, amount, currency, processing code, terminal, merchant or original STAN). The hold is left unchanged and no tombstone is written; fix the data and resend. This stops, for example, a USD reversal from releasing a VND hold |
+| 25 | No authorization with that RRN. The RRN is remembered, so a late-arriving authorization with it gets 94 and holds nothing |
+| 91 | Chaos (retry) |
+| 30 | Required field missing (3,4,7,11,37,41,42,49; field 2 is optional, see below) |
+
+12 rather than 25 is used for a mismatch on purpose: 25 tells the acquirer
+"the issuer never saw this RRN, nothing is held", which would be false.
+
+The issuer does not keep PANs in its authorization records: it stores an
+HMAC-SHA256 of the PAN (and of the idempotency fingerprint) under a random
+per-process key, and the cached response it replays for identical resends has
+field 2 removed (re-added from the resend itself).
+
+All state is protected by one mutex; a concurrency test checks that exactly
+`balance / amount` authorizations are approved under contention.
+
+## HTTP gateway
+
+`POST /authorize` and `POST /reverse`, JSON body (unknown keys rejected, 8 KiB max):
+
+```json
+{"pan":"4111111111111111","amount_minor":150000,"currency":"704","stan":"1",
+ "rrn":"NV1","terminal_id":"NV000001","merchant_id":"NEOVIET360","expiry":"2912"}
+```
+
+`stan` is left-padded with zeros to 6 digits, `rrn` with zeros to 12, terminal and
+merchant IDs right-padded with spaces. `expiry` is required for `/authorize`.
+`/reverse` takes the same body (expiry optional) plus optional `original_stan`
+(defaults to `stan`), and sets field 90.
+
+Response (HTTP 200 for every ISO answer, including declines; 400 for invalid input,
+413 for oversized bodies):
+
+```json
+{"mti":"0110","response_code":"00","response_text":"Approved","approved":true,
+ "auth_code":"A00001","request_hex":"30313030723c04…","response_hex":"30313130…",
+ "fields":{"2":"411111******1111","39":"00","38":"A00001", "…": "…"}}
+```
+
+For `/reverse`, `approved: true` means the reversal was acknowledged.
+
+PAN handling: the PAN is masked (first 6 + last 4) in every log line and in
+`fields`. `request_hex`/`response_hex` are the real wire bytes except that the
+PAN's middle digits are replaced by `*` (0x2A). Invalid HTTP input is answered
+400 with an error that names the field and the problem but never echoes the
+value.
+
+Messages that fail to decode (TCP) are never logged as bytes, masked or not:
+the log line carries only `len`, `mti` (only when the first four bytes are
+digits), `err_code` (a fixed code such as `invalid_length`, `trailing_bytes`,
+`short_message`) and `field`. `iso8583.MaskPANBytes` on an undecodable message
+keeps at most a 4-digit MTI and replaces everything else, bitmap included, with
+`*` — a 12-digit PAN fits exactly in MTI + primary bitmap. Messages rejected for
+an unsupported MTI are logged the same way (no hex).
+
+`GET /health` → `{"status":"ok"}`.
+
+### Recovery without the PAN
+
+NeoViet360 never stores the PAN, so after a crash its recovery job cannot
+repeat it. Two calls support that:
+
+**`POST /status`** — read-only lookup by RRN + STAN (no PAN in or out):
+
+```json
+{"rrn":"NV1","stan":"1"}
+```
+
+```json
+{"rrn":"000000000NV1","stan":"000001","state":"held","response_code":"00",
+ "auth_code":"A00001","amount_minor":150000,"currency":"704"}
+```
+
+`rrn`/`stan` are padded exactly as for `/authorize`. `state` is one of:
+
+| state | Meaning |
+|---|---|
+| `held` | Approved, hold in place: reverse it if the payment is not going ahead |
+| `reversed` | Approved, then reversed: the hold is released |
+| `declined` | Answered with a non-00 code (`response_code`); nothing held |
+| `unknown` | No authorization for that RRN + STAN. `detail` may say `reversal_received_first` (a reversal already tombstoned the RRN; a late authorization will get 94) or `stan_mismatch` (the RRN exists under another STAN; no other data is returned) |
+
+The query never changes state (it does not tombstone an unknown RRN) and
+ignores `ISSUER_CHAOS_RATE`. Invalid input → 400; unknown keys (including
+`pan`) are rejected.
+
+**PAN-less `POST /reverse`** — send the reversal body without `pan`:
+
+```json
+{"amount_minor":150000,"currency":"704","stan":"1","rrn":"NV1",
+ "terminal_id":"NV000001","merchant_id":"NEOVIET360"}
+```
+
+The 0400 then has no field 2. The issuer finds the authorization by RRN and
+requires the STAN (field 11, and field 90's original STAN) to match it, plus
+amount, currency, processing code, terminal and merchant. Outcomes are the same
+as for a reversal with the PAN: `00` releases the hold once (repeats answer
+`00` and release nothing), `12` means a mismatch and the hold is unchanged,
+`25` means unknown RRN (tombstoned). Neither the 0410 nor its `fields` contain
+field 2. A `pan` that is present but malformed is still rejected (400);
+`/authorize` still requires `pan`.
+
+Suggested recovery loop for a PENDING payment: `POST /status`; on `held`,
+PAN-less `POST /reverse` (or keep the authorization if the payment completed);
+on `unknown`, PAN-less `POST /reverse` anyway so the RRN is tombstoned before a
+delayed authorization can land; on `reversed`/`declined`, close the row.
+
+### How NeoViet360 calls it
+
+1. Generate a unique RRN per payment attempt (and a STAN); store them with the payment.
+2. `POST /authorize` with a client timeout (for example 5 s).
+3. On `00`, mark the payment authorized and keep `auth_code`. On any other code, decline.
+   `91` is retryable: resend the **same** body (same RRN/STAN); the issuer is idempotent.
+4. **On timeout or network error, do not assume a result: send `POST /reverse`
+   with the same PAN, amount, RRN and STAN, and retry the reversal until it answers
+   `00` or `25`.** `00` means any hold was released; `25` means the issuer never saw
+   the authorization, and the issuer then refuses a late-arriving authorization
+   with that RRN (94), so no orphan hold can appear. `12` means the reversal's
+   data differs from the authorization's (PAN, amount, currency, terminal,
+   merchant, STAN): nothing was released — this is a bug on the caller's side,
+   not a terminal state; resend the reversal with the original data.
+5. Resending an identical authorization returns the original answer, so a retry
+   after a lost response is safe — but after deciding to reverse, never resend the
+   authorization.
+
+## Running
+
+```bash
+go test ./...                       # unit + HTTP + TCP tests
+go test ./iso8583 -run '^$' -fuzz=FuzzUnpack -fuzztime=20s
+go run ./cmd/iso8583-sim            # HTTP :8080, TCP :8583
+```
+
+| Env / flag | Default | Meaning |
+|---|---|---|
+| `PORT` / `-http-addr` | `8080` / `:$PORT` | HTTP gateway |
+| `ISO_TCP_ADDR` / `-tcp-addr` | `:8583` | TCP listener, `off` to disable |
+| `ISSUER_CHAOS_RATE` / `-chaos-rate` | `0` | Probability of answering 91 |
+| `ISSUER_SEED` / `-seed` | current time | Chaos RNG seed |
+
+HTTP server timeouts: read-header 5 s, read 10 s, write 10 s, idle 60 s. TCP: 60 s
+idle deadline per connection, 4096-byte max frame; malformed frames close the
+connection without an answer.
+
+## Deploying
+
+`Dockerfile` builds a static binary (`CGO_ENABLED=0`) into a distroless
+`nonroot` image. `render.yaml` describes a free Render web service with the TCP
+listener off (Render free services expose HTTP only). Point a Render Blueprint at
+`iso8583-sim/render.yaml`, or create a Docker web service manually with root
+directory `iso8583-sim` and health check `/health`. The Dockerfile has not been
+built locally (no Docker on the development machine).
+
+## Limitations
+
+- In-memory only: restarting the service forgets holds, idempotency records and tombstones.
+- No MAC/PIN blocks, no track data, no EMV (field 55), no partial reversals or captures.
+- Amounts are checked as integers; the simulator does not settle or post to a ledger.
