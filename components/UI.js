@@ -250,7 +250,7 @@ const UI = {
    * suffix: HTML at the end, such as a show-password button; money already ends with ₫.
    */
   field({ id, label, type = 'text', value = '', help = '', error = '', placeholder = '', required = false, options = [], money = false, icon = '', suffix = '', attrs = '' }) {
-    const common = `id="${id}" ${required ? 'required' : ''} aria-describedby="${id}-help ${id}-error" ${error ? 'aria-invalid="true"' : ''} ${attrs}`;
+    const common = `id="${id}" ${required ? 'required' : ''} aria-describedby="${type === 'date' ? `${id}-date ` : ''}${id}-help ${id}-error" ${error ? 'aria-invalid="true"' : ''} ${attrs}`;
     let control;
     if (type === 'select') {
       control = `<select ${common}>${options.map(([v, text]) => `<option value="${this.esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${this.esc(text)}</option>`).join('')}</select>${this.icon('chevron-down')}`;
@@ -265,9 +265,16 @@ const UI = {
     return `<div class="nv-f ${error ? 'nv-f-bad' : ''}">
       <label for="${id}">${this.esc(label)}</label>
       <div class="nv-input-box">${icon ? this.icon(icon) : ''}${control}${money ? '' : suffix}</div>
+      ${type === 'date' ? `<p class="nv-f-date" id="${id}-date" aria-live="polite">${this.dateWords(value)}</p>` : ''}
       <p class="nv-f-help" id="${id}-help" ${help ? '' : 'hidden'}>${this.esc(help)}</p>
       <p class="nv-f-error" id="${id}-error" role="alert" ${error ? '' : 'hidden'}>${this.esc(error)}</p>
     </div>`;
+  },
+
+  /** '2027-06-14' → 'Thứ Hai, 14 tháng 6, 2027'. A date field itself follows the language of the browser, which may put the month first. */
+  dateWords(value) {
+    const date = new Date(`${value}T00:00:00`);
+    return Number.isNaN(date.getTime()) ? 'Chưa chọn ngày' : date.toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   },
 
   /** Sets the error of a UI.field; an empty message clears it. */
@@ -337,3 +344,11 @@ const UI = {
 };
 
 window.UI = UI;
+
+// The words under every date field follow what is chosen, also after form.reset().
+const showDateWords = (input) => {
+  const line = input.type === 'date' && document.getElementById(`${input.id}-date`);
+  if (line) line.textContent = UI.dateWords(input.value);
+};
+document.addEventListener('input', (e) => showDateWords(e.target));
+document.addEventListener('reset', (e) => setTimeout(() => [...e.target.elements].forEach(showDateWords)));

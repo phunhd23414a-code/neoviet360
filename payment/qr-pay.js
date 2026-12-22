@@ -12,7 +12,12 @@ const QRPayPage = {
         <section class="pay-form" aria-label="Trả tiền theo mã QR">
           <div class="nv-section-head"><h2>Trả tiền theo mã QR</h2></div>
           <form id="qr-pay-form" class="nv-form" novalidate>
-            ${UI.field({ id: 'qr-amount-input', label: 'Số tiền', money: true, help: `Tối thiểu ${UI.money(QRPayPage.MIN)}`, required: true })}
+            <div class="nv-f">
+              <label for="qr-amount-input">Số tiền</label>
+              <div class="nv-input-box"><input type="number" inputmode="numeric" id="qr-amount-input" class="nv-input-money" data-money="" min="1000" required placeholder="0" autocomplete="off" aria-describedby="qr-amount-input-help qr-amount-input-error"><span class="nv-input-unit" aria-hidden="true">₫</span></div>
+              <p class="nv-f-help" id="qr-amount-input-help">Tối thiểu 1.000 ₫</p>
+              <p class="nv-f-error" id="qr-amount-input-error" role="alert" hidden></p>
+            </div>
             ${UI.field({ id: 'qr-merchant-name', label: 'Người nhận', value: 'Cửa hàng VietQR', required: true, attrs: 'maxlength="160"' })}
             ${UI.field({ id: 'qr-data-input', label: 'Nội dung mã QR', value: QRPayPage._link(), required: true, help: 'Dán chuỗi VietQR hoặc mã đơn hàng', attrs: 'maxlength="1024"' })}
             <div id="qr-problem"></div>

@@ -14,7 +14,12 @@ const EwalletPage = {
       </section>
       <section class="nv-section" aria-label="Nạp hoặc rút tiền">
         <form id="ewallet-form" class="nv-form" novalidate>
-          ${UI.field({ id: 'ewallet-amount-input', label: 'Số tiền muốn nạp hoặc rút', money: true, help: `Tối thiểu ${UI.money(EwalletPage.MIN)}`, required: true })}
+          <div class="nv-f">
+            <label for="ewallet-amount-input">Số tiền muốn nạp hoặc rút</label>
+            <div class="nv-input-box"><input type="number" inputmode="numeric" id="ewallet-amount-input" class="nv-input-money" data-money="" min="10000" required placeholder="0" autocomplete="off" aria-describedby="ewallet-amount-input-help ewallet-amount-input-error"><span class="nv-input-unit" aria-hidden="true">₫</span></div>
+            <p class="nv-f-help" id="ewallet-amount-input-help">Tối thiểu 10.000 ₫</p>
+            <p class="nv-f-error" id="ewallet-amount-input-error" role="alert" hidden></p>
+          </div>
           <div id="ewallet-problem"></div>
           <div class="nv-btns">
             ${UI.button('Rút tiền', { id: 'btn-ewallet-withdraw' })}

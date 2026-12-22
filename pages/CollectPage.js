@@ -458,10 +458,12 @@ const CollectPage = {
         <section class="pay-form" aria-label="${intent ? 'Thu khoản tiếp theo' : 'Tạo mã thu tiền'}">
           <div class="nv-section-head"><h2>${intent ? 'Thu khoản tiếp theo' : 'Tạo mã thu tiền'}</h2></div>
           <form id="collect-charge-form" class="nv-form" novalidate>
-            ${UI.field({
-              id: 'charge-amount', label: 'Số tiền cần thu', money: true, help: 'Tối thiểu 1.000 ₫', required: true,
-              suffix: '<button type="button" class="pay-zeros" id="btn-charge-zeros" aria-label="Thêm ba số 0">000</button>'
-            })}
+            <div class="nv-f">
+              <label for="charge-amount">Số tiền cần thu</label>
+              <div class="nv-input-box"><input type="number" inputmode="numeric" id="charge-amount" class="nv-input-money" data-money="" min="1000" required placeholder="0" autocomplete="off" aria-describedby="charge-amount-help charge-amount-error"><button type="button" class="pay-zeros" id="btn-charge-zeros" aria-label="Thêm ba số 0">000</button><span class="nv-input-unit" aria-hidden="true">₫</span></div>
+              <p class="nv-f-help" id="charge-amount-help">Tối thiểu 1.000 ₫</p>
+              <p class="nv-f-error" id="charge-amount-error" role="alert" hidden></p>
+            </div>
             <details class="pay-more">
               <summary>Thêm mô tả, đổi thời hạn (15 phút)${CollectPage._icon('chevron-down')}</summary>
               <div>

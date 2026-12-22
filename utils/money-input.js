@@ -1,5 +1,6 @@
 // neoviet360/utils/money-input.js
 // Fields for an amount in đồng show 1.000.000 while the person types. UI.field({ money: true }) makes one (data-money).
+// Plain markup may say <input type="number" data-money="">: it works as it is and becomes a grouped field here.
 // Read the number with MoneyInput.read(input), never with Number(input.value).
 const MoneyInput = {
   MAX_DIGITS: 15, // more than this is not an exact number in JavaScript
@@ -20,8 +21,16 @@ const MoneyInput = {
   /** "1.500.000,00 đ" or "1500000.00" on the clipboard: the part after the last mark is decimals when it is one or two digits long. */
   clean: (text) => MoneyInput.digits(String(text).trim().replace(/[^\d]+$/, '').replace(/[.,]\d{1,2}$/, '')),
 
+  /** A number field cannot show dots, so it becomes a text field with the number keyboard. */
+  upgrade: (input) => {
+    if (input.type !== 'number') return;
+    input.type = 'text';
+    if (input.value) MoneyInput.set(input, input.value);
+  },
+
   /** Groups what was typed and keeps the caret between the same two digits. data-money holds the text before this change. */
   format: (input, inputType = '') => {
+    if (input.type === 'number') input.type = 'text';
     const caret = input.selectionStart ?? input.value.length;
     let before = MoneyInput.digitsBefore(input.value, caret);
     let digits = input.value.replace(/\D/g, '');
@@ -53,6 +62,8 @@ const MoneyInput = {
   digitsBefore: (text, caret) => text.slice(0, caret).replace(/\D/g, '').length,
 
   listen: () => {
+    new MutationObserver(() => document.querySelectorAll('input[type="number"][data-money]').forEach(MoneyInput.upgrade))
+      .observe(document.documentElement, { childList: true, subtree: true });
     // Capture: the text is grouped before the page's own handler reads it.
     document.addEventListener('input', (e) => {
       if (e.target.matches?.('input[data-money]')) MoneyInput.format(e.target, e.inputType);
