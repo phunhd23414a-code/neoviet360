@@ -6,6 +6,7 @@ const prisma = require("../config/prisma");
 const { getPrismaTransactionOptions } = require("../utils/prismaTx");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
+const { budgetWindow, spendingWhere, budgetLabel } = require("../utils/budgetSpending");
 const { shouldUseDemoFallback } = require("../utils/dbHealth");
 const { validateBody, transferSchema } = require("../validation/schemas");
 const { verifyStepUpToken } = require("./auth.controller");
@@ -176,16 +177,14 @@ const transfer = asyncHandler(async (req, res) => {
         });
       }
 
-      const budgets = await tx.budget.findMany({
-        where: { userId: req.userId, category: category || "TRANSFER" }
-      });
+      // Limits are in đồng, and money moved to one's own account is not spent.
+      const countsAsSpending = fromCurrency === "VND" && to.userId !== req.userId;
+      const budgets = countsAsSpending
+        ? await tx.budget.findMany({ where: { userId: req.userId, category: category || "TRANSFER" } })
+        : [];
       for (const budget of budgets) {
         const spent = await tx.transaction.aggregate({
-          where: {
-            userId: req.userId,
-            category: budget.category,
-            createdAt: { gte: budget.startDate, lte: budget.endDate || new Date() }
-          },
+          where: { ...spendingWhere(req.userId, budgetWindow(budget)), category: budget.category },
           _sum: { amount: true }
         });
         const totalSpent = new Prisma.Decimal(spent._sum.amount || 0);
@@ -195,8 +194,8 @@ const transfer = asyncHandler(async (req, res) => {
             data: {
               userId: req.userId,
               type: "BUDGET",
-              title: "Budget Exceeded",
-              message: `You have exceeded your ${budget.category} budget of ${Number(limitDec.toFixed(2)).toLocaleString()} ${fromCurrency}`
+              title: "Vượt hạn mức chi tiêu",
+              message: `Bạn đã chi vượt hạn mức ${Number(limitDec.toFixed(0)).toLocaleString("vi-VN")} ₫ của mục ${budgetLabel(budget.category)}.`
             }
           });
         }

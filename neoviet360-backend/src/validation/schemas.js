@@ -314,6 +314,29 @@ const transferSchema = z
     message: "toAccountId or toAccountNumber is required"
   });
 
+// ==================== LIST FILTERS (query string) ====================
+const queryInt = (min, max, fallback) => z
+  .string({ error: `Must be an integer from ${min} to ${max}` })
+  .regex(/^\d{1,9}$/, `Must be an integer from ${min} to ${max}`)
+  .transform(Number)
+  .refine((n) => n >= min && n <= max, `Must be an integer from ${min} to ${max}`)
+  .default(fallback);
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const queryDate = z.string().trim().refine((v) => /^\d{4}-\d{2}-\d{2}/.test(v) && !Number.isNaN(Date.parse(v)), "Invalid date");
+// A date without a time is a day in Vietnam; as the end of a range it includes that whole day.
+const queryStart = queryDate.transform((v) => new Date(DATE_ONLY.test(v) ? `${v}T00:00:00.000+07:00` : v));
+const queryEnd = queryDate.transform((v) => new Date(DATE_ONLY.test(v) ? `${v}T23:59:59.999+07:00` : v));
+
+const listTransactionsSchema = z.object({
+  accountId: nonEmptyString(64).optional(),
+  category: nonEmptyString(80).optional(),
+  startDate: queryStart.optional(),
+  endDate: queryEnd.optional(),
+  limit: queryInt(1, 100, 50),
+  offset: queryInt(0, 100_000, 0)
+}).refine((q) => !q.startDate || !q.endDate || q.startDate <= q.endDate, "startDate must not be after endDate");
+
 function formatZodError(zodError) {
   const issues = Array.isArray(zodError?.issues) ? zodError.issues : [];
   const first = issues[0];
@@ -347,6 +370,7 @@ function validateBody(schema, body, { requireNonEmpty = false } = {}) {
 
 module.exports = {
   validateBody,
+  listTransactionsSchema,
   createAccountSchema,
   updateAccountSchema,
   createBudgetSchema,

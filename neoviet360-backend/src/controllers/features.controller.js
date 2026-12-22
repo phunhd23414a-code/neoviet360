@@ -2,6 +2,7 @@ const prisma = require("../config/prisma");
 const { tokenizeCard, maskCard } = require("../utils/cardMetadata");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
+const { withSpending } = require("../utils/budgetSpending");
 const {
   shouldUseDemoFallback,
   isSharedAccount,
@@ -48,18 +49,7 @@ const getBudgets = asyncHandler(async (req, res) => {
     where: { userId: req.userId },
     orderBy: { createdAt: "desc" }
   });
-  const budgetsWithSpent = await Promise.all(budgets.map(async (b) => {
-    const spent = await prisma.transaction.aggregate({
-      where: {
-        userId: req.userId,
-        category: b.category,
-        createdAt: { gte: b.startDate, lte: b.endDate || new Date() }
-      },
-      _sum: { amount: true }
-    });
-    return { ...b, spent: spent._sum.amount || 0 };
-  }));
-  res.json(budgetsWithSpent);
+  res.json(await withSpending(prisma, req.userId, budgets));
 });
 
 const createBudget = asyncHandler(async (req, res) => {
