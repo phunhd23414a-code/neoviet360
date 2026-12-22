@@ -1,3 +1,5 @@
+const outboxKick = require("../outbox/kick");
+const kickPrisma = require("../config/prisma");
 const crypto = require("crypto");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
@@ -103,7 +105,10 @@ const sepayWebhook = asyncHandler(async (req, res) => {
       headers: req.headers,
       payload: req.body
     });
-    return res.status(200).json(result);
+    res.status(200).json(result);
+    // A matched receipt committed AML / webhook events: deliver them now (best effort, after the response).
+    outboxKick.kickDispatch({ prisma: kickPrisma });
+    return undefined;
   } catch (err) {
     if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
       return res.status(err.statusCode).json({
