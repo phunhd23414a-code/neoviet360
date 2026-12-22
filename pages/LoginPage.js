@@ -27,6 +27,24 @@ const LoginPage = {
 
           <div id="login-form-container">
             <form id="spa-login-form" class="space-y-4">
+              <div role="group" aria-labelledby="login-account-label">
+                <p id="login-account-label" class="text-sm font-medium text-ai-muted mb-1.5">Chọn tài khoản có sẵn</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <button type="button" data-login-account data-email="admin@neoviet360.vn" data-password="password123" aria-pressed="true"
+                          class="text-left rounded-xl border border-white/10 bg-white/5 p-3 min-w-0 transition-colors hover:border-white/30 aria-pressed:border-[#00E676] aria-pressed:bg-[#00E676]/10">
+                    <span class="block text-white text-[13px] font-semibold">Admin</span>
+                    <span class="block text-ai-muted text-[11px] break-all">admin@neoviet360.vn</span>
+                    <span class="block text-ai-muted text-[11px]">Mật khẩu: password123</span>
+                  </button>
+                  <button type="button" data-login-account data-email="demo@neoviet360.vn" data-password="demo123" aria-pressed="false"
+                          class="text-left rounded-xl border border-white/10 bg-white/5 p-3 min-w-0 transition-colors hover:border-white/30 aria-pressed:border-[#00E676] aria-pressed:bg-[#00E676]/10">
+                    <span class="block text-white text-[13px] font-semibold">Demo</span>
+                    <span class="block text-ai-muted text-[11px] break-all">demo@neoviet360.vn</span>
+                    <span class="block text-ai-muted text-[11px]">Mật khẩu: demo123</span>
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <label class="block text-sm font-medium text-ai-muted mb-1.5">Email</label>
                 <div class="relative">
@@ -151,7 +169,33 @@ const LoginPage = {
     }
   },
 
+  /** Account cards fill the form; editing the form by hand clears the highlighted card. */
+  bindAccountPicker: () => {
+    const emailInput = document.getElementById('login-username');
+    const passwordInput = document.getElementById('login-password');
+    const cards = Array.from(document.querySelectorAll('[data-login-account]'));
+
+    const syncCards = () => {
+      cards.forEach((card) => {
+        const active = card.dataset.email === emailInput.value.trim().toLowerCase()
+          && card.dataset.password === passwordInput.value;
+        card.setAttribute('aria-pressed', String(active));
+      });
+    };
+
+    cards.forEach((card) => {
+      card.addEventListener('click', () => {
+        emailInput.value = card.dataset.email;
+        passwordInput.value = card.dataset.password;
+        syncCards();
+      });
+    });
+    [emailInput, passwordInput].forEach((input) => input.addEventListener('input', syncCards));
+  },
+
   bindEvents: () => {
+    LoginPage.bindAccountPicker();
+
     // Handle login form submission
     document.getElementById('spa-login-form').addEventListener('submit', async (e) => {
       e.preventDefault();

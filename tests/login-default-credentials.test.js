@@ -23,6 +23,14 @@ assert.equal(loginEmail, "admin@neoviet360.vn", "Login page should prefill the a
 assert.equal(DEMO_PASSWORDS[loginEmail], loginPassword, "Prefilled credentials must match backend DEMO_PASSWORDS (DB-down fallback)");
 assert.ok(DEMO_PASSWORDS["demo@neoviet360.vn"], "The separate demo account must stay available");
 
+// Account picker: every card must carry a pair the backend accepts, and the admin card is the default.
+const cards = [...loginPageContent.matchAll(/data-login-account data-email="([^"]+)" data-password="([^"]+)" aria-pressed="(true|false)"/g)];
+assert.deepEqual(cards.map((c) => c[1]), ["admin@neoviet360.vn", "demo@neoviet360.vn"]);
+for (const [, email, password] of cards) {
+  assert.equal(DEMO_PASSWORDS[email], password, `Card for ${email} must match backend DEMO_PASSWORDS`);
+}
+assert.deepEqual(cards.map((c) => c[3]), ["true", "false"], "Admin card is selected by default");
+
 // 2. Seed script must read ADMIN_EMAIL and ADMIN_PASSWORD from env (never hardcode admin credentials).
 assert.match(seedContent, /ADMIN_EMAIL/, "seed.js must read ADMIN_EMAIL from env");
 assert.match(seedContent, /ADMIN_PASSWORD/, "seed.js must read ADMIN_PASSWORD from env");
