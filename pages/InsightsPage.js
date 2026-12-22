@@ -573,9 +573,11 @@ const InsightsPage = {
     const container = document.getElementById('risk-score-container');
     if (!container) return;
     let anomalies = [];
+    // Real spending only: moving money into the customer's own savings is not a risk, and foreign amounts would skew the average.
+    const spending = (state.transactions || []).filter((tx) => Monthly.isSpending(tx));
     try {
       const seen = new Set();
-      anomalies = (aiAnalytics.getSummary(state.transactions || [], state.budgets || {}).anomalies || []).filter((a) => {
+      anomalies = (aiAnalytics.detectAnomalies(spending) || []).filter((a) => {
         const key = `${a.merchant || ''}|${a.amount || 0}`;
         return !seen.has(key) && seen.add(key);
       });
@@ -585,7 +587,7 @@ const InsightsPage = {
 
     container.innerHTML = `
       <div class="nv-section-head"><h2>Chỉ số rủi ro</h2>${UI.status(label, tone)}
-        <p>Mỗi khoản tiền ra gấp hơn 3 lần mức trung bình của bạn, hoặc nhiều khoản lớn trong một giờ, cộng 25 điểm.</p></div>
+        <p>Mỗi khoản chi gấp hơn 3 lần mức trung bình của bạn, hoặc nhiều khoản lớn trong một giờ, cộng 25 điểm.</p></div>
       <p><span class="nv-amount nv-amount-md">${score}</span> <span class="nv-muted">trên 100</span></p>
       ${anomalies.length
         ? UI.rows(anomalies.map((a) => UI.row({ icon: 'circle-alert', title: a.merchant || 'Nhiều giao dịch trong một giờ', note: UI.when(a), value: UI.money(a.amount) })))

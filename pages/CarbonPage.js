@@ -6,7 +6,7 @@ const CarbonPage = {
   /** kg CO₂e for every 1.000 ₫ spent. */
   factor(tx) {
     const cat = String(tx.category || '').toLowerCase();
-    if (cat.includes('transport') || cat.includes('di chuyển') || cat.includes('xe')) return 0.21;
+    if (cat.includes('transport') || cat.includes('travel') || cat.includes('di chuyển') || cat.includes('xe')) return 0.21;
     if (cat.includes('food') || cat.includes('ăn uống') || cat.includes('nhà hàng')) return 0.15;
     if (cat.includes('shopping') || cat.includes('mua sắm')) return 0.12;
     return 0.05;
