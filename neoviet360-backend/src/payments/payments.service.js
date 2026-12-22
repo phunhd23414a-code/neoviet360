@@ -1,3 +1,5 @@
+const { fromPrisma } = require("../outbox/outbox");
+const { enqueueReceipt: enqueueAmlReceipt } = require("../outbox/aml");
 const prisma = require("../config/prisma");
 const { getPrismaTransactionOptions } = require("../utils/prismaTx");
 const { httpError } = require("../utils/httpError");
@@ -1079,6 +1081,11 @@ async function processSepayWebhook({
             }
           });
 
+          // AML monitoring event for the receipt, committed with the ledger posting (outbox).
+
+          await enqueueAmlReceipt(fromPrisma(tx), { bankEvent: unmatchedEvent, merchant });
+
+
           await postLedgerEntry(tx, {
             merchantId: merchant.id,
             entryType: "UNMATCHED_RECEIPT",
@@ -1138,6 +1145,11 @@ async function processSepayWebhook({
               matchNote: reasonNote
             }
           });
+
+          // AML monitoring event for the receipt, committed with the ledger posting (outbox).
+
+          await enqueueAmlReceipt(fromPrisma(tx), { bankEvent: lateEvent, merchant });
+
 
           await postLedgerEntry(tx, {
             merchantId: merchant.id,
@@ -1237,6 +1249,11 @@ async function processSepayWebhook({
             amountVnd: -overpayPart
           });
         }
+
+        // AML monitoring event for the receipt, committed with the ledger posting (outbox).
+
+        await enqueueAmlReceipt(fromPrisma(tx), { bankEvent: matchedEvent, merchant });
+
 
         await postLedgerEntry(tx, {
           merchantId: merchant.id,

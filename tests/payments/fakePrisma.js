@@ -149,7 +149,8 @@ const TABLE_NAMES = [
   "ledgerEntries",
   "ledgerLines",
   "idempotencyKeys",
-  "users"
+  "users",
+  "outboxEvents"
 ];
 
 /**
@@ -939,8 +940,27 @@ function createFakePaymentsPrisma({ tablesMissing = false, onBeforeOp = null, en
       }
     };
 
+    // Raw SQL issued by the transactional outbox (enqueue) and the merchant-webhook check.
+    const $queryRawUnsafe = async (sql, ...values) => {
+      const text = String(sql).replace(/\s+/g, " ").trim();
+      await yieldAndHook({ model: "$queryRawUnsafe", op: "$queryRawUnsafe", sql: text, values, inTx: Boolean(txCtx) });
+      if (/^SELECT outbound_webhook_url FROM merchants WHERE id = \$1/i.test(text)) {
+        const row = getRow("merchants", values[0], txCtx);
+        return row && row.outboundWebhookUrl ? [{ outbound_webhook_url: row.outboundWebhookUrl }] : [];
+      }
+      if (/^INSERT INTO outbox_events/i.test(text)) {
+        const [topic, aggregateId, payload, idempotencyKey] = values;
+        const key = `${topic}|${idempotencyKey}`;
+        if (getRow("outboxEvents", key, txCtx)) return [];
+        writeRow("outboxEvents", key, { topic, aggregateId, payload: JSON.parse(payload), idempotencyKey }, txCtx);
+        return [{ id: key }];
+      }
+      throw new Error(`Unsupported $queryRawUnsafe SQL in fakePrisma: ${text}`);
+    };
+
     return {
       $queryRaw,
+      $queryRawUnsafe,
       user,
       merchant,
       apiKey,
@@ -1039,6 +1059,7 @@ function createFakePaymentsPrisma({ tablesMissing = false, onBeforeOp = null, en
   function installOn(targetPrisma) {
     const saved = {
       $queryRaw: targetPrisma.$queryRaw,
+      $queryRawUnsafe: targetPrisma.$queryRawUnsafe,
       $transaction: targetPrisma.$transaction,
       user: targetPrisma.user,
       merchant: targetPrisma.merchant,
@@ -1062,6 +1083,7 @@ function createFakePaymentsPrisma({ tablesMissing = false, onBeforeOp = null, en
       );
 
     targetPrisma.$queryRaw = (...args) => makeDelegates(null).$queryRaw(...args);
+    targetPrisma.$queryRawUnsafe = (...args) => makeDelegates(null).$queryRawUnsafe(...args);
     targetPrisma.$transaction = $transaction;
     for (const name of [
       "user",
