@@ -1,4 +1,4 @@
-const CACHE_NAME = 'neoviet360-v2';
+const CACHE_NAME = 'neoviet360-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -28,7 +28,16 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return cache.addAll(ASSETS);
-    })
+    }).then(() => self.skipWaiting())
+  );
+});
+
+// Drop the caches of older versions: caches.match() searches every cache, oldest first.
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((names) => Promise.all(names.filter((n) => n !== CACHE_NAME).map((n) => caches.delete(n))))
+      .then(() => self.clients.claim())
   );
 });
 
@@ -42,10 +51,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // For static assets, use cache-first strategy
+  // Static assets: network first, so a deploy reaches returning users; the cache is the offline copy.
   event.respondWith(
-    caches.match(request).then((response) => {
-      return response || fetch(request);
+    fetch(request).catch(async (error) => {
+      const cached = await caches.match(request);
+      if (cached) return cached;
+      throw error;
     })
   );
 });
