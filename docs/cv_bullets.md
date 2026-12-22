@@ -1,13 +1,13 @@
 # CV Bullet Pack — NeoViet360 payments platform (2026-12)
 
-Every figure below comes from a command run on `main` at `191a20d` on 2026-12-22, or from code and
+Every figure below comes from a command run on `main` at `191a20d` (platform tests) or `431199d` (full suite after N6) on 2026-12-22, or from code and
 migrations committed at that commit. Each one is listed in the source table. Nothing is extrapolated, and
 there are no latency, throughput or volume claims, because none were measured. The design behind the
 bullets is in [`PLATFORM.md`](PLATFORM.md).
 
 | Source | What it proves |
 |---|---|
-| `npm test` on `191a20d` (2026-12-22): `tests 348`, `suites 43`, `pass 348`, `fail 0` | Full Node suite is green |
+| `npm test` on `431199d` (2026-12-22): `tests 406`, `suites 60`, `pass 406`, `fail 0` | Full Node suite is green |
 | `node --test <file>` per file added by N1–N5, on `191a20d`: `cards/card-auth` 131, `payments/outcome-batching-pg` 17, `webhooks-ssrf-budget` 13, `outbox-pg` 12, `aml-link` 11, `dispatch-fairness-pg` 11, `merchant-webhooks` 9, `intent-expiry-pg` 7, `cards/card-recovery-dispatch` 4, `outbox-dispatch-route` 3 (total **218**) | Test coverage of the platform work |
 | `cd iso8583-sim; go test ./...` with Go 1.27.5 on `191a20d`: `ok` for 4 packages; `go test -v`: 40 top-level tests, 54 with subtests, 0 `FAIL` | The Go simulator's suite is green |
 | `neoviet360-backend/prisma/migrations/20261222000000_*` … `20261222050000_*` | 6 additive, idempotent migrations (outbox, webhooks, card authorizations, recovery lease, dispatch state, terminal/merchant ids) |
@@ -25,7 +25,8 @@ bullets is in [`PLATFORM.md`](PLATFORM.md).
 > - The database tests run on **PGlite** (in-process Postgres with the real migrations). The card
 >   claim/approval race has not been tested with two real PostgreSQL sessions, and recovery has not been
 >   tested end to end against the real Go simulator ([PLATFORM.md §10](PLATFORM.md#10-known-limits)).
-> - Observability (N6) is in review, not merged. Do not claim tracing or metrics.
+> - Observability (N6) is merged: redacted logs, trace context and a protected metrics endpoint. No trace
+>   collector is connected in production, so do not claim dashboards or production traces.
 > - Code was written with an AI pair (Claude) and reviewed by a second model in up to 3 rounds per PR. Be
 >   ready to explain every design choice yourself.
 
@@ -46,7 +47,7 @@ bullets is in [`PLATFORM.md`](PLATFORM.md).
   UUIDv5 `Idempotency-Key`, so every resend is an exact replay. A 200 only counts with a valid ingest
   acknowledgement. Each bank receipt gets its own payer id so it does not create a false fan-in hub, and
   simulator receipts are excluded.
-- Wrote **6** additive, idempotent migrations with RLS on and no policies. The full suite is **348** Node
+- Wrote **6** additive, idempotent migrations with RLS on and no policies. The full suite is **406** Node
   tests (0 failures), **218** of them for this work, with the database tests on PGlite using the real
   migrations.
 
@@ -62,7 +63,7 @@ bullets is in [`PLATFORM.md`](PLATFORM.md).
 - Nối nền tảng với dịch vụ giám sát AML đa tenant (repo riêng). Mỗi sự kiện có `Idempotency-Key` UUIDv5 tất
   định nên gửi lại là replay chính xác. HTTP 200 chỉ được tính khi có xác nhận ingest hợp lệ. Mỗi khoản nhận
   qua ngân hàng có mã người trả riêng để không tạo "hub" fan-in giả, và giao dịch từ bộ mô phỏng bị loại.
-- Viết **6** migration bổ sung, chạy lại an toàn, bật RLS không policy. Toàn bộ bộ kiểm thử có **348** test
+- Viết **6** migration bổ sung, chạy lại an toàn, bật RLS không policy. Toàn bộ bộ kiểm thử có **406** test
   Node (0 lỗi), trong đó **218** test cho phần này; test CSDL chạy trên PGlite với migration thật.
 
 ## 2. Payments Engineer
@@ -127,7 +128,7 @@ bullets is in [`PLATFORM.md`](PLATFORM.md).
 
 ## 4. Test counts
 
-- Node: **348** tests in **43** suites, **348** pass, **0** fail (`npm test`, `main` at `191a20d`,
+- Node: **406** tests in **60** suites, **406** pass, **0** fail (`npm test`, `main` at `431199d`,
   2026-12-22). **218** of them are in the 10 test files added by N1–N5 (per-file counts in the source table).
 - Go: `go test ./...` in `iso8583-sim/` is `ok` for `internal/gateway`, `internal/tcpserver`, `iso8583` and
   `issuer` (Go 1.27.5, same commit and date). That is **40** top-level tests, **54** with subtests, 0 failures.

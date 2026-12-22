@@ -15,7 +15,7 @@ card authorization. Everything here was checked against the code on `main` at co
 | Dispatcher | `neoviet360-backend/src/outbox/dispatcher.js`, `routes/outbox.routes.js`, `.github/workflows/outbox-dispatch.yml`, migration `20261222040000_outbox_dispatch_state` | merged |
 | N4 ISO 8583 simulator (Go) | `iso8583-sim/` | merged, deployed at `https://neoviet360-iso8583-sim.onrender.com` |
 | N5 Card authorization | `neoviet360-backend/src/cards/`, `controllers/cardAuth.controller.js`, migrations `20261222020000`, `030000`, `050000` | merged |
-| N6 Observability | — | in review on a separate branch; not on `main`, not described here |
+| N6 Observability | `neoviet360-backend/src/observability/`, `docs/OBSERVABILITY.md` | merged; described in OBSERVABILITY.md |
 
 Contents: [1. Architecture](#1-architecture) · [2. Money-first invariant](#2-money-first-invariant) ·
 [3. Outbox semantics](#3-outbox-semantics) · [4. Dispatcher](#4-dispatcher) · [5. AML link](#5-aml-link) ·

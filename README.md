@@ -41,14 +41,15 @@ network simulator written in Go. Full design and runbook: **[docs/PLATFORM.md](d
 | ISO 8583 simulator (`iso8583-sim/`) | Standard-library Go codec and in-memory issuer with public test cards, behind an HTTP gateway. Deployed at `https://neoviet360-iso8583-sim.onrender.com`. |
 | Card authorization (`neoviet360-backend/src/cards/`) | Write-ahead `PENDING` row, debit only on `00`, reversal on timeouts, recovery without the PAN, 22 s request deadline. The PAN is never stored or logged. |
 
-**Status (2026-12-22, `main` at `191a20d`):** N1–N5 are merged and production has the migrations and the
-Vercel env (`AML_API_URL`, `AML_API_KEY`, `OUTBOX_DISPATCH_SECRET`, `ISO8583_SIM_URL`). Observability (N6) is
-still in review. The traffic is demo/synthetic, the simulator is **not** a real card network, no real card
+**Status (2026-12-22, `main` at `431199d`):** N1–N6 are merged and production has the migrations and the
+Vercel env (`AML_API_URL`, `AML_API_KEY`, `OUTBOX_DISPATCH_SECRET`, `ISO8583_SIM_URL`). Observability (N6): redacted
+JSON logs, W3C trace context and a token-protected `/api/metrics` are live; no OTLP collector is configured
+([docs/OBSERVABILITY.md](docs/OBSERVABILITY.md)). The traffic is demo/synthetic, the simulator is **not** a real card network, no real card
 has gone through it, and everything runs on free tiers. Known limits:
 [PLATFORM.md §10](docs/PLATFORM.md#10-known-limits).
 
-**Tests (run 2026-12-22 on `191a20d`):**
-- `npm test`: **348 tests, 43 suites, 348 pass, 0 fail**. 218 of them are in the 10 test files added by
+**Tests (run 2026-12-22 on `431199d`):**
+- `npm test`: **406 tests, 60 suites, 406 pass, 0 fail**. 218 of them are in the 10 test files added by
   N1–N5 (outbox, dispatcher, AML link, webhooks and SSRF, intent expiry, card authorization and recovery).
   The database tests run on in-process PGlite with the real migrations, never against live services.
 - `cd iso8583-sim; go test ./...` (Go 1.27.5): `ok` for `internal/gateway`, `internal/tcpserver`, `iso8583` and
@@ -230,7 +231,7 @@ python -m src.pipeline.fetch_public_datasets
 
 ### 4. Run Tests & Evaluations
 ```bash
-# Node API, payments, outbox, webhooks and card suites (348 tests on 2026-12-22, 191a20d)
+# Node API, payments, outbox, webhooks and card suites (406 tests on 2026-12-22, 431199d)
 npm run build:ai
 npm test
 

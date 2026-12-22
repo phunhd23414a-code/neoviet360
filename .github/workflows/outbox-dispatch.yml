@@ -1,7 +1,7 @@
 name: Outbox dispatch
 
-# Delivers pending outbox events (AML monitoring, merchant webhooks) every 10 minutes. The API also kicks
-# the dispatcher on its own; this schedule guarantees delivery when traffic is quiet.
+# Delivers pending outbox events (AML monitoring, merchant webhooks), sweeps expired intents and recovers
+# card authorizations every 10 minutes. This schedule is the only automatic trigger.
 on:
   schedule:
     - cron: "*/10 * * * *"
