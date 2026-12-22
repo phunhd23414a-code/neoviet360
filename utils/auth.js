@@ -9,6 +9,20 @@ const AUTH_KEYS = {
 const SESSION_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 
 const DEMO_CREDENTIALS = {
+  'admin@neoviet360.vn': {
+    password: 'password123',
+    user: {
+      id: 'mock-001',
+      email: 'admin@neoviet360.vn',
+      name: 'Nguyễn Minh Phú',
+      fullName: 'Nguyễn Minh Phú',
+      phone: '0909123456',
+      kycStatus: 'VERIFIED',
+      tier: 'VIP',
+      provider: 'LOCAL',
+      mock: true
+    }
+  },
   'demo@neoviet360.vn': {
     password: 'demo123',
     user: {

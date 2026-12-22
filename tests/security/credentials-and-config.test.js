@@ -11,7 +11,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret-creds-cfg";
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
 describe("Admin Credentials, Seed, Rotation Script & Config Hardening", () => {
-  it("does not prefill admin credentials in pages/LoginPage.js or utils/auth.js or dbHealth.js", () => {
+  it("pre-filled admin credentials fall back only to mock sessions that admin-only routes reject", () => {
     const loginPage = fs.readFileSync(path.join(REPO_ROOT, "pages", "LoginPage.js"), "utf8");
     const authJs = fs.readFileSync(path.join(REPO_ROOT, "utils", "auth.js"), "utf8");
     const dbHealthJs = fs.readFileSync(
@@ -19,9 +19,17 @@ describe("Admin Credentials, Seed, Rotation Script & Config Hardening", () => {
       "utf8"
     );
 
-    assert.equal(loginPage.includes("admin@neoviet360.vn"), false, "LoginPage must not prefill admin email");
-    assert.equal(authJs.includes("admin@neoviet360.vn"), false, "utils/auth.js must not embed admin credentials");
-    assert.equal(dbHealthJs.includes("admin@neoviet360.vn"), false, "dbHealth.js must not embed admin demo credentials");
+    // The admin pair is pre-filled on purpose (owner decision 2026-12-22). Its offline copies must stay mock
+    // sessions, and admin-only handlers must refuse mock sessions, so the public pair grants no admin power
+    // while the database is down.
+    assert.match(loginPage, /id="login-username" value="admin@neoviet360\.vn"/);
+    assert.match(authJs, /'admin@neoviet360\.vn': \{[\s\S]*?mock: true/);
+    assert.match(dbHealthJs, /email: "admin@neoviet360\.vn",[\s\S]*?mock: true/);
+    const aiCtrl = fs.readFileSync(
+      path.join(REPO_ROOT, "neoviet360-backend", "src", "controllers", "ai.controller.js"),
+      "utf8"
+    );
+    assert.match(aiCtrl, /email !== adminEmail \|\| req\.user\?\.mock/, "admin-only routes must reject mock sessions");
   });
 
   it("seed.js refuses to seed an admin without ADMIN_EMAIL and ADMIN_PASSWORD env vars", async () => {

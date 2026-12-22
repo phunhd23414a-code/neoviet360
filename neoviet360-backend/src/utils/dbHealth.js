@@ -23,9 +23,26 @@ const DEMO_USER = {
   createdAt: "2025-02-01T08:00:00.000Z"
 };
 
-const DEMO_USERS = [DEMO_USER];
+// Pre-filled on the login page. With the database up, login checks the real admin row first (live
+// session); these mock copies are used only when the database is unavailable.
+const ADMIN_DEMO_USER = {
+  id: "mock-001",
+  email: "admin@neoviet360.vn",
+  name: "Nguyễn Minh Phú",
+  fullName: "Nguyễn Minh Phú",
+  avatar: null,
+  provider: "LOCAL",
+  phone: "0909123456",
+  kycStatus: "VERIFIED",
+  tier: "VIP",
+  mock: true,
+  createdAt: "2025-01-15T08:00:00.000Z"
+};
+
+const DEMO_USERS = [ADMIN_DEMO_USER, DEMO_USER];
 
 const DEMO_PASSWORDS = {
+  "admin@neoviet360.vn": "password123",
   "demo@neoviet360.vn": "demo123"
 };
 
