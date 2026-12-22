@@ -1,5 +1,10 @@
 const activeStores = new Set();
 
+function registerStore(store) {
+  activeStores.add(store);
+  return store;
+}
+
 function getClientIp(req) {
   return String(req.ip || req.socket?.remoteAddress || "unknown");
 }
@@ -11,8 +16,7 @@ function createRateLimiter({
   message = "Rate limit exceeded. Please retry later.",
   maxKeys = 5000
 } = {}) {
-  const hits = new Map();
-  activeStores.add(hits);
+  const hits = registerStore(new Map());
 
   return function rateLimitMiddleware(req, res, next) {
     const now = Date.now();
@@ -69,5 +73,6 @@ module.exports = {
   createRateLimiter,
   globalLlmRateLimiter,
   getClientIp,
+  registerStore,
   resetAllRateLimiters
 };
