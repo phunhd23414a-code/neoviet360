@@ -1,0 +1,36 @@
+/* Keeps pages that are not redone yet usable on the white canvas, together with the colour map in tailwind.config.js.
+   Delete a block once no page uses its classes, and this file once every page is built from components/UI.js. */
+
+#main-content:not(:has(> .nv)) { width: 100%; max-width: 1440px; margin: 0 auto; padding: 8px 17px 124px; font-size: 16px; }
+@media (min-width: 600px) { #main-content:not(:has(> .nv)) { padding: 20px 44px 60px; } }
+
+/* Glass and glow boxes become plain framed boxes */
+.layer-primary, .layer-secondary, .layer-tertiary, .hero-core, .glass-layer {
+  background: var(--nv-page) !important; border: 1px solid var(--nv-line) !important; border-radius: var(--nv-r-box);
+}
+.hero-core { background: var(--nv-band) !important; border-color: transparent !important; }
+button.layer-tertiary:hover, [onclick].layer-tertiary:hover, [onclick].layer-secondary:hover { background: var(--nv-hover) !important; }
+.energy-wave, .cyber-grid, #main-content [class^="blur-["], #main-content [class*=" blur-["] { display: none !important; }
+.bento-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
+[class*="shadow-["] { box-shadow: none !important; }
+[class*="drop-shadow"] { filter: none !important; }
+
+/* 9–12px text goes up to the smallest size allowed */
+:is([class*="text-[9px]"], [class*="text-[10px]"], [class*="text-[10.5px]"], [class*="text-[11px]"], [class*="text-[11.5px]"], [class*="text-[12px]"]) { font-size: 13px !important; }
+
+/* Fields need a border you can see */
+#main-content :is(input:not([type="range"], [type="checkbox"], [type="radio"]), select, textarea):not(.nv *),
+#neo-modal-content :is(input:not([type="range"], [type="checkbox"], [type="radio"]), select, textarea):not(.nv *) { min-height: 44px; border: 1px solid var(--nv-ink-2) !important; background-color: var(--nv-page); color: var(--nv-ink); }
+
+#main-content ::placeholder, #neo-modal-content ::placeholder { color: var(--nv-ink-2) !important; opacity: 1; }
+
+/* The bank card keeps its dark face */
+.card-3d-wrap { perspective: 1000px; }
+.card-3d-inner { transition: transform 400ms var(--nv-ease); transform-style: preserve-3d; }
+.card-3d-wrap:hover .card-3d-inner { transform: rotateY(180deg); }
+.card-front, .card-back { backface-visibility: hidden; }
+.card-back { transform: rotateY(180deg); }
+.card-front, .card-back { background: var(--nv-green) !important; }
+:is(.card-front, .card-back) :is(div, span, i, svg):not(.bg-white *, [class*="bg-white/"] *) { color: var(--nv-page) !important; }
+.bg-white.text-black, .bg-white .text-black, [class*="bg-white/"].text-black { color: var(--nv-ink) !important; }
+.card-back [class*="bg-white"] { background: var(--nv-page) !important; color: var(--nv-ink) !important; }

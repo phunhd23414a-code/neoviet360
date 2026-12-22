@@ -1,0 +1,310 @@
+// neoviet360/components/UI.js
+// Shared parts as plain functions that return HTML strings. Styles: styles/components.css. Rules and examples: DESIGN.md.
+//
+// Escaping: arguments named label, title, text, note, name, value, help, error and placeholder are escaped here.
+// Arguments named inner, body, actions and attrs are HTML: escape user data in them with UI.esc().
+const UI = {
+  CATEGORIES: {
+    salary: ['Tiền lương', 'briefcase'],
+    income: ['Thu nhập', 'briefcase'],
+    food: ['Ăn uống', 'coffee'],
+    transfer: ['Chuyển khoản', 'arrow-left-right'],
+    bill: ['Hóa đơn', 'receipt-text'],
+    shopping: ['Mua sắm', 'shopping-bag'],
+    health: ['Sức khỏe', 'heart-pulse'],
+    entertainment: ['Giải trí', 'clapperboard'],
+    travel: ['Di chuyển', 'car'],
+    education: ['Giáo dục', 'graduation-cap'],
+    investment: ['Đầu tư', 'trending-up'],
+    crypto: ['Đầu tư', 'trending-up'],
+    savings: ['Tiết kiệm', 'piggy-bank'],
+    loan: ['Khoản vay', 'hand-coins']
+  },
+
+  TX_STATUS: { success: 'Thành công', pending: 'Đang xử lý' },
+
+  // ---- Text and numbers ----
+  esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  },
+
+  /** 147.730.000 ₫. A negative number gets a real minus sign. */
+  money(amount, currency = 'VND') {
+    const value = Number(amount) || 0;
+    let text;
+    try {
+      text = formatUtils.currency(Math.abs(value), currency || 'VND');
+    } catch {
+      text = `${Math.abs(value).toLocaleString('vi-VN')} ${currency}`; // not a currency code Intl knows
+    }
+    return value < 0 ? `−${text}` : text;
+  },
+
+  /** +35.000.000 ₫ or −150.000 ₫, from the transaction type. */
+  signed(tx) {
+    return `${tx.type === 'credit' ? '+' : '−'}${this.money(Math.abs(tx.amount), tx.currency)}`;
+  },
+
+  /** 12,5% */
+  percent(value, digits = 1) {
+    return `${(Number(value) || 0).toLocaleString('vi-VN', { maximumFractionDigits: digits })}%`;
+  },
+
+  time(tx) {
+    return tx.timestamp || tx.date || '';
+  },
+
+  /** "14 thg 6, 2026, 08:30" */
+  when(tx) {
+    const date = new Date(this.time(tx));
+    return Number.isNaN(date.getTime()) ? 'Không rõ thời gian' : date.toLocaleString('vi-VN', { dateStyle: 'medium', timeStyle: 'short' });
+  },
+
+  /** [label, icon] of a transaction. */
+  category(tx) {
+    return this.CATEGORIES[tx.category] || ['Khác', tx.type === 'credit' ? 'landmark' : 'credit-card'];
+  },
+
+  txIcon(tx) {
+    return /tiết kiệm/i.test(tx.merchant || '') ? 'piggy-bank' : this.category(tx)[1];
+  },
+
+  /** Newest first; the demo file and the API do not promise an order. */
+  newest(count = Infinity, transactions = state.transactions || []) {
+    return [...transactions]
+      .sort((a, b) => (Date.parse(this.time(b)) || 0) - (Date.parse(this.time(a)) || 0))
+      .slice(0, count);
+  },
+
+  // ---- Small parts ----
+  icon(name, className = '') {
+    return NvIcons.svg(name, className);
+  },
+
+  /** In-app link: opens the route on click, works as a real link for a new tab. */
+  link(page, inner, className = '', attrs = '') {
+    return `<a href="#/${page}" data-go="${page}" class="${className}" ${attrs}>${inner}</a>`;
+  },
+
+  moreLink(page, label) {
+    return this.link(page, `${this.esc(label)}${this.icon('chevron-right')}`, 'nv-more-link');
+  },
+
+  /** kind: '' (outline) | 'main' (one per view) | 'quiet' | 'danger' | 'danger-main'. go = a route makes it a link. */
+  button(label, { kind = '', icon = '', id = '', type = 'button', block = false, go = '', attrs = '' } = {}) {
+    const className = `nv-btn ${kind ? `nv-btn-${kind}` : ''} ${block ? 'nv-btn-block' : ''}`;
+    const inner = `${icon ? this.icon(icon) : ''}<span>${this.esc(label)}</span>`;
+    if (go) return this.link(go, inner, className, `${id ? `id="${id}"` : ''} ${attrs}`);
+    return `<button type="${type}" class="${className}" ${id ? `id="${id}"` : ''} ${attrs}>${inner}</button>`;
+  },
+
+  /** Shows a spinner in a button and disables it. Returns a function that puts the button back. */
+  busy(button, text = 'Đang xử lý…') {
+    const before = button.innerHTML;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    button.innerHTML = `${this.icon('loader', 'nv-spin')}<span>${this.esc(text)}</span>`;
+    return () => {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      button.innerHTML = before;
+      if (button.ownerDocument.activeElement === button.ownerDocument.body) button.focus({ preventScroll: true }); // disabling it dropped the focus
+    };
+  },
+
+  /** The words to show for a caught error: the server's own message, or `fallback`. A lost connection never shows as "Failed to fetch". */
+  errorText(error, fallback = 'Có lỗi xảy ra. Bạn thử lại nhé.') {
+    const text = error?.message || '';
+    if (/failed to fetch|networkerror|load failed|aborted/i.test(text)) return 'Chưa kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại.';
+    return text || fallback;
+  },
+
+  /** tone: ok | warn | bad | note | '' (grey). The words carry the meaning, the colour only helps. size: '' | 'lg' (read from a metre away). */
+  status(label, tone = '', { icon = '', size = '', attrs = '' } = {}) {
+    return `<span class="nv-status ${size === 'lg' ? 'nv-status-lg' : ''}" data-tone="${tone}" ${attrs}>${icon ? this.icon(icon) : ''}${this.esc(label)}</span>`;
+  },
+
+  /** The label every simulated figure or action keeps. */
+  simulated(label = 'Mô phỏng') {
+    return this.status(label, 'note', { attrs: 'title="Dữ liệu mô phỏng, không phải tiền thật"' });
+  },
+
+  txStatus(tx) {
+    return this.status(this.TX_STATUS[tx.status] || 'Thất bại', { success: 'ok', pending: 'warn' }[tx.status] || 'bad');
+  },
+
+  /** size: 'lg' (the figure a page is about) | 'md' | ''. sign: show + for money in. */
+  amount(value, { currency = 'VND', size = '', sign = false, id = '' } = {}) {
+    const text = `${sign && value > 0 ? '+' : ''}${this.money(value, currency)}`;
+    return `<span class="nv-amount ${size ? `nv-amount-${size}` : ''} ${sign && value > 0 ? 'nv-in-money' : ''}" style="--len:${text.length}" ${id ? `id="${id}"` : ''}>${this.esc(text)}</span>`;
+  },
+
+  /** First letter of the given name, which comes last in Vietnamese. Replaces outside avatar images. */
+  avatar(name, { size = '' } = {}) {
+    const initial = (String(name || '').trim().split(/\s+/).pop() || 'K').charAt(0).toUpperCase();
+    return `<span class="nv-avatar ${size === 'lg' ? 'nv-avatar-lg' : ''}" aria-hidden="true">${this.esc(initial)}</span>`;
+  },
+
+  /** A bar for "used so far". Always put the numbers next to it. */
+  meter(value, max, label) {
+    const share = max > 0 ? (value / max) * 100 : 0;
+    return `<span class="nv-meter" data-tone="${share > 100 ? 'bad' : share > 80 ? 'warn' : ''}" role="img" aria-label="${this.esc(label)}: ${this.percent(share, 0)}"><span style="width:${Math.min(100, Math.max(0, share))}%"></span></span>`;
+  },
+
+  /** A bar for a part of the whole, 0–100. No warning colours. */
+  share(percent, label) {
+    return `<span class="nv-meter nv-meter-share" role="img" aria-label="${this.esc(label)}: ${this.percent(percent)}"><span style="width:${Math.min(100, Math.max(0, percent))}%"></span></span>`;
+  },
+
+  // ---- Page frame ----
+  /** Wraps a whole page. narrow: forms and settings. */
+  page(inner, { narrow = false } = {}) {
+    return `<div class="nv nv-page ${narrow ? 'nv-page-narrow' : ''}">${inner}</div>`;
+  },
+
+  /** back: route to fall back on when there is no history; leave out on the pages of the main menu. */
+  pageHead({ title, note = '', back = '', actions = '' }) {
+    return `<header class="nv-page-head">
+      <div class="nv-page-title">${back ? BackButton.render(back) : ''}<div><h1>${this.esc(title)}</h1>${note ? `<p>${this.esc(note)}</p>` : ''}</div></div>
+      ${actions ? `<div class="nv-page-actions">${actions}</div>` : ''}
+    </header>`;
+  },
+
+  section({ title = '', note = '', actions = '', body = '', id = '' }) {
+    return `<section class="nv-section" ${id ? `id="${id}"` : ''} ${title ? `aria-label="${this.esc(title)}"` : ''}>
+      ${title ? `<div class="nv-section-head"><h2>${this.esc(title)}</h2>${actions}${note ? `<p>${this.esc(note)}</p>` : ''}</div>` : ''}
+      ${body}
+    </section>`;
+  },
+
+  // ---- Rows ----
+  rows(items, attrs = '') {
+    return `<ul class="nv-rows" ${attrs}>${items.map((item) => `<li>${item}</li>`).join('')}</ul>`;
+  },
+
+  /**
+   * One line of a list. icon in a mint circle, or lead for other HTML (an avatar). value is text, end is HTML (a status, a button).
+   * go = opens a route; attrs with tap: true makes it a button (put data-*, id or onclick in attrs).
+   */
+  row({ icon = '', lead = '', title, note = '', value = '', valueNote = '', valueClass = '', end = '', go = '', tap = false, attrs = '' }) {
+    const inner = `${lead || (icon ? `<span class="nv-ring">${this.icon(icon)}</span>` : '')}
+      <span class="nv-row-text"><b>${this.esc(title)}</b>${note ? `<small>${this.esc(note)}</small>` : ''}</span>
+      ${value ? `<span class="nv-row-value"><b class="${valueClass}">${this.esc(value)}</b>${valueNote ? `<small>${this.esc(valueNote)}</small>` : ''}</span>` : ''}
+      ${end ? `<span class="nv-row-end">${end}</span>` : ''}${go && !value && !end ? this.icon('chevron-right') : ''}`;
+    if (go) return this.link(go, inner, 'nv-row', attrs);
+    return tap ? `<button type="button" class="nv-row" ${attrs}>${inner}</button>` : `<div class="nv-row" ${attrs}>${inner}</div>`;
+  },
+
+  /** A transaction from state.transactions; tapping it opens the details. */
+  txRow(tx, { when = true } = {}) {
+    const [category] = this.category(tx);
+    const status = tx.status && tx.status !== 'success' ? ` · ${this.TX_STATUS[tx.status] || 'Thất bại'}` : '';
+    const name = tx.merchant || 'Giao dịch';
+    const index = (state.transactions || []).indexOf(tx);
+    return this.row({
+      icon: this.txIcon(tx),
+      title: name,
+      note: `${category}${status}`,
+      value: this.signed(tx),
+      valueNote: when ? this.when(tx) : '',
+      valueClass: `nv-num ${tx.type === 'credit' ? 'nv-in-money' : ''}`,
+      tap: index >= 0,
+      attrs: index >= 0 ? `data-tx="${index}" aria-haspopup="dialog" aria-label="Xem chi tiết giao dịch ${this.esc(name)}, ${category}${status}, ${this.signed(tx)}"` : ''
+    });
+  },
+
+  /** Label and value pairs: [['Trạng thái', 'Thành công'], ...]. For HTML in the value pass { html }. */
+  facts(pairs) {
+    return `<dl class="nv-facts">${pairs.filter(Boolean).map(([label, value]) => `<div><dt>${this.esc(label)}</dt><dd>${value?.html ?? this.esc(value)}</dd></div>`).join('')}</dl>`;
+  },
+
+  // ---- Forms ----
+  /**
+   * Label on top, help under it, error under that. type: any input type, 'textarea' or 'select' (options: [[value, label], ...]).
+   * money: big digits. icon: at the start. suffix: HTML at the end, such as ₫ or a show-password button.
+   */
+  field({ id, label, type = 'text', value = '', help = '', error = '', placeholder = '', required = false, options = [], money = false, icon = '', suffix = '', attrs = '' }) {
+    const common = `id="${id}" ${required ? 'required' : ''} aria-describedby="${id}-help ${id}-error" ${error ? 'aria-invalid="true"' : ''} ${attrs}`;
+    let control;
+    if (type === 'select') {
+      control = `<select ${common}>${options.map(([v, text]) => `<option value="${this.esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${this.esc(text)}</option>`).join('')}</select>${this.icon('chevron-down')}`;
+    } else if (type === 'textarea') {
+      control = `<textarea ${common} placeholder="${this.esc(placeholder)}">${this.esc(value)}</textarea>`;
+    } else {
+      control = `<input type="${type}" class="${money ? 'nv-input-money' : ''}" value="${this.esc(value)}" placeholder="${this.esc(placeholder)}" ${common}>`;
+    }
+    return `<div class="nv-f ${error ? 'nv-f-bad' : ''}">
+      <label for="${id}">${this.esc(label)}</label>
+      <div class="nv-input-box">${icon ? this.icon(icon) : ''}${control}${suffix}</div>
+      <p class="nv-f-help" id="${id}-help" ${help ? '' : 'hidden'}>${this.esc(help)}</p>
+      <p class="nv-f-error" id="${id}-error" role="alert" ${error ? '' : 'hidden'}>${this.esc(error)}</p>
+    </div>`;
+  },
+
+  /** Sets the error of a UI.field; an empty message clears it. */
+  fieldError(id, message = '') {
+    const input = document.getElementById(id);
+    const line = document.getElementById(`${id}-error`);
+    if (!input || !line) return;
+    line.textContent = message;
+    line.hidden = !message;
+    input.closest('.nv-f')?.classList.toggle('nv-f-bad', Boolean(message));
+    if (message) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  },
+
+  /** On/off line. The caller handles the click and calls UI.setToggle(el, on). */
+  toggle({ label, note = '', on = false, icon = '', attrs = '' }) {
+    return `<button type="button" class="nv-row" role="switch" aria-checked="${on}" ${attrs}>${icon ? this.icon(icon) : ''}
+      <span class="nv-row-text"><b>${this.esc(label)}</b>${note ? `<small>${this.esc(note)}</small>` : ''}</span><span class="nv-switch" aria-hidden="true"></span></button>`;
+  },
+
+  setToggle(el, on) {
+    el.setAttribute('aria-checked', String(Boolean(on)));
+  },
+
+  /** Choices in one row: filters, periods, views. attr names the data attribute, so data-filter="all" and the like stay as they were. */
+  tabs({ label, items, active, attr = 'data-tab', id = '' }) {
+    return `<div class="nv-tabs" role="group" aria-label="${this.esc(label)}" ${id ? `id="${id}"` : ''}>${items.map(([value, text, { icon = '', disabled = false } = {}]) =>
+      `<button type="button" class="nv-tab" ${attr}="${this.esc(value)}" aria-pressed="${value === active}" ${disabled ? 'disabled' : ''}>${icon ? this.icon(icon) : ''}${this.esc(text)}</button>`).join('')}</div>`;
+  },
+
+  /** Marks one button of a UI.tabs group as chosen. */
+  setTab(button) {
+    button.closest('.nv-tabs').querySelectorAll('.nv-tab').forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+    button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  },
+
+  // ---- States ----
+  /** tone: '' (mint, information) | 'warn' | 'bad'. title is optional; body is HTML under the text. */
+  notice(text, { tone = '', title = '', icon = '', body = '', attrs = '' } = {}) {
+    const mark = icon || { warn: 'triangle-alert', bad: 'circle-alert' }[tone] || 'info';
+    return `<div class="nv-notice" data-tone="${tone}" ${tone === 'bad' ? 'role="alert"' : ''} ${attrs}>${this.icon(mark)}<div>${title ? `<b>${this.esc(title)}</b><br>` : ''}${this.esc(text)}${body}</div></div>`;
+  },
+
+  empty(title, { text = '', icon = 'inbox', action = '' } = {}) {
+    return `<div class="nv-blank"><span class="nv-ring">${this.icon(icon)}</span><b>${this.esc(title)}</b>${text ? `<p>${this.esc(text)}</p>` : ''}${action}</div>`;
+  },
+
+  /** Something failed to load. Give the retry button an id through retryId and bind it. */
+  problem(text, { retryId = '', retry = 'Thử lại' } = {}) {
+    return `<div class="nv-problem" role="status"><p>${this.esc(text)}</p>${retryId ? `<button type="button" class="nv-retry" id="${retryId}">${this.esc(retry)}</button>` : ''}</div>`;
+  },
+
+  loading(count = 3, label = 'Đang tải…') {
+    return `<ul class="nv-rows" role="status" aria-label="${this.esc(label)}">${'<li class="nv-wait"></li>'.repeat(count)}</ul>`;
+  },
+
+  // ---- Dialog: a sheet on phones, a centred box from 600px ----
+  /** size: md | lg | 2xl | 4xl. actions: buttons for the footer, main one last. Close with Modal.close() or data-do="close". */
+  dialog({ title, body, actions = '', size = 'md', className = '' }) {
+    return Modal.open(`<div class="nv nv-dialog">
+      <div class="nv-dialog-head"><h2 id="nv-dialog-title">${this.esc(title)}</h2>
+        <button type="button" class="nv-tool" data-do="close" aria-label="Đóng">${this.icon('x')}</button></div>
+      <div class="nv-dialog-body">${body}</div>
+      ${actions ? `<div class="nv-dialog-foot">${actions}</div>` : ''}
+    </div>`, size, { className });
+  }
+};
+
+window.UI = UI;

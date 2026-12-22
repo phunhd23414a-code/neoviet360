@@ -124,7 +124,7 @@ const aiClient = (() => {
       }
       return { ok: true };
     } catch (err) {
-      const msg = err && err.name === 'AbortError' ? 'Kết nối SSE quá thời gian chờ.' : 'Lỗi kết nối SSE.';
+      const msg = err && err.name === 'AbortError' ? 'Trợ lý AI trả lời quá lâu. Bạn thử lại nhé.' : 'Chưa kết nối được trợ lý AI. Bạn thử lại nhé.';
       if (handlers.onError) handlers.onError({ message: msg });
       return { ok: false, error: msg };
     } finally {

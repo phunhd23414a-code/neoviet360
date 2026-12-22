@@ -1,11 +1,11 @@
 {
   "name": "NeoViet 360",
   "short_name": "NeoViet",
-  "description": "AI Financial Platform",
+  "description": "Ngân hàng số",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#07111F",
-  "theme_color": "#00BCD4",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [
     {
       "src": "./public/logo.svg",

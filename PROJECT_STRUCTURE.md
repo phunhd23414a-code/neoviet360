@@ -116,7 +116,7 @@ src/
 |-----------|----------|
 | `Header.js` | Header navigation |
 | `BottomNav.js` | Mobile bottom navigation |
-| `UserMenu.js` | User dropdown menu |
+| `UI.js`, `ChartTheme.js` | Shared page parts and chart look, see `DESIGN.md` |
 | `Modal.js` | Generic modal |
 | `LogoutModal.js` | Logout confirmation |
 | `AICoachModal.js` | AI Coach chat |
@@ -124,7 +124,7 @@ src/
 | `TransactionDetailModal.js` | Transaction details |
 | `Chart.js` | Chart wrapper |
 | `TrendAnalysisChart.js` | Trend analysis |
-| `Sidebar.js` | Desktop sidebar |
+| `HomeShell.js` | Top bar, phone bar, "Thêm" sheet, user menu |
 
 ### Banking Features
 
@@ -211,8 +211,8 @@ src/
 
 | File | Mục đích |
 |------|----------|
-| `globals.css` | Global styles |
-| `theme.css` | Theme variables |
+| `tokens.css`, `components.css`, `shell.css` | Design values, shared parts, app frame |
+| `legacy.css` | Keeps pages that are not redone yet readable |
 | `components.css` | Component styles |
 
 ## PWA Features

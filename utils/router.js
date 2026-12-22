@@ -148,20 +148,22 @@ const router = {
       } else if (page === 'security') {
         SecurityPage.render(mainContent);
       } else {
-        mainContent.innerHTML = `<div class="p-10 text-center text-ai-muted font-mono">Module [${page}] đang được phát triển.</div>`;
+        mainContent.innerHTML = UI.page(UI.empty('Không tìm thấy trang này', { icon: 'search', action: UI.button('Về trang chủ', { kind: 'main', go: 'dashboard' }) }));
       }
 
     }
   },
 
-  /** Khung trang chủ trong lúc chờ dữ liệu lần đầu, thay cho màn hình trống. Chưa bấm được gì cho tới khi có dữ liệu. */
+  /** Khung trang trong lúc chờ dữ liệu lần đầu, thay cho màn hình trống. Chưa bấm được gì cho tới khi có dữ liệu. */
   _showLoading(page) {
     const app = document.getElementById('app');
     app.classList.remove('hidden');
     document.getElementById('auth-layout').classList.add('hidden');
     Header.render(document.getElementById('header-container'), page);
     BottomNav.render(document.getElementById('bottom-nav-container'), page);
-    DashboardPage.renderLoading(document.getElementById('main-content'));
+    const main = document.getElementById('main-content');
+    if (page === 'dashboard') DashboardPage.renderLoading(main);
+    else main.innerHTML = UI.page(UI.loading(5));
     app.inert = true;
   },
 
@@ -174,7 +176,7 @@ const router = {
       if (auth.isLoggedIn()) {
         const hash = window.location.hash.replace('#/', '');
         const page = hash ? hash : 'dashboard';
-        if (window.HomeShell?.has(page)) router._showLoading(page);
+        router._showLoading(page);
         await state.initData();
         router.navigate(page);
       } else {
