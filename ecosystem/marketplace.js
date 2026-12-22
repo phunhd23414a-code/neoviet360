@@ -1,109 +1,72 @@
 // neoviet360/ecosystem/marketplace.js
+// The way in to products and the smaller services. The products in data/products.json are samples, not offers.
 const MarketplacePage = {
+  ICONS: { card: 'credit-card', invest: 'trending-up', insurance: 'shield-check', loan: 'hand-coins' },
+
+  _products: [],
+
   render: async (container) => {
-    const products = await api.fetchJSON('./data/products.json') || [];
+    const show = (products) => {
+      container.innerHTML = UI.page(`
+        ${UI.pageHead({ title: 'Hệ sinh thái' })}
+        <div class="nv-split max-[999px]:gap-0 [&>:first-child]:mt-0">
+          ${UI.section({ title: 'Sản phẩm', actions: UI.simulated(), body: `<p class="nv-small nv-muted mb-2">Sản phẩm mẫu. Lãi suất, mức hoàn tiền và ưu đãi chỉ để minh họa, không phải lời chào bán.</p>${products}` })}
+          ${UI.section({
+            title: 'Dịch vụ khác',
+            body: UI.rows([
+              UI.row({ icon: 'arrow-left-right', title: 'Đổi ngoại tệ', note: 'Đổi từ tiền đồng theo tỷ giá mẫu', go: 'fx-exchange' }),
+              UI.row({ icon: 'coins', title: 'Giá tiền mã hóa', note: 'Xem bảng giá mẫu', go: 'crypto' }),
+              UI.row({ icon: 'trending-up', title: 'Đầu tư', note: 'Danh mục cổ phiếu mẫu', go: 'invest' }),
+              UI.row({ icon: 'gift', title: 'Điểm thưởng', note: 'Xem điểm và đổi quà', go: 'rewards' })
+            ])
+          })}
+        </div>`);
+    };
 
-    const productHtml = products.map(p => `
-      <div class="layer-tertiary p-6 rounded-3xl flex flex-col justify-between group hover:border-status-highlight/50 transition-all min-h-[220px]">
-        <div>
-          <div class="inline-flex items-center gap-2 bg-status-highlight/10 px-2.5 py-1 rounded-md border border-status-highlight/20 mb-4">
-             <span class="text-[10px] font-mono text-status-highlight uppercase">${p.highlight}</span>
-          </div>
-          <h3 class="text-white font-bold text-[16px] mb-2">${p.name}</h3>
-          <p class="text-ai-muted text-[13px] leading-relaxed">${p.desc}</p>
-        </div>
-        <button onclick='MarketplacePage.explore(${JSON.stringify(p).replace(/'/g, "'")})' class="w-full mt-6 bg-white/5 hover:bg-status-highlight/20 text-white hover:text-status-highlight border border-white/10 hover:border-status-highlight/50 py-3 rounded-xl font-semibold transition-all text-[13px]">
-          Khám Phá
-        </button>
-      </div>
-    `).join('');
+    show(UI.loading(4, 'Đang tải sản phẩm…'));
+    const products = await api.fetchJSON('./data/products.json');
+    if (state.currentPage !== 'marketplace') return; // left the page while it was loading
 
-    container.innerHTML = `
-      <div class="max-w-5xl mx-auto w-full pt-4 animate__animated animate__fadeIn">
-        <div class="flex items-center gap-3 mb-8">
-          ${BackButton.render()}
-          <h2 class="text-xl font-bold text-white tracking-wide">Ecosystem Hub (Hệ Sinh Thái)</h2>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          ${productHtml}
-        </div>
-      </div>
-    `;
-    lucide.createIcons();
+    if (!Array.isArray(products)) {
+      show(UI.problem('Chưa tải được danh sách sản phẩm.', { retryId: 'btn-market-retry' }));
+      document.getElementById('btn-market-retry').addEventListener('click', () => MarketplacePage.render(container));
+      return;
+    }
+    MarketplacePage._products = products;
+    show(products.length
+      ? UI.rows(products.map(MarketplacePage.row))
+      : UI.empty('Chưa có sản phẩm nào', { icon: 'store' }));
+    container.querySelectorAll('[data-product]').forEach((row) => row.addEventListener('click', () => MarketplacePage.explore(products[Number(row.dataset.product)])));
   },
 
-  explore: (product) => {
-    const benefitsHtml = product.benefits ? product.benefits.map(b => `
-      <li class="flex items-start gap-3 text-ai-muted text-sm">
-        <i data-lucide="check-circle" class="w-4 h-4 text-status-highlight shrink-0 mt-0.5"></i>
-        <span>${b}</span>
-      </li>
-    `).join('') : '';
+  row: (product, index) => `<button type="button" class="nv-row" data-product="${index}" aria-haspopup="dialog">
+    <span class="nv-ring">${UI.icon(MarketplacePage.ICONS[product.type] || 'package')}</span>
+    <span class="nv-row-text"><b>${UI.esc(product.name)}</b><small>${UI.esc(product.desc)}</small>
+      ${product.highlight ? `<small class="font-semibold">${UI.esc(product.highlight)}</small>` : ''}</span>
+    ${UI.icon('chevron-right')}
+  </button>`,
 
-    const html = `
-      <div class="p-8 border-b border-white/5">
-        <div class="flex justify-between items-start mb-6">
-          <div>
-            <span class="text-[10px] font-mono text-status-highlight uppercase tracking-widest border border-status-highlight/30 px-2 py-0.5 rounded mb-2 inline-block">Sản phẩm Hệ sinh thái</span>
-            <h3 class="text-white text-2xl font-bold">${product.name}</h3>
-          </div>
-          <button onclick="Modal.close()" class="text-ai-muted hover:text-white transition-colors">
-            <i data-lucide="x" class="w-6 h-6"></i>
-          </button>
-        </div>
-        
-        <div class="space-y-6">
-          <div>
-            <h4 class="text-white font-bold mb-2 flex items-center gap-2">
-              <i data-lucide="info" class="w-4 h-4 text-status-highlight"></i>
-              Chi tiết
-            </h4>
-            <p class="text-ai-muted leading-relaxed text-sm">${product.fullDesc || product.desc}</p>
-          </div>
-          
-          <div>
-            <h4 class="text-white font-bold mb-3 flex items-center gap-2">
-              <i data-lucide="zap" class="w-4 h-4 text-status-highlight"></i>
-              Lợi ích vượt trội
-            </h4>
-            <ul class="space-y-3">
-              ${benefitsHtml}
-            </ul>
-          </div>
-        </div>
-      </div>
-      <div class="p-6 flex gap-4">
-        <button onclick="Modal.close()" class="flex-1 py-4 rounded-xl bg-white/5 text-white font-bold hover:bg-white/10 transition-all">
-          ĐÓNG
-        </button>
-        <button onclick="MarketplacePage.register('${product.name}')" class="flex-1 bg-status-highlight text-black py-4 rounded-xl font-bold hover:shadow-[0_0_20px_rgba(0,245,255,0.4)] transition-all">
-          ĐĂNG KÝ NGAY
-        </button>
-      </div>
-    `;
-    Modal.open(html);
-    lucide.createIcons();
+  explore: (product) => {
+    const benefits = product.benefits || [];
+    UI.dialog({
+      title: product.name,
+      size: 'lg',
+      body: `<div class="nv-form">
+        <div>${UI.simulated('Sản phẩm mô phỏng')}</div>
+        <p>${UI.esc(product.fullDesc || product.desc)}</p>
+        ${benefits.length ? `<div><h3>Quyền lợi trong ví dụ này</h3>
+          <ul class="grid gap-2">${benefits.map((b) => `<li class="flex items-start gap-3">${UI.icon('check', 'nv-in-money mt-0.5')}<span>${UI.esc(b)}</span></li>`).join('')}</ul></div>` : ''}
+      </div>`,
+      actions: `
+        ${UI.button('Đóng', { attrs: 'data-do="close"' })}
+        ${UI.button('Đăng ký thử', { kind: 'main', id: 'btn-market-register' })}`
+    });
+    document.getElementById('btn-market-register').addEventListener('click', () => MarketplacePage.register(product.name));
   },
 
   register: (productName) => {
     Modal.close();
-    const toast = document.createElement('div');
-    toast.className = 'animate__animated animate__fadeInUp glass-layer border-l-4 border-status-success p-4 rounded-xl shadow-2xl flex items-center gap-3 pointer-events-auto';
-    toast.innerHTML = `
-      <div class="w-8 h-8 rounded-full bg-status-success/20 flex items-center justify-center text-status-success">
-        <i data-lucide="check-circle" class="w-5 h-5"></i>
-      </div>
-      <div>
-        <p class="text-white text-sm font-bold">Đăng ký thành công!</p>
-        <p class="text-ai-muted text-xs">Yêu cầu đăng ký ${productName} đã được gửi. Chuyên viên sẽ liên hệ bạn sớm.</p>
-      </div>
-    `;
-    document.getElementById('toast-container').appendChild(toast);
-    lucide.createIcons();
-    setTimeout(() => {
-      toast.classList.replace('animate__fadeInUp', 'animate__fadeOutDown');
-      setTimeout(() => toast.remove(), 500);
-    }, 3000);
+    Toast.success(`Đã đăng ký thử ${productName}. Đây là mô phỏng, không có yêu cầu nào được gửi đi.`, { duration: 6000 });
   }
 };
 
