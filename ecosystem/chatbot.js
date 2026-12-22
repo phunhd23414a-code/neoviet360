@@ -178,7 +178,7 @@ const ChatbotPage = {
     ChatbotPage.append();
     ChatbotPage.showBusy();
 
-    const answer = await ChatbotPage.fetchAnswer(text, history, run.abort.signal);
+    const answer = await ChatbotPage.fetchAnswer(text, run.abort.signal);
 
     // Stopped, or signed out meanwhile (sign-out starts a new history): the answer belongs to nobody.
     const mine = ChatbotPage._run === run;
@@ -191,39 +191,16 @@ const ChatbotPage = {
     ChatbotPage.append();
   },
 
-  /** Backend first, then Gemini if a client key was set, then an answer written in advance that says so. Never throws. */
-  fetchAnswer: async (text, history, signal) => {
+  /** The server answers; without it, an answer written in advance that says so. Never throws. */
+  fetchAnswer: async (text, signal) => {
     const reply = (value, extra = {}) => ({ role: 'model', parts: [{ text: value }], ...extra });
     try {
-      if (window.api?.external?.chat) {
-        try {
-          const result = await window.api.external.chat(text, { signal });
-          if (result?.reply) {
-            return reply(result.reply, result.source === 'smart_assistant' ? { note: 'Câu trả lời theo mẫu có sẵn, không phải do AI viết.' } : {});
-          }
-        } catch (backendErr) {
-          if (signal?.aborted) return null;
-          console.warn('Backend AI chat unavailable, falling back:', backendErr?.message);
-        }
-      }
-
-      if (typeof CONFIG !== 'undefined' && CONFIG.GEMINI_API_KEY) {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${CONFIG.GEMINI_API_KEY}`, {
-          method: 'POST',
-          signal,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            system_instruction: { parts: [{ text: 'Bạn là trợ lý AI cao cấp của hệ sinh thái ngân hàng số NeoViet 360. Trả lời ngắn gọn, chuyên nghiệp, thông minh bằng tiếng Việt.' }] },
-            contents: history.map(({ role, parts }) => ({ role, parts }))
-          })
-        });
-        const data = window.api?.safeParseResponse
-          ? await window.api.safeParseResponse(res)
-          : await res.json();
-        const direct = !data?.error && data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (direct) return reply(direct);
+      const result = await api.external.chat(text, { signal });
+      if (result?.reply) {
+        return reply(result.reply, result.source === 'smart_assistant' ? { note: 'Câu trả lời theo mẫu có sẵn, không phải do AI viết.' } : {});
       }
     } catch (error) {
+      if (signal?.aborted) return null;
       console.warn('Chatbot error:', error?.message);
     }
     return reply(ChatbotPage.buildLocalFallbackReply(text), { note: 'Chưa kết nối được trợ lý AI. Đây là câu trả lời soạn sẵn.', retry: text });
