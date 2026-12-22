@@ -76,22 +76,30 @@ All are public test numbers (Luhn-valid, never issued to real cardholders).
 
 ## Response codes (field 39)
 
-Checks run in this order for an authorization:
+Checks run in this order for an authorization (the order of
+`Issuer.authorize` and `Issuer.decide` in `issuer/issuer.go`); the first that
+applies decides the answer:
 
-| Code | When |
-|---|---|
-| 30 | Required field missing (2,3,4,7,11,37,41,42,49) |
-| — | Same RRN seen before with identical content → the original response is returned again (no second hold) |
-| 94 | Same RRN with different PAN/amount/STAN/terminal/merchant/currency, or the RRN was already reversed before the authorization arrived |
-| 91 | Chaos: issuer unavailable with probability `ISSUER_CHAOS_RATE` (seeded RNG; not stored, so a retry can succeed) |
-| 12 | Currency is not 704 |
-| 13 | Amount is zero |
-| 14 | PAN fails Luhn, is unknown, or field 14 does not match the card's expiry |
-| 05 | Card blocked (do not honour) |
-| 54 | Card expired |
-| 61 | Amount above the card's per-transaction limit |
-| 51 | Amount above available balance (balance − holds) |
-| 00 | Approved: funds are held, field 38 carries the auth code |
+| # | Code | When |
+|---|---|---|
+| 1 | 30 | Required field missing (2,3,4,7,11,37,41,42,49) |
+| 2 | — | Same RRN seen before with identical content (PAN, processing code, amount, STAN, expiry (field 14, present or absent), terminal, merchant, currency) → the original response is returned again (no second hold) |
+| 3 | 94 | Same RRN with any of those fields different |
+| 4 | 94 | The RRN was already reversed (tombstoned) before the authorization arrived |
+| 5 | 91 | Chaos: issuer unavailable with probability `ISSUER_CHAOS_RATE` (seeded RNG; not stored, so a retry can succeed) |
+| 6 | 91 | Record store full of active holds (see "Memory bounds"); not stored |
+| 7 | 12 | Currency is not 704 |
+| 8 | 13 | Amount is not a positive integer |
+| 9 | 14 | PAN fails Luhn or is not a known test card |
+| 10 | 05 | Card blocked (do not honour) |
+| 11 | 54 | Card expired |
+| 12 | 14 | Field 14 present and different from the card's expiry |
+| 13 | 61 | Amount above the card's per-transaction limit |
+| 14 | 51 | Amount above available balance (balance − holds) |
+| 15 | 00 | Approved: funds are held, field 38 carries the auth code |
+
+Declines from steps 7–14 are stored like approvals, so an identical resend
+replays them.
 
 Reversal (`0400`), located by RRN and then checked against the original
 authorization: PAN (2), processing code (3), amount (4, exact n12 value),
@@ -99,6 +107,10 @@ terminal (41), merchant (42), currency (49) and, when present, field 90
 (original MTI `0100` + original STAN) must all match. Field 2 may be left out
 (see "Recovery without the PAN"); then field 11 must equal the original STAN
 instead.
+
+Reversal checks run in this order: 30 (missing field) → 91 (chaos) → 25
+(unknown RRN; 91 instead if the record store is full of active holds and the
+tombstone cannot be stored) → 12 (mismatch) → 00.
 
 | Code | When |
 |---|---|
@@ -118,6 +130,29 @@ field 2 removed (re-added from the resend itself).
 
 All state is protected by one mutex; a concurrency test checks that exactly
 `balance / amount` authorizations are approved under contention.
+
+### Memory bounds
+
+Authorization records and reversal tombstones are kept in memory with a TTL
+and a cap (`ISSUER_RECORD_TTL`, default `24h`; `ISSUER_MAX_RECORDS`, default
+100 000, counting records + tombstones together):
+
+- An approved, unreversed authorization (active hold) expires `ISSUER_RECORD_TTL`
+  after approval; its hold is then **released**, like a real authorization
+  expiring. A reversal arriving after that answers 25.
+- A declined or reversed record, or a tombstone, is forgotten
+  `ISSUER_RECORD_TTL` after it settled (declined / reversed / tombstoned). After
+  that an identical resend is treated as new, and a late authorization for a
+  tombstoned RRN is no longer refused — callers must not resend or deliver
+  authorizations older than the TTL.
+- At the cap, the oldest settled entry is evicted first. **An active hold is
+  never evicted before its TTL**: when every stored entry is an active hold, a
+  new authorization (or a reversal that would need a new tombstone) answers 91
+  and stores nothing; reversals of stored holds still work and free room.
+
+Expiry is checked lazily on every authorization, reversal, status query and
+card snapshot (two age-ordered lists, so each check only looks at the oldest
+entries).
 
 ## HTTP gateway
 
@@ -159,6 +194,28 @@ keeps at most a 4-digit MTI and replaces everything else, bitmap included, with
 an unsupported MTI are logged the same way (no hex).
 
 `GET /health` → `{"status":"ok"}`.
+
+### Shared-secret token
+
+If `ISO_SIM_TOKEN` is set (environment only, no flag), `POST /authorize`,
+`POST /reverse` and `POST /status` require `Authorization: Bearer <token>`
+(scheme case-insensitive; compared in constant time over SHA-256 digests, so
+neither content nor length leaks through timing). A missing or wrong token
+answers 401 `{"error":"unauthorized"}` with `WWW-Authenticate: Bearer` and the
+request never reaches the issuer. `GET /health` stays open for health checks.
+Unset (the default) keeps every route open, as before — fine for a local demo,
+not for anything reachable from the internet. Use a long random value (e.g.
+`openssl rand -hex 32`) and set it as a secret, never in `render.yaml`. The TCP
+listener has no authentication; keep it off (`ISO_TCP_ADDR=off`, as in
+`render.yaml`) or on a private network.
+
+**Follow-up (not done here):** the NeoViet360 Node client
+(`neoviet360-backend/src/cards/issuerClient.js`) does not send this header yet.
+Before setting `ISO_SIM_TOKEN` on a deployed simulator, add an
+`ISO8583_SIM_TOKEN` env var to the backend and have the client send
+`Authorization: Bearer $ISO8583_SIM_TOKEN` on `/authorize`, `/reverse` and
+`/status`; otherwise every card call will get 401 (treated as an unknown
+outcome).
 
 ### Recovery without the PAN
 
@@ -381,6 +438,9 @@ go run ./cmd/iso8583-sim            # HTTP :8080, TCP :8583
 | `ISO_TCP_ADDR` / `-tcp-addr` | `:8583` | TCP listener, `off` to disable |
 | `ISSUER_CHAOS_RATE` / `-chaos-rate` | `0` | Probability of answering 91 |
 | `ISSUER_SEED` / `-seed` | current time | Chaos RNG seed |
+| `ISSUER_RECORD_TTL` / `-record-ttl` | `24h` | Lifetime of authorization records and tombstones (Go duration) |
+| `ISSUER_MAX_RECORDS` / `-max-records` | `100000` | Cap on records + tombstones (oldest settled evicted first) |
+| `ISO_SIM_TOKEN` | unset | Shared secret required as `Authorization: Bearer` on `/authorize`, `/reverse`, `/status` |
 
 HTTP server timeouts: read-header 5 s, read 10 s, write 10 s, idle 60 s. TCP: 60 s
 idle deadline per connection, 4096-byte max frame; malformed frames close the
@@ -397,6 +457,7 @@ built locally (no Docker on the development machine).
 
 ## Limitations
 
-- In-memory only: restarting the service forgets holds, idempotency records and tombstones.
+- In-memory only: restarting the service forgets holds, idempotency records and
+  tombstones; records also expire after `ISSUER_RECORD_TTL` (see "Memory bounds").
 - No MAC/PIN blocks, no track data, no EMV (field 55), no partial reversals or captures.
 - Amounts are checked as integers; the simulator does not settle or post to a ledger.

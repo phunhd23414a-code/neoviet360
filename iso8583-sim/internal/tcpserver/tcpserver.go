@@ -72,10 +72,12 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	conns := make(map[net.Conn]struct{})
+	closing := false // set under mu once shutdown has closed the tracked conns
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
 		mu.Lock()
+		closing = true
 		for c := range conns {
 			_ = c.Close()
 		}
@@ -91,6 +93,14 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			return err
 		}
 		mu.Lock()
+		if closing {
+			// Accepted after shutdown already closed every tracked conn: nobody
+			// would close this one, and wg.Wait would block until its idle
+			// timeout. Drop it; the next Accept fails on the closed listener.
+			mu.Unlock()
+			_ = c.Close()
+			continue
+		}
 		conns[c] = struct{}{}
 		mu.Unlock()
 		wg.Add(1)

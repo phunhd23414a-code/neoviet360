@@ -6,6 +6,8 @@ package gateway
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +33,10 @@ type Gateway struct {
 	Issuer *issuer.Issuer
 	Logger *slog.Logger
 	Now    func() time.Time
+	// Token, when non-empty, is a shared secret every route except
+	// GET /health requires as "Authorization: Bearer <Token>". Empty keeps the
+	// routes open (local demo).
+	Token string
 }
 
 // TxnRequest is the JSON body of POST /authorize and POST /reverse.
@@ -92,10 +98,40 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	mux.HandleFunc("POST /authorize", func(w http.ResponseWriter, r *http.Request) { g.handle(w, r, "0100") })
-	mux.HandleFunc("POST /reverse", func(w http.ResponseWriter, r *http.Request) { g.handle(w, r, "0400") })
-	mux.HandleFunc("POST /status", g.status)
+	mux.HandleFunc("POST /authorize", g.requireToken(func(w http.ResponseWriter, r *http.Request) { g.handle(w, r, "0100") }))
+	mux.HandleFunc("POST /reverse", g.requireToken(func(w http.ResponseWriter, r *http.Request) { g.handle(w, r, "0400") }))
+	mux.HandleFunc("POST /status", g.requireToken(g.status))
 	return mux
+}
+
+// requireToken enforces the shared-secret bearer token when g.Token is set.
+// Both sides are hashed before the constant-time compare so neither the
+// content nor the length of the token leaks through timing.
+func (g *Gateway) requireToken(next http.HandlerFunc) http.HandlerFunc {
+	if g.Token == "" {
+		return next
+	}
+	want := sha256.Sum256([]byte(g.Token))
+	return func(w http.ResponseWriter, r *http.Request) {
+		got, ok := bearer(r.Header.Get("Authorization"))
+		sum := sha256.Sum256([]byte(got))
+		if subtle.ConstantTimeCompare(sum[:], want[:]) != 1 || !ok {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="iso8583-sim"`)
+			writeJSON(w, http.StatusUnauthorized, errorBody{Error: "unauthorized"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+// bearer extracts the token from an "Authorization: Bearer <token>" value
+// (scheme case-insensitive).
+func bearer(h string) (string, bool) {
+	const scheme = "bearer "
+	if len(h) <= len(scheme) || !strings.EqualFold(h[:len(scheme)], scheme) {
+		return "", false
+	}
+	return h[len(scheme):], true
 }
 
 func (g *Gateway) logger() *slog.Logger {

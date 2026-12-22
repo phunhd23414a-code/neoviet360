@@ -5,6 +5,7 @@
 package issuer
 
 import (
+	"container/list"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -81,6 +82,34 @@ type Config struct {
 	ChaosRate float64          // probability [0,1] of answering 91
 	Seed      uint64           // seed for the chaos RNG (deterministic)
 	Now       func() time.Time // clock for expiry checks; defaults to time.Now
+
+	// RecordTTL is how long an authorization record or reversal tombstone is
+	// kept. An approved, unreversed authorization expires RecordTTL after it
+	// was approved and its hold is then released (like a real authorization
+	// expiring); a declined or reversed record or a tombstone is forgotten
+	// RecordTTL after it settled. Zero or negative means DefaultRecordTTL.
+	RecordTTL time.Duration
+	// MaxRecords caps authorization records + tombstones held in memory.
+	// When full, the oldest settled entry (declined, reversed, tombstone) is
+	// evicted; an active hold is never evicted before its TTL. If every entry
+	// is an active hold, a new authorization or tombstone-creating reversal is
+	// answered 91 and nothing is stored. Zero or negative means
+	// DefaultMaxRecords.
+	MaxRecords int
+}
+
+// Defaults for Config.RecordTTL and Config.MaxRecords.
+const (
+	DefaultRecordTTL  = 24 * time.Hour
+	DefaultMaxRecords = 100_000
+)
+
+// entry is a node in one of the issuer's age-ordered lists. rec is nil for a
+// tombstone. at is when the entry joined its current list.
+type entry struct {
+	rrn string
+	rec *authRecord
+	at  time.Time
 }
 
 type cardState struct {
@@ -109,14 +138,23 @@ type authRecord struct {
 	approved    bool
 	reversed    bool
 	response    *iso8583.Message
+	elem        *list.Element // node in Issuer.holds or Issuer.settled
 }
 
 // Issuer is safe for concurrent use.
 type Issuer struct {
 	mu         sync.Mutex
 	cards      map[string]*cardState
-	auths      map[string]*authRecord // by RRN (field 37)
-	tombstones map[string]bool        // RRNs reversed before the authorization arrived
+	auths      map[string]*authRecord   // by RRN (field 37)
+	tombstones map[string]*list.Element // RRNs reversed before the authorization arrived
+	// holds lists approved, unreversed authorizations by approval time;
+	// settled lists declined/reversed authorizations and tombstones by the
+	// time they settled. Both are oldest first, so expiry and eviction only
+	// ever look at the fronts.
+	holds      *list.List
+	settled    *list.List
+	ttl        time.Duration
+	maxRecords int
 	rng        *mrand.Rand
 	hashKey    []byte // per-process key for PAN / fingerprint hashing
 	chaos      float64
@@ -141,6 +179,14 @@ func New(cfg Config) *Issuer {
 	if chaos > 1 {
 		chaos = 1
 	}
+	ttl := cfg.RecordTTL
+	if ttl <= 0 {
+		ttl = DefaultRecordTTL
+	}
+	maxRecords := cfg.MaxRecords
+	if maxRecords <= 0 {
+		maxRecords = DefaultMaxRecords
+	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		panic("issuer: crypto/rand unavailable: " + err.Error())
@@ -148,7 +194,11 @@ func New(cfg Config) *Issuer {
 	is := &Issuer{
 		cards:      make(map[string]*cardState, len(cards)),
 		auths:      make(map[string]*authRecord),
-		tombstones: make(map[string]bool),
+		tombstones: make(map[string]*list.Element),
+		holds:      list.New(),
+		settled:    list.New(),
+		ttl:        ttl,
+		maxRecords: maxRecords,
 		rng:        mrand.New(mrand.NewPCG(cfg.Seed, cfg.Seed^0x9E3779B97F4A7C15)),
 		hashKey:    key,
 		chaos:      chaos,
@@ -164,6 +214,7 @@ func New(cfg Config) *Issuer {
 func (is *Issuer) CardSnapshot(pan string) (balance, held int64, ok bool) {
 	is.mu.Lock()
 	defer is.mu.Unlock()
+	is.expire()
 	c, ok := is.cards[pan]
 	if !ok {
 		return 0, 0, false
@@ -243,7 +294,7 @@ func (is *Issuer) panHash(pan string) [32]byte { return is.keyedHash("pan", pan)
 // fingerprint identifies "the same authorization" for idempotent resends.
 func (is *Issuer) fingerprint(req *iso8583.Message) [32]byte {
 	f := req.Fields
-	return is.keyedHash("auth", f[2], f[3], f[4], f[11], f[41], f[42], f[49])
+	return is.keyedHash("auth", f[2], f[3], f[4], f[11], f[14], f[41], f[42], f[49])
 }
 
 func sameHash(a, b [32]byte) bool { return subtle.ConstantTimeCompare(a[:], b[:]) == 1 }
@@ -260,6 +311,7 @@ func (is *Issuer) authorize(req *iso8583.Message) *iso8583.Message {
 	}
 	is.mu.Lock()
 	defer is.mu.Unlock()
+	is.expire()
 
 	rrn := req.Fields[37]
 	if rec, ok := is.auths[rrn]; ok {
@@ -268,13 +320,16 @@ func (is *Issuer) authorize(req *iso8583.Message) *iso8583.Message {
 		}
 		return respond(req, RCDuplicate, "") // same RRN, different content
 	}
-	if is.tombstones[rrn] {
+	if _, ok := is.tombstones[rrn]; ok {
 		// A reversal for this RRN already arrived (acquirer timed out); a late
 		// authorization must not place a hold the acquirer will never release.
 		return respond(req, RCDuplicate, "")
 	}
 	if is.chaosHit() {
 		return respond(req, RCIssuerUnavailable, "") // not stored: a retry may succeed
+	}
+	if !is.makeRoom() {
+		return respond(req, RCIssuerUnavailable, "") // memory full of active holds
 	}
 
 	rc, amount, card := is.decide(req)
@@ -301,6 +356,12 @@ func (is *Issuer) authorize(req *iso8583.Message) *iso8583.Message {
 	rec.response = resp.Clone()
 	delete(rec.response.Fields, 2) // keep no PAN at rest; replay re-adds it from the resend
 	is.auths[rrn] = rec
+	e := &entry{rrn: rrn, rec: rec, at: is.now()}
+	if rec.approved {
+		rec.elem = is.holds.PushBack(e)
+	} else {
+		rec.elem = is.settled.PushBack(e)
+	}
 	return resp
 }
 
@@ -359,13 +420,21 @@ func (is *Issuer) reverse(req *iso8583.Message) *iso8583.Message {
 	}
 	is.mu.Lock()
 	defer is.mu.Unlock()
+	is.expire()
 	if is.chaosHit() {
 		return respond(req, RCIssuerUnavailable, "")
 	}
 	rrn := req.Fields[37]
 	rec, ok := is.auths[rrn]
 	if !ok {
-		is.tombstones[rrn] = true
+		if _, seen := is.tombstones[rrn]; !seen {
+			if !is.makeRoom() {
+				// Cannot remember the RRN, so a late authorization could still
+				// hold funds: ask the acquirer to retry rather than answer 25.
+				return respond(req, RCIssuerUnavailable, "")
+			}
+			is.tombstones[rrn] = is.settled.PushBack(&entry{rrn: rrn, at: is.now()})
+		}
 		return respond(req, RCNoOriginal, "")
 	}
 	if !rec.matchesReversal(is, req) {
@@ -381,6 +450,8 @@ func (is *Issuer) reverse(req *iso8583.Message) *iso8583.Message {
 			rec.card.held -= rec.amount
 		}
 		rec.reversed = true
+		is.holds.Remove(rec.elem)
+		rec.elem = is.settled.PushBack(&entry{rrn: rrn, rec: rec, at: is.now()})
 	}
 	// Already reversed, or the original was declined: nothing (more) to
 	// release, acknowledge so the acquirer stops retrying.
@@ -438,13 +509,15 @@ type AuthStatus struct {
 
 // Status reports, without changing anything, what the issuer knows about the
 // authorization with this RRN and STAN. It never returns the PAN, and it is
-// not subject to chaos (91): reconciliation must be able to rely on it.
+// not subject to chaos (91): reconciliation must be able to rely on it. The
+// only state it can change is TTL expiry, which is due regardless.
 func (is *Issuer) Status(rrn, stan string) AuthStatus {
 	is.mu.Lock()
 	defer is.mu.Unlock()
+	is.expire()
 	rec, ok := is.auths[rrn]
 	if !ok {
-		if is.tombstones[rrn] {
+		if _, ok := is.tombstones[rrn]; ok {
 			return AuthStatus{State: StateTombstoned}
 		}
 		return AuthStatus{State: StateUnknown}
@@ -474,4 +547,60 @@ func (is *Issuer) network(req *iso8583.Message) *iso8583.Message {
 		return respond(req, RCFormatError, "")
 	}
 	return respond(req, RCApproved, "")
+}
+
+// Records reports how many authorization records and tombstones are held
+// (for tests/ops).
+func (is *Issuer) Records() (auths, tombstones int) {
+	is.mu.Lock()
+	defer is.mu.Unlock()
+	is.expire()
+	return len(is.auths), len(is.tombstones)
+}
+
+// expire drops entries older than the TTL from the front of both lists. An
+// expiring active hold releases its funds. Caller holds is.mu.
+func (is *Issuer) expire() {
+	now := is.now()
+	for el := is.holds.Front(); el != nil; el = is.holds.Front() {
+		e := el.Value.(*entry)
+		if now.Sub(e.at) < is.ttl {
+			break
+		}
+		is.holds.Remove(el)
+		if e.rec.card != nil {
+			e.rec.card.held -= e.rec.amount
+		}
+		delete(is.auths, e.rrn)
+	}
+	for el := is.settled.Front(); el != nil; el = is.settled.Front() {
+		if now.Sub(el.Value.(*entry).at) < is.ttl {
+			break
+		}
+		is.dropSettled(el)
+	}
+}
+
+// dropSettled forgets a settled entry. Caller holds is.mu.
+func (is *Issuer) dropSettled(el *list.Element) {
+	e := is.settled.Remove(el).(*entry)
+	if e.rec != nil {
+		delete(is.auths, e.rrn)
+	} else {
+		delete(is.tombstones, e.rrn)
+	}
+}
+
+// makeRoom evicts the oldest settled entries until one more entry fits under
+// MaxRecords. Active holds are never evicted here; it reports false when the
+// store is full of them. Caller holds is.mu and has already called expire.
+func (is *Issuer) makeRoom() bool {
+	for is.holds.Len()+is.settled.Len() >= is.maxRecords {
+		el := is.settled.Front()
+		if el == nil {
+			return false
+		}
+		is.dropSettled(el)
+	}
+	return true
 }
