@@ -90,7 +90,8 @@ const errorHandler = (err, req, res, next) => {
     message: err.message,
     code: err.code || err.errorCode,
     path: req.path,
-    method: req.method
+    method: req.method,
+    requestId: req.requestId
   });
 
   if (err instanceof HttpError) {

@@ -19,11 +19,15 @@ const { createRateLimiter, getClientIp } = require("./middleware/rateLimit");
 const { checkDbAvailability, triggerSupabaseRestore } = require("./utils/dbHealth");
 const { isProductionRuntime } = require("./config/jwt");
 const { isPaymentsCryptoConfigured } = require("./payments/crypto");
+const { requestObservability, metricsHandler } = require("./observability");
 
 const app = express();
 
 // Vercel terminates TLS one hop in front of the function; req.ip must be the real client for rate limits.
 app.set("trust proxy", 1);
+
+// Observability first: request id + W3C traceparent, JSON access log, RED metrics, optional OTLP span.
+app.use(requestObservability());
 
 // Parse allowed origins from env var - support multiple origins for different deployments
 const allowedOrigins = (process.env.FRONTEND_ORIGIN || "http://localhost:5500,http://127.0.0.1:5500")
@@ -62,7 +66,8 @@ app.use(cors({
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Idempotency-Key", "X-SePay-Signature", "X-SePay-Timestamp", "X-Step-Up-Token"]
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Idempotency-Key", "X-SePay-Signature", "X-SePay-Timestamp", "X-Step-Up-Token", "X-Request-Id", "traceparent"],
+  exposedHeaders: ["X-Request-Id", "traceparent"]
 }));
 
 // Handle preflight OPTIONS requests
@@ -170,6 +175,9 @@ const healthHandler = async (req, res, next) => {
     return next(err);
   }
 };
+
+// Prometheus text exposition; bearer METRICS_TOKEN required (503 when unset, 401 when wrong).
+app.get("/api/metrics", metricsHandler());
 
 app.get("/health", healthRateLimiter, healthHandler);
 app.get("/api/health", healthRateLimiter, healthHandler);
