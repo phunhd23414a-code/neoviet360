@@ -13,7 +13,7 @@ const EwalletPage = {
         ${wallet ? UI.amount(wallet.balance, { currency: wallet.currency || 'VND', size: 'lg' }) : '<p class="nv-h2">Chưa có ví trong tài khoản này</p>'}
       </section>
       <section class="nv-section" aria-label="Nạp hoặc rút tiền">
-        <form id="ewallet-form" class="nv-form" novalidate>
+        ${state.isLiveSession() ? `<div id="ewallet-unavailable-notice">${UI.empty('Nạp và rút tiền ví chưa hỗ trợ giao dịch thật', { icon: 'info', text: 'Phần này mới chỉ chạy trong bản Demo. Nếu cần nhận tiền qua ngân hàng, bạn dùng trang Thu tiền VietQR.', action: UI.button('Mở trang Thu tiền VietQR', { kind: 'main', icon: 'store', go: 'collect' }) })}</div>` : `<form id="ewallet-form" class="nv-form" novalidate>
           <div class="nv-f">
             <label for="ewallet-amount-input">Số tiền muốn nạp hoặc rút</label>
             <div class="nv-input-box"><input type="number" inputmode="numeric" id="ewallet-amount-input" class="nv-input-money" data-money="" min="10000" required placeholder="0" autocomplete="off" aria-describedby="ewallet-amount-input-help ewallet-amount-input-error"><span class="nv-input-unit" aria-hidden="true">₫</span></div>
@@ -26,11 +26,11 @@ const EwalletPage = {
             ${UI.button('Nạp tiền', { id: 'btn-ewallet-topup', kind: 'main' })}
           </div>
         </form>
-        <p class="nv-f-help">Màn hình mô phỏng: chỉ lưu lịch sử thử nghiệm, không thay đổi số dư thật.</p>
+        <p class="nv-f-help">Màn hình mô phỏng: chỉ lưu lịch sử thử nghiệm, không thay đổi số dư thật.</p>`}
       </section>
       ${source ? UI.section({ title: 'Tài khoản liên kết', body: UI.rows([UI.row({ icon: 'landmark', title: source.name || 'Tài khoản', note: source.accountNumber || '', value: UI.money(source.balance, source.currency), valueClass: 'nv-num' })]) }) : ''}
     `, { narrow: true });
-    EwalletPage.bindEvents();
+    if (!state.isLiveSession()) EwalletPage.bindEvents();
   },
 
   _readAmount() {

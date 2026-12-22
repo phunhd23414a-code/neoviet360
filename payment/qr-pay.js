@@ -11,7 +11,7 @@ const QRPayPage = {
       <div class="nv-split">
         <section class="pay-form" aria-label="Trả tiền theo mã QR">
           <div class="nv-section-head"><h2>Trả tiền theo mã QR</h2></div>
-          <form id="qr-pay-form" class="nv-form" novalidate>
+          ${state.isLiveSession() ? `<div id="qr-pay-unavailable-notice">${UI.empty('Trả tiền bằng mã QR chưa hỗ trợ giao dịch thật', { icon: 'info', text: 'Phần này mới chỉ chạy trong bản Demo. Mã nhận tiền của bạn vẫn xem được trên trang này.' })}</div>` : `<form id="qr-pay-form" class="nv-form" novalidate>
             <div class="nv-f">
               <label for="qr-amount-input">Số tiền</label>
               <div class="nv-input-box"><input type="number" inputmode="numeric" id="qr-amount-input" class="nv-input-money" data-money="" min="1000" required placeholder="0" autocomplete="off" aria-describedby="qr-amount-input-help qr-amount-input-error"><span class="nv-input-unit" aria-hidden="true">₫</span></div>
@@ -23,7 +23,7 @@ const QRPayPage = {
             <div id="qr-problem"></div>
             ${UI.button('Thanh toán', { kind: 'main', type: 'submit', id: 'btn-qr-submit', block: true })}
           </form>
-          <p class="nv-f-help">Đây là luồng mô phỏng, không trừ tiền trong tài khoản thật.</p>
+          <p class="nv-f-help">Đây là luồng mô phỏng, không trừ tiền trong tài khoản thật.</p>`}
         </section>
         <section class="pay-mine" aria-label="Mã nhận tiền cá nhân">
           <div class="nv-section-head"><h2>Mã nhận tiền cá nhân</h2></div>
@@ -35,7 +35,7 @@ const QRPayPage = {
       </div>
     `);
     QRPayPage.generateQR();
-    QRPayPage.bindEvents();
+    if (!state.isLiveSession()) QRPayPage.bindEvents();
   },
 
   bindEvents: () => {
