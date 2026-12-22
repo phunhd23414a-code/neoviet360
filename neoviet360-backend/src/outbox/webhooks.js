@@ -344,25 +344,65 @@ async function expireDueIntents(db, { limit = 100, now = new Date() } = {}) {
 
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 
+const LOOKUP_TIMED_OUT = Symbol("lookup timed out");
+
+/** `promise`, or LOOKUP_TIMED_OUT once `ms` have passed (`wait` is injectable for tests). */
+function withinMs(promise, ms, wait) {
+  let cancel = () => {};
+  const timer = new Promise((resolve) => {
+    cancel = wait(ms, () => resolve(LOOKUP_TIMED_OUT));
+  });
+  return Promise.race([Promise.resolve(promise), timer]).finally(() => cancel());
+}
+
+/** Real timer for `withinMs`: calls `fire` after `ms`, returns a cancel function. */
+function realWait(ms, fire) {
+  const t = setTimeout(fire, Math.max(0, ms));
+  return () => clearTimeout(t);
+}
+
 /**
- * Dispatcher handler. `loadEndpoint(merchantId)` returns `{ url, secret }` (decrypted) or null when the merchant
- * removed its endpoint since, in which case the event is acknowledged without sending.
+ * Dispatcher handler. Endpoints come from `loadEndpoints(merchantIds, { timeoutMs })` (preferred: one bounded
+ * query for the whole lease, before any request) returning a Map merchantId -> `{ url, secret }` | null | Error,
+ * or from `loadEndpoint(merchantId, { timeoutMs })` per event. A null endpoint means the merchant removed it
+ * since, and the event is acknowledged without sending; an Error fails only that merchant's events.
  *
- * Time: the whole call fits in `budgetMs` (and before `deadline()`, the dispatcher's overall limit when given);
- * each request gets min(timeoutMs, remaining). Events not started in time are returned `deferred` (no attempt
- * spent). After a transport error or a retryable status from a host, that host's remaining events in this
- * lease are deferred too, so one merchant's outage cannot eat the budget of the others, which are still tried.
+ * Time: the whole call fits in `budgetMs` (and before `deadline()`, the dispatcher's limit for this topic, which
+ * already keeps back time to record the outcome); each request gets min(timeoutMs, remaining). Every lookup is
+ * bounded too: it may take at most min(lookupTimeoutMs, remaining - 1 s), and when it cannot answer in time the
+ * events it was for (and the rest) are returned `deferred` (no attempt spent), never awaited past the deadline.
+ * After a transport error or a retryable status from a host, that host's remaining events in this lease are
+ * deferred too, so one merchant's outage cannot eat the budget of the others, which are still tried.
  */
 function makeWebhookHandler({
-  loadEndpoint, transport = httpsPost, lookup = dns.lookup, isAllowedAddress, timeoutMs = 10_000,
-  budgetMs = 18_000, deadline, now = () => Date.now(), maxResponseBytes = 64 * 1024,
+  loadEndpoint, loadEndpoints, transport = httpsPost, lookup = dns.lookup, isAllowedAddress, timeoutMs = 10_000,
+  lookupTimeoutMs = 5_000, budgetMs = 18_000, deadline, now = () => Date.now(), wait = realWait,
+  maxResponseBytes = 64 * 1024,
 }) {
+  if (typeof loadEndpoint !== "function" && typeof loadEndpoints !== "function") {
+    throw new Error("makeWebhookHandler needs loadEndpoints or loadEndpoint");
+  }
   const safeLookup = makeSafeLookup({ resolve: lookup, ...(isAllowedAddress ? { isAllowed: isAllowedAddress } : {}) });
   return async function deliver(events) {
     const until = Math.min(now() + budgetMs, typeof deadline === "function" ? deadline() : Infinity);
     const delivered = [];
     const failed = [];
     const deferred = [];
+    const lookupBound = () => Math.min(lookupTimeoutMs, until - now() - 1_000);
+    let endpoints = null; // Map from the batch lookup, when used
+    if (typeof loadEndpoints === "function" && events.length) {
+      const limit = lookupBound();
+      if (limit < 200) return { delivered, failed, deferred: events.map((e) => e.id) };
+      const ids = [...new Set(events.map((e) => String(e.payload.merchantId)))];
+      let got;
+      try {
+        got = await withinMs(loadEndpoints(ids, { timeoutMs: limit }), limit, wait);
+      } catch (err) {
+        return { delivered, failed: events.map((e) => ({ id: e.id, error: err })), deferred };
+      }
+      if (got === LOOKUP_TIMED_OUT) return { delivered, failed, deferred: events.map((e) => e.id) };
+      endpoints = got instanceof Map ? got : new Map(Object.entries(got || {}));
+    }
     const downHosts = new Set();
     for (let i = 0; i < events.length; i += 1) {
       const e = events[i];
@@ -370,11 +410,19 @@ function makeWebhookHandler({
       if (remaining < 1_000) { deferred.push(...events.slice(i).map((x) => x.id)); break; }
       let host = null;
       let endpoint;
-      try {
-        endpoint = await loadEndpoint(e.payload.merchantId);
-      } catch (err) {
-        failed.push({ id: e.id, error: err });
-        continue;
+      if (endpoints) {
+        endpoint = endpoints.get(String(e.payload.merchantId)) ?? null;
+        if (endpoint instanceof Error) { failed.push({ id: e.id, error: endpoint }); continue; }
+      } else {
+        const limit = lookupBound();
+        if (limit < 200) { deferred.push(...events.slice(i).map((x) => x.id)); break; }
+        try {
+          endpoint = await withinMs(loadEndpoint(e.payload.merchantId, { timeoutMs: limit }), limit, wait);
+        } catch (err) {
+          failed.push({ id: e.id, error: err });
+          continue;
+        }
+        if (endpoint === LOOKUP_TIMED_OUT) { deferred.push(...events.slice(i).map((x) => x.id)); break; }
       }
       if (!endpoint) { delivered.push(e.id); continue; }
       // The lookup may itself have been slow: measure what is left right before the request, never reuse the

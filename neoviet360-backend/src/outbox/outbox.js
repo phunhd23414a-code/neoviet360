@@ -91,21 +91,45 @@ async function markDelivered(db, ids, token) {
   return rows.length;
 }
 
-/** Record a failed attempt: back off, or dead-letter once `maxAttempts` is reached. */
-async function markFailed(db, event, token, error, opts = {}) {
+function errorText(error) {
+  return String(error && error.message ? error.message : error);
+}
+
+/**
+ * Record failed attempts of many events in ONE set-based statement: each one backs off, or is dead-lettered once
+ * `maxAttempts` is reached. `failures` is `[{ event, error }]`. Guarded by the lease token, like every outcome
+ * write. Returns the rows written, `[{ id, status }]`.
+ */
+async function markFailedMany(db, failures, token, opts = {}) {
+  if (!failures.length) return [];
   const maxAttempts = opts.maxAttempts ?? DEFAULTS.maxAttempts;
-  const dead = event.attempts >= maxAttempts;
-  const delay = dead ? 0 : backoffMs(event.attempts, opts);
-  const rows = await db.query(
-    `UPDATE outbox_events
-        SET status = $3,
-            next_attempt_at = now() + ($4::int * interval '1 millisecond'),
+  const ids = [];
+  const errs = [];
+  const delays = [];
+  const dead = [];
+  for (const { event, error } of failures) {
+    const isDead = event.attempts >= maxAttempts;
+    ids.push(String(event.id));
+    errs.push(errorText(error).slice(0, 1000));
+    delays.push(isDead ? 0 : backoffMs(event.attempts, opts));
+    dead.push(isDead);
+  }
+  return db.query(
+    `UPDATE outbox_events o
+        SET status = CASE WHEN f.dead THEN 'dead' ELSE 'pending' END,
+            next_attempt_at = now() + (f.delay_ms * interval '1 millisecond'),
             leased_until = NULL, lease_token = NULL,
-            last_error = left($5, 1000)
-      WHERE id = $1 AND status = 'leased' AND lease_token = $2
-      RETURNING id, status`,
-    [event.id, token, dead ? "dead" : "pending", delay, String(error && error.message ? error.message : error)]
+            last_error = left(f.err, 1000)
+       FROM unnest($1::text[], $2::text[], $3::int[], $4::boolean[]) AS f(id, err, delay_ms, dead)
+      WHERE o.id = f.id AND o.status = 'leased' AND o.lease_token = $5
+      RETURNING o.id, o.status`,
+    [ids, errs, delays, dead, token]
   );
+}
+
+/** Record one failed attempt: back off, or dead-letter once `maxAttempts` is reached. */
+async function markFailed(db, event, token, error, opts = {}) {
+  const rows = await markFailedMany(db, [{ event, error }], token, opts);
   return rows[0] || null;
 }
 
@@ -140,6 +164,9 @@ async function replay(db, id) {
   return rows.length === 1;
 }
 
+/** Most statements `deliverLeased` runs to record one batch's outcome (see the dispatcher's time reserve). */
+const OUTCOME_STATEMENTS = 3;
+
 /**
  * Run `handler(events)` on an already leased batch and record the outcome. The handler returns
  * `{ delivered: [id...], failed: [{ id, error }...], deferred: [id...] }`: deferred events were not tried and
@@ -158,13 +185,16 @@ async function deliverLeased(db, handler, { token, events }, opts = {}) {
   const delivered = new Set(result.delivered || []);
   const deferred = new Set((result.deferred || []).filter((id) => !delivered.has(id)));
   const errors = new Map((result.failed || []).map((f) => [f.id, f.error]));
+  // At most three statements whatever the batch size (delivered, deferred, failed), so recording the outcome
+  // takes a bounded, predictable time that the dispatcher reserves inside the topic's share.
   counts.delivered = await markDelivered(db, events.filter((e) => delivered.has(e.id)).map((e) => e.id), token);
   counts.deferred = await markDeferred(db, events.filter((e) => deferred.has(e.id)).map((e) => e.id), token, opts.deferMs);
-  for (const e of events) {
-    if (delivered.has(e.id) || deferred.has(e.id)) continue;
-    const out = await markFailed(db, e, token, errors.get(e.id) || "not acknowledged by handler", opts);
-    if (out && out.status === "dead") counts.dead += 1;
-    else if (out) counts.retried += 1;
+  const failures = events
+    .filter((e) => !delivered.has(e.id) && !deferred.has(e.id))
+    .map((e) => ({ event: e, error: errors.get(e.id) || "not acknowledged by handler" }));
+  for (const out of await markFailedMany(db, failures, token, opts)) {
+    if (out.status === "dead") counts.dead += 1;
+    else counts.retried += 1;
   }
   return counts;
 }
@@ -189,4 +219,4 @@ async function dispatch(db, handlers, opts = {}) {
   return summary;
 }
 
-module.exports = { TOPICS, DEFAULTS, fromPrisma, enqueue, backoffMs, lease, markDelivered, markFailed, markDeferred, replay, leaseFor, deliverLeased, dispatch };
+module.exports = { TOPICS, DEFAULTS, OUTCOME_STATEMENTS, fromPrisma, enqueue, backoffMs, lease, markDelivered, markFailed, markFailedMany, markDeferred, replay, leaseFor, deliverLeased, dispatch };

@@ -33,7 +33,13 @@ before(async () => {
              ('without','u2','Without','970436','222','WO',NULL,NULL);`);
 });
 after(async () => { if (pg) await pg.close(); });
-beforeEach(async () => { await pg.exec('DELETE FROM outbox_events; DELETE FROM payment_intents;'); txOptions.length = 0; });
+beforeEach(async () => { await pg.exec('DELETE FROM outbox_events; DELETE FROM payment_intents; DELETE FROM outbox_dispatch_state;'); txOptions.length = 0; });
+
+/** Make the next run serve `topic` first (topics are [aml, webhooks]; run n starts at index n % 2). */
+async function firstTopicNext(topic) {
+  const runs = topic === aml.TOPIC ? 1 : 0; // next run number: runs + 1
+  await pg.query('INSERT INTO outbox_dispatch_state (id, runs) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET runs = $1', [runs]);
+}
 
 // ---- Finding 1: neither topic can starve the other ------------------------------------------------------
 
@@ -51,7 +57,8 @@ async function seed({ amlEvents, webhookEvents }) {
 }
 
 /** Runs one dispatch round on a fake clock; every request advances the clock by the given latency. */
-async function runWithLatencies({ startAt, amlMs, webhookMs }) {
+async function runWithLatencies({ startAt = 0, first = aml.TOPIC, amlMs, webhookMs }) {
+  await firstTopicNext(first);
   let clock = startAt;
   const requests = []; // [topic, startedAt, timeoutMs, deadline]
   const makeHandlers = ({ deadline }) => ({
@@ -64,7 +71,7 @@ async function runWithLatencies({ startAt, amlMs, webhookMs }) {
       },
     }),
     [wh.TOPIC]: wh.makeWebhookHandler({
-      loadEndpoint: async (m) => ({ url: `https://${m}.example.com/h`, secret: 's' }),
+      loadEndpoints: async (ids) => new Map(ids.map((m) => [m, { url: `https://${m}.example.com/h`, secret: 's' }])),
       now: () => clock, deadline: () => deadline(wh.TOPIC),
       transport: async (_u, req) => {
         requests.push([wh.TOPIC, clock, req.timeoutMs, deadline(wh.TOPIC)]);
@@ -77,10 +84,10 @@ async function runWithLatencies({ startAt, amlMs, webhookMs }) {
   return { out, requests, elapsed: clock - startAt };
 }
 
-for (const startAt of [0, 60_000]) { // both starting orders (the first topic rotates per run)
-  test(`a slow AML service cannot starve webhooks in the same run (rotation ${startAt / 60_000})`, async () => {
+for (const [startAt, first] of [[0, aml.TOPIC], [60_000, wh.TOPIC]]) { // both starting orders
+  test(`a slow AML service cannot starve webhooks in the same run (${first} first)`, async () => {
     await seed({ amlEvents: 15, webhookEvents: 3 });
-    const { out, requests } = await runWithLatencies({ startAt, amlMs: 4_450, webhookMs: 100 });
+    const { out, requests } = await runWithLatencies({ startAt, first, amlMs: 4_450, webhookMs: 100 });
     assert.equal(out.totals[wh.TOPIC].delivered, 3);
     assert.ok(out.totals[aml.TOPIC].delivered >= 2, JSON.stringify(out.totals));
     assert.equal(out.totals[aml.TOPIC].delivered + out.totals[aml.TOPIC].deferred, 15); // the rest waits untried
@@ -88,9 +95,9 @@ for (const startAt of [0, 60_000]) { // both starting orders (the first topic ro
     assert.ok(requests.every(([, at]) => at < startAt + 19_000));
   });
 
-  test(`slow merchant endpoints cannot starve AML in the same run (rotation ${startAt / 60_000})`, async () => {
+  test(`slow merchant endpoints cannot starve AML in the same run (${first} first)`, async () => {
     await seed({ amlEvents: 3, webhookEvents: 20 });
-    const { out, requests } = await runWithLatencies({ startAt, amlMs: 100, webhookMs: 9_000 });
+    const { out, requests } = await runWithLatencies({ startAt, first, amlMs: 100, webhookMs: 9_000 });
     assert.equal(out.totals[aml.TOPIC].delivered, 3);
     assert.ok(out.totals[wh.TOPIC].delivered >= 1);
     // A webhook request never gets a timeout reaching past its topic's share.
