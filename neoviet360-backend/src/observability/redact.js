@@ -172,9 +172,9 @@ function fingerprint(value) {
 
 function serializeError(err, depth, seen) {
   const out = {
-    name: err.name,
+    name: redactString(err.name),
     message: redactString(err.message || ""),
-    ...(err.code !== undefined ? { code: String(err.code) } : {})
+    ...(err.code !== undefined ? { code: redactString(err.code) } : {})
   };
   if (process.env.NODE_ENV !== "production" && err.stack) {
     out.stack = redactString(String(err.stack).split("\n").slice(0, 8).join("\n"));
