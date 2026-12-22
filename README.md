@@ -211,6 +211,8 @@ npm install
 npm run build
 node neoviet360-backend/src/server.js
 ```
+`npm install` also compiles Tailwind to `styles/tailwind.css` (git-ignored). After adding Tailwind classes run `npm run build:css` (or `npm run build:css -- --watch`).
+
 Configure `DATABASE_URL`, `JWT_SECRET`, and `GEMINI_API_KEY` in `neoviet360-backend/.env` (see [`neoviet360-backend/.env.example`](neoviet360-backend/.env.example)).
 
 ### 2. Seed `pgvector` Corpus to PostgreSQL / Supabase

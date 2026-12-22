@@ -77,7 +77,7 @@ if (copied.skipped.length) {
 
 // 5. Verify
 const errors = [];
-["index.html", "data/analytics_snapshot.json"].forEach((rel) => {
+["index.html", "styles/tailwind.css", "data/analytics_snapshot.json"].forEach((rel) => {
   if (!fs.existsSync(path.join(DIST, rel))) errors.push("missing dist/" + rel);
 });
 ["api", "neoviet360-backend", "src", "tests", ".env", ".git", "node_modules"].forEach((rel) => {
@@ -88,4 +88,4 @@ if (errors.length) {
   console.error("[build-static] FAILED:\n  - " + errors.join("\n  - "));
   process.exit(1);
 }
-console.log("[build-static] OK: dist/index.html + dist/data/analytics_snapshot.json present, dist/api absent.");
+console.log("[build-static] OK: dist/index.html + dist/styles/tailwind.css + dist/data/analytics_snapshot.json present, dist/api absent.");

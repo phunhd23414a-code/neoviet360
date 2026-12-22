@@ -26,3 +26,6 @@ gsd-install-state.json
 .vercel
 .env*
 !.env.example
+
+# Compiled from styles/tailwind.src.css by scripts/build-css.js
+styles/tailwind.css

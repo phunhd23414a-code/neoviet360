@@ -7,9 +7,10 @@
     "node": "22.x"
   },
   "scripts": {
-    "postinstall": "prisma generate --schema=neoviet360-backend/prisma/schema.prisma",
+    "postinstall": "prisma generate --schema=neoviet360-backend/prisma/schema.prisma && node scripts/build-css.js",
+    "build:css": "node scripts/build-css.js",
     "build:ai": "tsc -p neoviet360-ai/tsconfig.json",
-    "build": "npm run build:ai && prisma generate --schema=neoviet360-backend/prisma/schema.prisma && node scripts/build-static.js",
+    "build": "npm run build:ai && prisma generate --schema=neoviet360-backend/prisma/schema.prisma && node scripts/build-css.js && node scripts/build-static.js",
     "test": "node --test \"tests/*.test.js\" \"tests/security/*.test.js\" \"tests/payments/*.test.js\" \"tests/cards/*.test.js\" \"tests/observability/*.test.js\" \"tests/frontend/*.test.js\"",
     "db:deploy": "prisma migrate deploy --schema=neoviet360-backend/prisma/schema.prisma && node neoviet360-backend/prisma/seed.js"
   },
@@ -33,6 +34,7 @@
     "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^26.6.11",
     "jsdom": "^27.4.0",
+    "tailwindcss": "3.4.17",
     "typescript": "^7.0.2"
   }
 }
