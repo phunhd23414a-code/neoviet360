@@ -45,8 +45,17 @@ jobs:
       - name: Build TypeScript AI layer
         run: npm run build:ai
 
+      # tests/cards/card-real-simulator.test.js runs card recovery against the real Go simulator.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: false
+      - name: Build the ISO 8583 simulator
+        working-directory: iso8583-sim
+        run: go build -o "$RUNNER_TEMP/iso8583-sim" ./cmd/iso8583-sim
+
       - name: Run npm test (node:test security suite)
-        run: npm test
+        run: ISO8583_SIM_BIN="$RUNNER_TEMP/iso8583-sim" npm test
 
       - name: Run JavaScript & AI test suites
         run: |

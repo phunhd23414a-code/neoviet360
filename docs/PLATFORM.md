@@ -555,8 +555,6 @@ disagree) are never auto-corrected.
 Open follow-ups recorded after review (MEDIUM/LOW findings deferred per the review policy):
 
 **Webhooks (N3)**
-- No real-TLS end-to-end test of `httpsPost` with the pinned lookup (tests use a local plain-http server through
-  the same code path).
 - **Expired, then paid (intended).** A transfer made at or before `expiresAt` still pays the intent when its
   bank notification arrives after the sweep moved the intent to `EXPIRED` (delayed in transit, see
   [PAYMENTS_DESIGN.md](PAYMENTS_DESIGN.md) "Late payment after expiry"). The merchant then receives
@@ -569,22 +567,19 @@ Open follow-ups recorded after review (MEDIUM/LOW findings deferred per the revi
   statements in the same run.
 
 **ISO 8583 simulator (N4)**
-- All routes, including `/status`, are **unauthenticated** (demo only; a shared-secret header is needed before
-  any non-demo use).
-- Issuer state (holds, authorizations, tombstones) is in memory and grows without bound; a restart of the
+- Routes other than `/health` are open unless `ISO_SIM_TOKEN` is set on the simulator (and the same value in
+  `ISO8583_SIM_TOKEN` on the backend).
+- Issuer state (holds, authorizations, tombstones) is in memory, bounded by a TTL and a cap; a restart of the
   free Render service loses it, after which `/status` answers `unknown` for older RRNs.
-- The issuer's resend fingerprint omits field 14 (expiry).
-- A TCP accept/cancel race on shutdown; a weak `err_code` assertion in a leak test; the README's check order
-  differs slightly from `issuer.go`; the CI `gofmt` step can pass when `gofmt` itself fails.
 
 **Card authorization (N5)**
-- Request-hash collisions are possible for different PANs with the same first 6 + last 4; `last4` on cards is
-  nullable.
-- Recovery is tested with a fake simulator and PGlite, not end to end through the real dispatcher and the real
-  Go simulator.
+- Request-hash collisions are possible for different PANs with the same first 6 + last 4 (the same key then
+  replays the stored result; no money moves). A card row without `last4` is refused (422).
 - The claim/approval race is tested on PGlite (one connection), not with two real PostgreSQL sessions.
-- Rows where the network and local state disagree are only logged; there is no reconciliation report.
-- The bounded auth lookup applies only to the card route.
+- Rows where the network and local state disagree are logged and stay open; there is no report beyond the query
+  in "Card authorizations left open" above.
+- The bounded auth lookup applies only to the card route. The other routes answer a live session with demo data
+  while the database is down, except money movement: transfers answer 503 and simulated payments 501.
 
 **Platform**
 - Triggers: a best-effort kick after each posting, the `pg_cron` job every minute when events are due, and two

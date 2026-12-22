@@ -1,26 +1,34 @@
 // pages/CollectPage.js — Trang "Thu tiền" (VietQR + SePay + Đối soát sổ cái kép)
+const collectInitialState = () => ({
+  activeTab: 'charge',
+  merchant: null,
+  banks: [],
+  demoMode: false,
+  simulatorEnabled: false,
+  notActivated: false,
+  notActivatedMessage: '',
+  currentIntent: null,
+  intents: [],
+  matchableIntents: [],
+  matchableIntentsLoaded: false,
+  intentsCursor: null,
+  intentsHasMore: false,
+  statusFilter: '',
+  reconciliation: null,
+  reconDate: '',
+  apiKeys: [],
+  lastRevealedSecret: null,
+  lastRevealedApiKey: null,
+  pollTimer: null
+});
+
 const CollectPage = {
-  _state: {
-    activeTab: 'charge',
-    merchant: null,
-    banks: [],
-    demoMode: false,
-    simulatorEnabled: false,
-    notActivated: false,
-    notActivatedMessage: '',
-    currentIntent: null,
-    intents: [],
-    matchableIntents: [],
-    matchableIntentsLoaded: false,
-    intentsCursor: null,
-    intentsHasMore: false,
-    statusFilter: '',
-    reconciliation: null,
-    reconDate: '',
-    apiKeys: [],
-    lastRevealedSecret: null,
-    lastRevealedApiKey: null,
-    pollTimer: null
+  _state: collectInitialState(),
+
+  /** Đăng xuất: dừng theo dõi và quên cửa hàng, mã QR, khóa bí mật của người dùng trước. */
+  reset() {
+    CollectPage._stopPolling();
+    CollectPage._state = collectInitialState();
   },
 
   _esc(val) {

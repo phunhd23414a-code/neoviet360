@@ -16,10 +16,26 @@ const { createExporter, getWaitUntil } = require("./otlp");
 function routeTemplate(req) {
   if (!req.route || req.route.path === undefined) return "unmatched";
   const routePath = req.route.path instanceof RegExp ? "(regex)" : String(req.route.path);
-  const joined = `${req.baseUrl || ""}${routePath === "/" && req.baseUrl ? "" : routePath}`;
+  // Express restores req.baseUrl to "" when a sub-router passes an error (or falls through) to the app, so
+  // the mount path is the one recorded when the route matched (trackMatchedRoute).
+  const base = req.matchedBaseUrl ?? req.baseUrl ?? "";
+  const joined = `${base}${routePath === "/" && base ? "" : routePath}`;
   return joined || "/";
 }
 
+/** Remember the mount path at the moment Express assigns `req.route` (it does so on every route match). */
+function trackMatchedRoute(req) {
+  let route;
+  Object.defineProperty(req, "route", {
+    configurable: true,
+    enumerable: true,
+    get: () => route,
+    set(value) {
+      route = value;
+      req.matchedBaseUrl = req.baseUrl || "";
+    }
+  });
+}
 
 function resolveFlushMode() {
   const mode = String(process.env.OTEL_FLUSH_MODE || "auto").toLowerCase();
@@ -47,6 +63,7 @@ function requestObservability(options = {}) {
     const startHr = process.hrtime.bigint();
     req.requestId = ctx.requestId;
     req.traceContext = ctx;
+    trackMatchedRoute(req);
 
     res.setHeader("X-Request-Id", ctx.requestId);
     res.setHeader("traceparent", formatTraceparent(ctx.traceId, ctx.spanId, ctx.flags));

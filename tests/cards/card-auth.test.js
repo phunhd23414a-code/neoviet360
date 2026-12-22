@@ -555,6 +555,10 @@ describe("card authorization service", () => {
     await expectHttpError(authorize({ pan: PAN_U2, expiry: "2912", amount_vnd: 1000 }, { cardId: "c2" }), 404);
     await expectHttpError(authorize({ pan: PAN_VISA, expiry: "2912", amount_vnd: 1000 }, { cardId: "nope" }), 404);
     await expectHttpError(authorize({ pan: PAN_MC, expiry: "2812", amount_vnd: 1000 }, { cardId: "c1" }), 422);
+    // A card row without last4 must not accept any PAN.
+    await pg.query(`UPDATE cards SET last4=NULL WHERE id='c1'`);
+    await expectHttpError(authorize({ pan: PAN_VISA, expiry: "2912", amount_vnd: 1000 }), 422);
+    await pg.query(`UPDATE cards SET last4='1111' WHERE id='c1'`);
     await pg.query(`UPDATE cards SET is_frozen=true WHERE id='c1'`);
     await expectHttpError(authorize({ pan: PAN_VISA, expiry: "2912", amount_vnd: 1000 }), 403);
     await pg.query(`UPDATE cards SET is_frozen=false WHERE id='c1'`);

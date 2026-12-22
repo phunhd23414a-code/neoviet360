@@ -20,6 +20,7 @@ function buildApp(options) {
     await new Promise((r) => setTimeout(r, 5));
     res.json({ id: req.params.id, outgoing: outgoingHeaders() });
   });
+  router.get("/:id/fail", async (req, res, next) => next(new Error("route failed")));
   app.use("/api/accounts", router);
   app.get("/boom", () => {
     throw new Error("kaboom");
@@ -95,6 +96,14 @@ describe("request observability middleware", () => {
       assert.ok(line.request_id);
       const raw = JSON.stringify(line);
       for (const leak of ["supersecret", "dave@example.com", "abc.def.ghi", "token="]) assert.ok(!raw.includes(leak), leak);
+    });
+
+    it("keeps the mount path of a sub-router route that ended in an error", async () => {
+      await request(server, { path: "/api/accounts/acc-9/fail" });
+      await tick();
+      const line = lines.find((l) => l.type === "access");
+      assert.equal(line.status, 500);
+      assert.equal(line.route, "/api/accounts/:id/fail");
     });
 
     it("logs 4xx as warn and 5xx as error and counts them", async () => {

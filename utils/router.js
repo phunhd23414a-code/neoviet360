@@ -70,6 +70,8 @@ const router = {
       appContainer.classList.add('hidden');
       authContainer.classList.remove('hidden');
       authContainer.innerHTML = '';
+      // Không để lại số dư, mã QR hay khóa API của phiên trước trong DOM ẩn
+      document.getElementById('main-content')?.replaceChildren();
       LoginPage.render(authContainer);
     } else {
       auth.checkProtection();

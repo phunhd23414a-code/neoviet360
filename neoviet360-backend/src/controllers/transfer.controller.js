@@ -39,6 +39,11 @@ const transfer = asyncHandler(async (req, res) => {
   const requestHash = idempotencyKey ? computeRequestHash(req.method, routePath, data) : null;
 
   if (await shouldUseDemoFallback(req)) {
+    // The demo fallback answers 201 without moving money. A real (live) session must never get that
+    // during a database outage: it would read as a completed transfer.
+    if (req.isMockToken === false) {
+      throw httpError(503, "Cơ sở dữ liệu tạm thời không khả dụng; giao dịch chưa được thực hiện. Vui lòng thử lại sau.");
+    }
     if (idempotencyKey) {
       const cached = getMemoryIdempotency(req.userId, idempotencyKey);
       if (cached) {

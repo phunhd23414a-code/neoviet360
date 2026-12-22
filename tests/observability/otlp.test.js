@@ -57,6 +57,22 @@ describe("OTLP payload", () => {
 });
 
 describe("OTLP export", () => {
+  it("counts a 200 answer that rejected the span (partialSuccess) as a failure", async () => {
+    let failures = 0;
+    let answer;
+    const exporter = createExporter({
+      endpoint: "https://collector.test",
+      fetch: async () => ({ ok: true, status: 200, json: async () => answer }),
+      onFailure: () => failures++
+    });
+    answer = { partialSuccess: { rejectedSpans: "1", errorMessage: "quota" } };
+    assert.equal(await exporter.export(span), false);
+    assert.equal(failures, 1);
+    answer = { partialSuccess: {} };
+    assert.equal(await exporter.export(span), true);
+    assert.equal(failures, 1);
+  });
+
   it("POSTs JSON with configured headers", async () => {
     const calls = [];
     const exporter = createExporter({

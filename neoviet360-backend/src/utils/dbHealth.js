@@ -689,7 +689,15 @@ const getDemoCryptoPrices = () => {
   ];
 };
 
+// The login page publishes the seeded accounts' passwords, so many visitors share one user id.
+// Anything private to a visitor (chat) must not be stored under, or read back from, that id.
+const isSharedAccount = (user) => {
+  const email = String(user?.email || "").trim().toLowerCase();
+  return DEMO_USERS.some((u) => u.email.toLowerCase() === email);
+};
+
 module.exports = {
+  isSharedAccount,
   DEFAULT_DB_HEALTH_TIMEOUT_MS,
   DEMO_USER,
   DEMO_USERS,

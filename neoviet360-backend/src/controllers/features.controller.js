@@ -4,6 +4,7 @@ const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const {
   shouldUseDemoFallback,
+  isSharedAccount,
   getDemoBudgets,
   getDemoSavings,
   getDemoLoans,
@@ -466,6 +467,7 @@ const getChatHistory = asyncHandler(async (req, res) => {
     res.set("X-NeoViet-Mode", "demo");
     return res.json(getDemoChatHistory(req.userId));
   }
+  if (isSharedAccount(req.user)) return res.json(getDemoChatHistory(req.userId));
   res.json(await prisma.chatHistory.findMany({ where: { userId: req.userId }, orderBy: { createdAt: "asc" }, take: 100 }));
 });
 
@@ -481,6 +483,17 @@ const addChatMessage = asyncHandler(async (req, res) => {
       content: data.content,
       createdAt: new Date().toISOString(),
       mode: "demo"
+    });
+  }
+
+  if (isSharedAccount(req.user)) {
+    return res.status(201).json({
+      id: `chat-unsaved-${Date.now()}`,
+      userId: req.userId,
+      role: data.role,
+      content: data.content,
+      createdAt: new Date().toISOString(),
+      saved: false
     });
   }
 

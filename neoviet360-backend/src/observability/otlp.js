@@ -110,6 +110,9 @@ function createExporter(options = {}) {
       const body = JSON.stringify(buildPayload(span, serviceName));
       const res = await fetchImpl(url, { method: "POST", headers, body, signal: controller.signal });
       if (!res || !res.ok) throw new Error(`OTLP export HTTP ${res ? res.status : "no response"}`);
+      // A 200 may still reject the span (ExportTraceServiceResponse.partialSuccess.rejectedSpans, int64 as string).
+      const answer = typeof res.json === "function" ? await res.json().catch(() => null) : null;
+      if (Number(answer?.partialSuccess?.rejectedSpans) > 0) throw new Error("OTLP collector rejected the span");
       return true;
     })();
     const timeout = new Promise((resolve) => {

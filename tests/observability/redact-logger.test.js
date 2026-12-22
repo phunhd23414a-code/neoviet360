@@ -66,6 +66,14 @@ describe("redaction", () => {
     assert.equal(out.err.name, "Error");
     assert.equal(out.err.message, "charge failed for 411111******1111 b***@example.com");
   });
+
+  it("redacts the error name and code too", () => {
+    const err = Object.assign(new Error("x"), { name: "Card 4111111111111111", code: "bob@example.com" });
+    const out = redactValue({ err });
+    assert.equal(out.err.name, "Card 411111******1111");
+    assert.equal(out.err.code, "b***@example.com");
+    assert.equal(redactValue({ err: Object.assign(new Error("x"), { code: "P2002" }) }).err.code, "P2002");
+  });
 });
 
 describe("logger", () => {
