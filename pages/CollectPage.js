@@ -7,6 +7,10 @@ const collectInitialState = () => ({
   simulatorEnabled: false,
   notActivated: false,
   notActivatedMessage: '',
+  loadError: '', // the page could not reach the server
+  errors: { intents: '', reconciliation: '', apiKeys: '' }, // a list that could not be loaded must not look empty
+  turn: 0, // the latest tab click; an older one that finishes later is ignored
+  pollFailures: 0,
   currentIntent: null,
   intents: [],
   matchableIntents: [],
@@ -56,17 +60,67 @@ const CollectPage = {
     return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
   },
 
-  _statusBadge(status) {
-    const map = {
-      CREATED: { label: 'Chờ thanh toán', cls: 'bg-status-insight/15 text-status-insight border-status-insight/40' },
-      UNDERPAID: { label: 'Chuyển thiếu', cls: 'bg-status-warning/15 text-status-warning border-status-warning/40' },
-      PAID: { label: 'Đã thanh toán', cls: 'bg-status-success/15 text-status-success border-status-success/40' },
-      OVERPAID: { label: 'Chuyển thừa', cls: 'bg-status-premium/15 text-status-premium border-status-premium/40' },
-      EXPIRED: { label: 'Hết hạn', cls: 'bg-white/10 text-ai-muted border-white/20' },
-      CANCELLED: { label: 'Đã hủy', cls: 'bg-status-alert/15 text-status-alert border-status-alert/40' }
-    };
-    const meta = map[status] || { label: status || 'Không rõ', cls: 'bg-white/10 text-white border-white/20' };
-    return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${meta.cls}">${CollectPage._esc(meta.label)}</span>`;
+  // Server status -> label, tone of the label, icon, and the one word read from across the counter.
+  STATUS: {
+    CREATED: ['Chờ thanh toán', 'note', 'clock', 'Đang chờ', ''],
+    UNDERPAID: ['Chuyển thiếu', 'warn', 'triangle-alert', 'Thiếu', 'under'],
+    PAID: ['Đã thanh toán', 'ok', 'circle-check', 'Đã đủ', 'ok'],
+    OVERPAID: ['Chuyển thừa', 'warn', 'plus-circle', 'Thừa', 'over'],
+    EXPIRED: ['Hết hạn', '', 'hourglass', 'Hết hạn', 'off'],
+    CANCELLED: ['Đã hủy', '', 'circle-x', 'Đã hủy', 'off']
+  },
+
+  _status(status) {
+    const [label, tone, icon, word, stage] = CollectPage.STATUS[status] || [status || 'Không rõ', '', 'circle-help', status || 'Không rõ', 'off'];
+    return { label, tone, icon, word, stage };
+  },
+
+  // The tab frame, the counter and "Chưa khớp" below write their markup with these four and not with UI.*:
+  // tests/payments/review-bugs-regression.test.js runs them without the rest of the app.
+  _icon(name) {
+    return `<i data-lucide="${name}" class="nv-i"></i>`;
+  },
+
+  _statusBadge(status, attrs = '') {
+    const { label, tone } = CollectPage._status(status);
+    return `<span class="nv-status" data-tone="${tone}" ${attrs}>${CollectPage._esc(label)}</span>`;
+  },
+
+  _simulatedTag() {
+    return '<span class="nv-status" data-tone="note" title="Dữ liệu mô phỏng, không phải tiền thật">Mô phỏng</span>';
+  },
+
+  _money(value) {
+    const text = CollectPage._fmtVnd(value);
+    return `<span class="nv-amount" style="--len:${text.length}">${text}</span>`;
+  },
+
+  _isSimulated() {
+    return CollectPage._state.demoMode || CollectPage._state.simulatorEnabled;
+  },
+
+  _clock(iso) {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) ? 'Không rõ' : date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  },
+
+  _when(iso) {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) ? '' : `${CollectPage._clock(iso)}, ${date.toLocaleDateString('vi-VN')}`;
+  },
+
+  /** Asks before something that cannot be undone. */
+  _confirm({ title, text, label, run }) {
+    UI.dialog({
+      title,
+      body: `<p>${UI.esc(text)}</p>`,
+      actions: `${UI.button('Quay lại', { attrs: 'data-do="close"' })}${UI.button(label, { kind: 'danger-main', id: 'collect-confirm' })}`
+    });
+    document.getElementById('collect-confirm').addEventListener('click', async (e) => {
+      UI.busy(e.currentTarget);
+      await run();
+      Modal.close();
+    });
   },
 
   render: async (container) => {
@@ -74,24 +128,11 @@ const CollectPage = {
     const s = CollectPage._state;
     if (!s.reconDate) s.reconDate = CollectPage._todayVn();
 
-    container.innerHTML = `
-      <div class="max-w-6xl mx-auto w-full pt-4 pb-24 md:pb-12 animate__animated animate__fadeIn">
-        <div class="flex items-center justify-between gap-4 mb-6">
-          <div class="flex items-center gap-3">
-            ${BackButton.render()}
-            <div>
-              <h2 class="text-2xl font-display font-bold text-white tracking-wide">Thu tiền VietQR</h2>
-              <p class="text-[13px] text-ai-muted">Tiền về thẳng tài khoản ngân hàng của cửa hàng · Tự động đối soát qua SePay</p>
-            </div>
-          </div>
-          <div id="collect-mode-badge"></div>
-        </div>
-        <div id="collect-root" class="layer-primary rounded-3xl p-8 text-center text-ai-muted">
-          <i data-lucide="loader" class="w-6 h-6 animate-spin inline-block mr-2"></i> Đang tải dữ liệu thu tiền...
-        </div>
-      </div>
-    `;
-    if (window.lucide) lucide.createIcons();
+    container.innerHTML = UI.page(`
+      ${UI.pageHead({ title: 'Thu tiền', note: 'Khách quét VietQR, tiền về thẳng tài khoản của cửa hàng.', actions: '<div id="collect-mode-badge"></div>' })}
+      <div id="collect-root">${UI.loading(4, 'Đang tải dữ liệu thu tiền…')}</div>
+      <p class="nv-sr" id="collect-live" role="status"></p>
+    `);
 
     await CollectPage._loadBootstrap();
     CollectPage._renderRoot();
@@ -110,6 +151,7 @@ const CollectPage = {
     const s = CollectPage._state;
     s.notActivated = false;
     s.notActivatedMessage = '';
+    s.loadError = '';
     try {
       const res = await api.collect.getMerchant();
       s.merchant = res?.merchant || null;
@@ -135,9 +177,7 @@ const CollectPage = {
         s.notActivatedMessage =
           err.message || 'Tính năng Thu tiền VietQR chưa được kích hoạt trên cơ sở dữ liệu.';
       } else {
-        s.notActivated = true;
-        s.notActivatedMessage =
-          err?.message || 'Không thể kết nối dịch vụ Thu tiền VietQR lúc này.';
+        s.loadError = UI.errorText(err, 'Không thể kết nối dịch vụ Thu tiền VietQR lúc này.');
       }
     }
   },
@@ -155,7 +195,10 @@ const CollectPage = {
       s.intents = reset ? rows : [...s.intents, ...rows];
       s.intentsCursor = res?.nextCursor || null;
       s.intentsHasMore = Boolean(res?.hasMore);
+      s.errors.intents = '';
     } catch (err) {
+      if (reset) s.intents = []; // the old rows may belong to another filter
+      s.errors.intents = UI.errorText(err);
       if (CollectPage._isNotActivatedError(err)) {
         s.notActivated = true;
         s.notActivatedMessage = err.message;
@@ -181,7 +224,10 @@ const CollectPage = {
     if (!s.merchant) return;
     try {
       s.reconciliation = await api.collect.getReconciliation(s.reconDate);
+      s.errors.reconciliation = '';
     } catch (err) {
+      s.reconciliation = null; // never show another day's figures
+      s.errors.reconciliation = UI.errorText(err);
       if (CollectPage._isNotActivatedError(err)) {
         s.notActivated = true;
         s.notActivatedMessage = err.message;
@@ -195,9 +241,40 @@ const CollectPage = {
     try {
       const res = await api.collect.listApiKeys();
       s.apiKeys = res?.data || [];
-    } catch {
+      s.errors.apiKeys = '';
+    } catch (err) {
       s.apiKeys = [];
+      s.errors.apiKeys = UI.errorText(err);
     }
+  },
+
+  /** Shown instead of the tabs when there is nothing to work with. */
+  _renderBlocked(root) {
+    const s = CollectPage._state;
+    root.innerHTML = s.loadError
+      ? UI.empty('Chưa mở được trang Thu tiền', {
+          icon: 'wifi',
+          text: s.loadError,
+          action: UI.button('Thử lại', { kind: 'main', id: 'btn-collect-retry', icon: 'refresh-cw' })
+        })
+      : `${UI.empty('Tính năng Thu tiền VietQR chưa được kích hoạt', {
+          icon: 'store',
+          text: s.notActivatedMessage,
+          action: UI.button('Kiểm tra lại', { kind: 'main', id: 'btn-collect-retry', icon: 'refresh-cw' })
+        })}
+        <details class="nv-details"><summary>Hướng dẫn cho quản trị viên</summary>
+          <ol class="pay-steps">
+            <li>1. Chạy migration cơ sở dữ liệu <span class="nv-code">20261212000000_vietqr_payments_ledger</span></li>
+            <li>2. Đặt biến môi trường <span class="nv-code">PAYMENTS_ENCRYPTION_KEY</span></li>
+            <li>3. Tải lại trang để nhập tài khoản ngân hàng nhận tiền</li>
+          </ol>
+        </details>`;
+    const retry = document.getElementById('btn-collect-retry');
+    retry?.addEventListener('click', async () => {
+      UI.busy(retry, 'Đang kiểm tra…');
+      await CollectPage._loadBootstrap();
+      CollectPage._renderRoot();
+    });
   },
 
   _renderRoot() {
@@ -205,118 +282,64 @@ const CollectPage = {
     const badgeEl = document.getElementById('collect-mode-badge');
     if (!root) return;
     const s = CollectPage._state;
+    const focused = document.activeElement; // drawing again must not throw a keyboard user back to the top
 
-    if (badgeEl) {
-      const badges = [];
-      if (s.demoMode) {
-        badges.push(
-          `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-status-warning/15 text-status-warning border border-status-warning/40">
-             <i data-lucide="flask-conical" class="w-3.5 h-3.5"></i> Mô phỏng · Cửa hàng Demo dùng chung
-           </span>`
-        );
-      }
-      if (s.simulatorEnabled) {
-        badges.push(
-          `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-status-warning/15 text-status-warning border border-status-warning/40">
-             <i data-lucide="flask-conical" class="w-3.5 h-3.5"></i> Chế độ Mô phỏng (PAYMENTS_SIMULATOR=1)
-           </span>`
-        );
-      }
-      badgeEl.innerHTML = badges.length
-        ? `<div class="flex flex-wrap items-center justify-end gap-2">${badges.join('')}</div>`
-        : '';
-    }
+    if (badgeEl) badgeEl.innerHTML = CollectPage._isSimulated() ? CollectPage._simulatedTag() : '';
 
-    if (s.notActivated) {
-      root.innerHTML = `
-        <div class="max-w-xl mx-auto py-8 text-center">
-          <div class="w-16 h-16 rounded-2xl bg-status-warning/15 border border-status-warning/40 flex items-center justify-center mx-auto mb-5 text-status-warning">
-            <i data-lucide="database" class="w-8 h-8"></i>
-          </div>
-          <h3 class="text-xl font-bold text-white mb-2">Tính năng Thu tiền VietQR chưa được kích hoạt</h3>
-          <p class="text-[14px] text-ai-muted leading-relaxed mb-6">${CollectPage._esc(s.notActivatedMessage)}</p>
-          <div class="bg-black/30 border border-white/10 rounded-2xl p-4 text-left text-[12px] font-mono text-ai-muted space-y-1.5 mb-6">
-            <div class="text-white font-semibold mb-1">Quản trị viên cần áp dụng migration cơ sở dữ liệu:</div>
-            <div>1. Chạy migration <span class="text-status-highlight">20261212000000_vietqr_payments_ledger</span></div>
-            <div>2. Cấu hình biến môi trường <span class="text-status-highlight">PAYMENTS_ENCRYPTION_KEY</span></div>
-            <div>3. Tải lại trang để thiết lập tài khoản ngân hàng nhận tiền</div>
-          </div>
-          <button id="btn-collect-retry" class="px-6 py-3 rounded-xl bg-status-highlight/20 hover:bg-status-highlight/30 text-status-highlight border border-status-highlight/40 font-bold text-sm transition-all">
-            Kiểm tra lại
-          </button>
-        </div>
-      `;
-      if (window.lucide) lucide.createIcons();
-      document.getElementById('btn-collect-retry')?.addEventListener('click', async () => {
-        await CollectPage._loadBootstrap();
-        CollectPage._renderRoot();
-      });
+    if (s.loadError || s.notActivated) {
+      CollectPage._renderBlocked(root);
       return;
     }
 
     const unmatchedCount = s.reconciliation?.unmatchedEvents?.length || 0;
     const tabs = [
-      { id: 'charge', icon: 'qr-code', label: 'Tạo mã thu tiền', disabled: !s.merchant },
-      { id: 'list', icon: 'list', label: 'Danh sách thu', disabled: !s.merchant },
-      { id: 'unmatched', icon: 'alert-triangle', label: `Chưa khớp (${unmatchedCount})`, disabled: !s.merchant },
-      { id: 'recon', icon: 'scale', label: 'Đối soát ngày', disabled: !s.merchant },
-      { id: 'settings', icon: 'store', label: 'Cửa hàng & API Keys', disabled: false }
+      ['charge', 'Tạo mã'],
+      ['list', 'Danh sách'],
+      ['unmatched', s.reconciliation ? `Chưa khớp (${unmatchedCount})` : 'Chưa khớp'],
+      ['recon', 'Đối soát'],
+      ['settings', 'Cửa hàng']
     ];
-
-    root.className = 'space-y-6';
     const demoBannerHtml = s.demoMode
       ? `
-        <div id="collect-demo-banner" class="rounded-2xl px-4 py-3 bg-status-warning/15 border border-status-warning/40 text-[13px] flex items-start gap-3">
-          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-status-warning/15 text-status-warning border border-status-warning/40 shrink-0 mt-0.5">
-            <i data-lucide="flask-conical" class="w-3 h-3"></i> Mô phỏng
-          </span>
-          <div class="text-white/90 leading-relaxed">
-            <b class="text-status-warning">Cửa hàng Demo dùng chung:</b>
-            Cửa hàng này dùng thông tin ngân hàng giả lập cố định
-            (<span class="font-mono text-white">${CollectPage._esc(s.merchant?.accountNumber || '0000000000')} · ${CollectPage._esc(s.merchant?.accountName || 'NEOVIET DEMO')}</span>)
-            — không phải tài khoản thật và không thể chỉnh sửa hoặc quản lý khóa API.
-          </div>
+        <div id="collect-demo-banner" class="nv-notice pay-after">
+          ${CollectPage._icon('info')}
+          <div><b>Mô phỏng, cửa hàng Demo dùng chung.</b>
+            Tài khoản ${CollectPage._esc(s.merchant?.accountNumber || '0000000000')}, ${CollectPage._esc(s.merchant?.accountName || 'NEOVIET DEMO')}
+            là thông tin giả lập cố định, không phải tài khoản thật. Không thể chỉnh sửa hoặc quản lý khóa API.</div>
         </div>
       `
       : '';
 
     root.innerHTML = `
-      ${demoBannerHtml}
-      <div class="flex flex-wrap gap-2">
+      <div class="nv-tabs pay-tabs" role="group" aria-label="Các phần của trang Thu tiền">
         ${tabs
-          .map(
-            (t) => `
-          <button data-collect-tab="${t.id}" ${t.disabled ? 'disabled' : ''}
-            class="px-4 py-2.5 rounded-xl text-[13px] font-semibold flex items-center gap-2 transition-all border ${
-              s.activeTab === t.id
-                ? 'bg-status-highlight/20 text-status-highlight border-status-highlight/50'
-                : t.disabled
-                  ? 'bg-white/5 text-ai-muted/40 border-white/5 cursor-not-allowed'
-                  : 'bg-ai-surface text-ai-muted border-white/10 hover:text-white hover:border-white/25'
-            }">
-            <i data-lucide="${t.icon}" class="w-4 h-4"></i>
-            <span>${t.label}</span>
-          </button>
-        `
-          )
+          .map(([id, label]) => `<button type="button" class="nv-tab" data-collect-tab="${id}" aria-pressed="${s.activeTab === id}" ${s.merchant || id === 'settings' ? '' : 'disabled'}>${label}</button>`)
           .join('')}
       </div>
       <div id="collect-tab-body"></div>
+      ${demoBannerHtml}
     `;
 
     root.querySelectorAll('[data-collect-tab]').forEach((btn) => {
+      if (btn.getAttribute('aria-pressed') === 'true') btn.parentElement.scrollLeft = btn.offsetLeft - btn.parentElement.offsetLeft - 3; // in view on a phone
       btn.addEventListener('click', async () => {
         const nextTab = btn.getAttribute('data-collect-tab');
         if (!nextTab || btn.disabled) return;
         CollectPage._stopPolling();
         s.activeTab = nextTab;
+        const turn = ++s.turn;
+        if (nextTab !== 'charge') {
+          CollectPage._renderRoot();
+          document.getElementById('collect-tab-body').innerHTML =
+            '<ul class="nv-rows" role="status" aria-label="Đang tải…"><li class="nv-wait"></li><li class="nv-wait"></li><li class="nv-wait"></li></ul>';
+        }
         if (nextTab === 'list') await CollectPage._loadIntents(true);
         if (nextTab === 'unmatched') {
           await Promise.all([CollectPage._loadReconciliation(), CollectPage._loadMatchableIntents()]);
         }
         if (nextTab === 'recon') await CollectPage._loadReconciliation();
         if (nextTab === 'settings') await CollectPage._loadApiKeys();
-        CollectPage._renderRoot();
+        if (turn === s.turn) CollectPage._renderRoot();
       });
     });
 
@@ -328,148 +351,199 @@ const CollectPage = {
     else CollectPage._renderSettingsTab(body);
 
     if (window.lucide) lucide.createIcons();
+
+    if (focused && !focused.isConnected) {
+      const tab = focused.getAttribute('data-collect-tab');
+      const again = tab ? document.querySelector(`[data-collect-tab="${tab}"]`) : focused.id && document.getElementById(focused.id);
+      if (again) again.focus({ preventScroll: true });
+    }
+  },
+
+  // ---- The counter: one request, its QR code and whether the money is in ----
+  _stageHtml(intent) {
+    const s = CollectPage._state;
+    const { word, icon, stage } = CollectPage._status(intent.status);
+    const amount = Number(intent.amountVnd) || 0;
+    const received = Number(intent.receivedAmountVnd) || 0;
+    const open = intent.status === 'CREATED' || intent.status === 'UNDERPAID';
+    const vnd = (n) => CollectPage._fmtVnd(n);
+    const line = {
+      CREATED: 'Khách quét mã để trả',
+      UNDERPAID: `Còn thiếu ${vnd(amount - received)}`,
+      PAID: `Đã nhận ${vnd(received)}${intent.paidAt ? ` lúc ${CollectPage._clock(intent.paidAt)}` : ''}`,
+      OVERPAID: `Khách chuyển dư ${vnd(received - amount)}`,
+      EXPIRED: 'Tạo mã mới để thu',
+      CANCELLED: 'Khoản này không thu nữa'
+    }[intent.status] || '';
+    const safeSvg = typeof intent.qrSvg === 'string' && intent.qrSvg.startsWith('<svg ') ? intent.qrSvg : '';
+    const closedText = { PAID: 'Đã thu xong', OVERPAID: 'Đã thu xong', EXPIRED: 'Mã đã hết hạn', CANCELLED: 'Mã đã hủy' }[intent.status] || 'Mã đã đóng';
+    const qrNote = intent.status === 'UNDERPAID'
+      ? `Mã ghi sẵn ${vnd(amount)}. Khách chỉ cần chuyển thêm ${vnd(amount - received)}, giữ nguyên nội dung ${CollectPage._esc(intent.referenceCode)}.`
+      : 'Quét bằng ứng dụng ngân hàng bất kỳ';
+
+    return `
+      <section class="pay-stage" tabindex="-1" aria-label="Khoản đang thu">
+        <div class="pay-head">
+          <div class="pay-state" data-tone="${stage}">
+            ${CollectPage._icon(icon)}
+            <div><h2>${CollectPage._esc(word)}${CollectPage._isSimulated() ? CollectPage._simulatedTag() : ''}</h2><p>${line}</p></div>
+          </div>
+          <div class="nv-notice pay-stale" data-tone="warn" id="collect-stale" role="status" ${s.pollFailures > 1 ? '' : 'hidden'}>${CollectPage._icon('triangle-alert')}<div>Mất kết nối, trạng thái có thể đã cũ. Đang tự thử lại…</div></div>
+          <div class="pay-ask"><span class="nv-muted">Số tiền cần thu</span>${CollectPage._money(amount)}</div>
+        </div>
+        <div class="pay-qr" data-tone="${stage}" ${open ? '' : 'data-closed'}>
+          <div>${safeSvg || (open ? '<p class="nv-empty">Không hiển thị được mã QR. Khách có thể chuyển khoản theo thông tin bên cạnh.</p>' : '')}</div>
+          ${open ? (safeSvg ? `<p>${qrNote}</p>` : '') : `<div class="pay-qr-mark">${CollectPage._icon(intent.status === 'OVERPAID' ? 'circle-check' : icon)}<span>${closedText}</span></div>`}
+        </div>
+        <div class="pay-rest">
+          <dl class="nv-facts">
+            <div><dt>Đã nhận</dt><dd id="live-intent-received" class="nv-num">${vnd(received)}</dd></div>
+            <div><dt>Trạng thái</dt><dd id="live-intent-status">${CollectPage._statusBadge(intent.status)}</dd></div>
+            <div><dt>Nội dung chuyển khoản</dt><dd class="pay-ref">${CollectPage._esc(intent.referenceCode)}</dd></div>
+            ${intent.description ? `<div><dt>Mô tả</dt><dd>${CollectPage._esc(intent.description)}</dd></div>` : ''}
+            <div><dt>Tài khoản nhận</dt><dd>${CollectPage._esc(s.merchant?.accountName)}<br>${CollectPage._esc(s.merchant?.bankName || s.merchant?.bankBin)} ${CollectPage._esc(s.merchant?.accountNumber)}</dd></div>
+            ${intent.status === 'CREATED' || intent.status === 'EXPIRED' ? `<div><dt>Hết hạn lúc</dt><dd>${CollectPage._clock(intent.expiresAt)}</dd></div>` : ''}
+          </dl>
+          <div class="pay-actions">
+            <button type="button" class="nv-btn ${open ? '' : 'nv-btn-main'}" id="btn-next-charge">${CollectPage._icon('plus')}<span>Thu khoản mới</span></button>
+            ${open ? `<button type="button" class="nv-btn" id="btn-copy-ref">${CollectPage._icon('copy')}<span>Sao chép mã</span></button>` : ''}
+            ${intent.status === 'CREATED' ? `<button type="button" class="nv-btn nv-btn-danger" id="btn-cancel-current"><span>Hủy yêu cầu</span></button>` : ''}
+          </div>
+        </div>
+      </section>
+      ${
+        s.simulatorEnabled
+          ? `
+        <section class="pay-sim" aria-label="Mô phỏng khách chuyển tiền">
+          <h3 class="nv-h3">Mô phỏng khách chuyển tiền</h3>
+          <p class="nv-small nv-muted">Chỉ để dùng thử, không có tiền thật.</p>
+          <div class="nv-btns">
+            <button type="button" class="nv-btn" data-sim-type="exact"><span>Chuyển đủ ${vnd(amount)}</span></button>
+            <button type="button" class="nv-btn" data-sim-type="under"><span>Chuyển thiếu một nửa</span></button>
+            <button type="button" class="nv-btn" data-sim-type="over"><span>Chuyển thừa 10.000 ₫</span></button>
+            <button type="button" class="nv-btn" data-sim-type="unknown"><span>Chuyển sai nội dung</span></button>
+          </div>
+        </section>
+      `
+          : ''
+      }
+    `;
+  },
+
+  /** Draws only the request again, so an amount being typed for the next customer stays. */
+  _renderStage() {
+    const box = document.getElementById('collect-stage');
+    const intent = CollectPage._state.currentIntent;
+    if (!box || !intent) return;
+    box.innerHTML = CollectPage._stageHtml(intent);
+    if (window.lucide) lucide.createIcons();
+    CollectPage._bindStage(box);
+  },
+
+  _showStage() {
+    const stage = document.querySelector('.pay-stage');
+    stage?.focus({ preventScroll: true });
+    stage?.scrollIntoView?.({ block: 'start' });
   },
 
   _renderChargeTab(body) {
     const s = CollectPage._state;
     const intent = s.currentIntent;
-    const safeSvg =
-      intent && typeof intent.qrSvg === 'string' && intent.qrSvg.startsWith('<svg ')
-        ? intent.qrSvg
-        : '';
+    // "Danh sách" may be filtered; the short list here never is.
+    const recent = (s.statusFilter ? s.matchableIntents : s.intents).filter((it) => it.id !== intent?.id).slice(0, 5);
 
     body.innerHTML = `
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div class="lg:col-span-5 layer-primary rounded-3xl p-6 space-y-5">
-          <div>
-            <h3 class="text-white font-bold text-[17px]">Tạo yêu cầu thu tiền VietQR</h3>
-            <p class="text-[12px] text-ai-muted mt-1">
-              Tài khoản nhận: <b class="text-white">${CollectPage._esc(s.merchant.bankName || s.merchant.bankBin)}</b> ·
-              <span class="font-mono text-status-highlight">${CollectPage._esc(s.merchant.accountNumber)}</span>
-            </p>
-          </div>
-          <form id="collect-charge-form" class="space-y-4">
-            <div>
-              <label class="block text-[11px] font-mono text-ai-muted uppercase tracking-widest mb-2">Số tiền (VND, số nguyên)</label>
-              <input type="number" id="charge-amount" min="1000" step="1000" required placeholder="Ví dụ: 150000"
-                     class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3.5 text-2xl font-bold text-status-highlight outline-none focus:border-status-highlight/50">
+      <div id="collect-stage">${intent ? CollectPage._stageHtml(intent) : ''}</div>
+      <div class="nv-split ${intent ? 'pay-after' : ''}">
+        <section class="pay-form" aria-label="${intent ? 'Thu khoản tiếp theo' : 'Tạo mã thu tiền'}">
+          <div class="nv-section-head"><h2>${intent ? 'Thu khoản tiếp theo' : 'Tạo mã thu tiền'}</h2></div>
+          <form id="collect-charge-form" class="nv-form" novalidate>
+            <div class="nv-f">
+              <label for="charge-amount">Số tiền cần thu</label>
+              <div class="nv-input-box">
+                <input type="number" inputmode="numeric" id="charge-amount" class="nv-input-money" min="1000" step="1" required aria-describedby="charge-amount-read charge-amount-error">
+                <button type="button" class="pay-zeros" id="btn-charge-zeros" aria-label="Thêm ba số 0">000</button>
+              </div>
+              <p class="pay-read" id="charge-amount-read" aria-live="polite"></p>
+              <p class="nv-f-error" id="charge-amount-error" role="alert" hidden></p>
             </div>
-            <div>
-              <label class="block text-[11px] font-mono text-ai-muted uppercase tracking-widest mb-2">Mô tả đơn hàng</label>
-              <input type="text" id="charge-desc" maxlength="200" placeholder="Ví dụ: Bàn 04 - 2 cà phê sữa đá"
-                     class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-status-highlight/50">
-            </div>
-            <div>
-              <label class="block text-[11px] font-mono text-ai-muted uppercase tracking-widest mb-2">Thời hạn thanh toán</label>
-              <select id="charge-expiry" class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3 text-white outline-none">
-                <option value="300">5 phút</option>
-                <option value="900" selected>15 phút (Khuyến nghị)</option>
-                <option value="1800">30 phút</option>
-                <option value="3600">60 phút</option>
-              </select>
-            </div>
-            <button type="submit" id="btn-create-charge" class="w-full bg-status-highlight text-black py-3.5 rounded-xl font-bold hover:opacity-90 transition-all">
-              TẠO MÃ VIETQR
-            </button>
-          </form>
-        </div>
-
-        <div class="lg:col-span-7 layer-secondary rounded-3xl p-6">
-          ${
-            intent
-              ? `
-            <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10 mb-5">
+            <details class="pay-more">
+              <summary>Thêm mô tả, đổi thời hạn (15 phút)${CollectPage._icon('chevron-down')}</summary>
               <div>
-                <div class="text-[12px] text-ai-muted">Mã đối chiếu (Nội dung chuyển khoản)</div>
-                <div class="text-xl font-mono font-bold text-status-highlight tracking-wider">${CollectPage._esc(intent.referenceCode)}</div>
-              </div>
-              <div id="live-intent-status">${CollectPage._statusBadge(intent.status)}</div>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
-              <div class="flex flex-col items-center">
-                <div class="bg-white p-4 rounded-2xl shadow-lg inline-block">${safeSvg}</div>
-                <div class="text-[11px] text-ai-muted mt-2">Quét bằng bất kỳ ứng dụng ngân hàng Việt Nam</div>
-              </div>
-              <div class="space-y-3 text-[13px]">
-                <div class="flex justify-between py-2 border-b border-white/5">
-                  <span class="text-ai-muted">Số tiền yêu cầu</span>
-                  <span class="text-white font-bold text-[16px]">${CollectPage._fmtVnd(intent.amountVnd)}</span>
+                <div class="nv-f">
+                  <label for="charge-desc">Mô tả đơn hàng</label>
+                  <div class="nv-input-box"><input type="text" id="charge-desc" maxlength="200" placeholder="Ví dụ: Bàn 04, 2 cà phê sữa đá"></div>
                 </div>
-                <div class="flex justify-between py-2 border-b border-white/5">
-                  <span class="text-ai-muted">Đã nhận</span>
-                  <span id="live-intent-received" class="text-status-success font-bold">${CollectPage._fmtVnd(intent.receivedAmountVnd)}</span>
-                </div>
-                <div class="flex justify-between py-2 border-b border-white/5">
-                  <span class="text-ai-muted">Chủ tài khoản</span>
-                  <span class="text-white font-medium">${CollectPage._esc(s.merchant.accountName)}</span>
-                </div>
-                <div class="flex justify-between py-2 border-b border-white/5">
-                  <span class="text-ai-muted">Hết hạn lúc</span>
-                  <span class="text-white font-mono text-[12px]">${new Date(intent.expiresAt).toLocaleTimeString('vi-VN')}</span>
-                </div>
-                <div class="flex gap-2 pt-2">
-                  <button id="btn-copy-ref" class="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold">Sao chép mã</button>
-                  ${
-                    intent.status === 'CREATED'
-                      ? `<button id="btn-cancel-current" class="px-4 py-2.5 rounded-xl bg-status-alert/15 hover:bg-status-alert/25 text-status-alert border border-status-alert/30 text-xs font-bold">Hủy yêu cầu</button>`
-                      : ''
-                  }
+                <div class="nv-f">
+                  <label for="charge-expiry">Thời hạn thanh toán</label>
+                  <div class="nv-input-box">
+                    <select id="charge-expiry">
+                      <option value="300">5 phút</option>
+                      <option value="900" selected>15 phút</option>
+                      <option value="1800">30 phút</option>
+                      <option value="3600">60 phút</option>
+                    </select>${CollectPage._icon('chevron-down')}
+                  </div>
                 </div>
               </div>
-            </div>
-
-            ${
-              s.simulatorEnabled
-                ? `
-              <div class="mt-6 pt-5 border-t border-status-warning/30 bg-status-warning/5 rounded-2xl p-4">
-                <div class="flex items-center justify-between mb-3">
-                  <span class="text-[12px] font-bold text-status-warning uppercase tracking-wider flex items-center gap-1.5">
-                    <i data-lucide="flask-conical" class="w-4 h-4"></i> Mô phỏng sự kiện ngân hàng (Chỉ dùng kiểm thử)
-                  </span>
-                </div>
-                <div class="flex flex-wrap gap-2">
-                  <button data-sim-type="exact" class="px-3 py-2 rounded-lg bg-status-warning/20 hover:bg-status-warning/30 text-status-warning border border-status-warning/40 text-xs font-bold">
-                    Mô phỏng nhận đủ (${CollectPage._fmtVnd(intent.amountVnd)})
-                  </button>
-                  <button data-sim-type="under" class="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold">
-                    Mô phỏng chuyển thiếu (50%)
-                  </button>
-                  <button data-sim-type="over" class="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold">
-                    Mô phỏng chuyển thừa (+10.000 ₫)
-                  </button>
-                  <button data-sim-type="unknown" class="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold">
-                    Mô phỏng sai nội dung (Chưa khớp)
-                  </button>
-                </div>
-              </div>
-            `
-                : ''
-            }
-          `
-              : `
-            <div class="h-full min-h-[300px] flex flex-col items-center justify-center text-center text-ai-muted">
-              <i data-lucide="qr-code" class="w-14 h-14 opacity-30 mb-3"></i>
-              <p class="text-[14px]">Nhập số tiền bên trái để tạo mã VietQR động kèm theo dõi trạng thái tự động.</p>
-            </div>
-          `
+            </details>
+            <div id="charge-problem"></div>
+            <button type="submit" id="btn-create-charge" class="nv-btn nv-btn-main nv-btn-block">${CollectPage._icon('qr-code')}<span>Tạo mã QR</span></button>
+          </form>
+          <p class="nv-f-help">Tiền vào ${CollectPage._esc(s.merchant.bankName || s.merchant.bankBin)} ${CollectPage._esc(s.merchant.accountNumber)}, ${CollectPage._esc(s.merchant.accountName)}</p>
+        </section>
+        <section aria-label="Gần đây">
+          <div class="nv-section-head"><h2>Gần đây</h2></div>
+          ${
+            recent.length
+              ? `<ul class="nv-rows">${recent
+                  .map((it) => `<li><button type="button" class="nv-row" data-open-intent="${CollectPage._esc(it.id)}">
+                    <span class="nv-row-text"><b>${CollectPage._esc(it.description || it.referenceCode)}</b><small>${CollectPage._when(it.createdAt)}</small></span>
+                    <span class="nv-row-value"><b class="nv-num">${CollectPage._fmtVnd(it.amountVnd)}</b><small>${CollectPage._esc(CollectPage._status(it.status).label)}</small></span>
+                  </button></li>`)
+                  .join('')}</ul>`
+              : `<p class="nv-muted">${s.errors.intents ? 'Chưa tải được danh sách.' : `Chưa có khoản thu nào${intent ? ' khác' : ''}.`}</p>`
           }
-        </div>
+        </section>
       </div>
     `;
 
+    CollectPage._bindChargeForm();
+    CollectPage._bindOpenIntent(body);
+    if (intent) CollectPage._bindStage(body);
+  },
+
+  _bindChargeForm() {
+    const s = CollectPage._state;
+    const amountInput = document.getElementById('charge-amount');
+    const showAmount = () => {
+      const value = Number(amountInput.value);
+      document.getElementById('charge-amount-read').textContent = value > 0 ? CollectPage._fmtVnd(value) : '';
+      UI.fieldError('charge-amount');
+    };
+    amountInput?.addEventListener('input', showAmount);
+    document.getElementById('btn-charge-zeros')?.addEventListener('click', () => {
+      if (Number(amountInput.value) > 0 && amountInput.value.length < 10) amountInput.value += '000';
+      amountInput.focus();
+      showAmount();
+    });
+
     document.getElementById('collect-charge-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const amount = Number(document.getElementById('charge-amount').value);
+      const amount = Number(amountInput.value);
       const description = document.getElementById('charge-desc').value.trim();
       const expiresInSeconds = Number(document.getElementById('charge-expiry').value);
-      if (!Number.isInteger(amount) || amount <= 0) {
-        if (window.Toast) Toast.error('Số tiền phải là số nguyên dương VND.');
+      const wrong = !Number.isInteger(amount) || amount < 1000
+        ? 'Nhập số tiền từ 1.000 ₫, không có số lẻ.'
+        : amount > 999_999_999_999 ? 'Số tiền quá lớn.' : '';
+      if (wrong) {
+        UI.fieldError('charge-amount', wrong);
+        amountInput.focus();
         return;
       }
-      const btn = document.getElementById('btn-create-charge');
-      btn.disabled = true;
-      btn.textContent = 'ĐANG TẠO MÃ...';
+      const problem = document.getElementById('charge-problem');
+      problem.replaceChildren();
+      const ready = UI.busy(document.getElementById('btn-create-charge'), 'Đang tạo mã…');
       try {
         const key = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `ui-${Date.now()}`;
         const created = await api.collect.createIntent(
@@ -477,39 +551,58 @@ const CollectPage = {
           key
         );
         s.currentIntent = created;
+        s.pollFailures = 0;
         await CollectPage._loadIntents(true);
         CollectPage._renderRoot();
         CollectPage._startPollingCurrentIntent();
+        CollectPage._showStage();
       } catch (err) {
-        if (window.Toast) Toast.error(err.message || 'Không thể tạo yêu cầu thu tiền.');
-        btn.disabled = false;
-        btn.textContent = 'TẠO MÃ VIETQR';
+        ready();
+        problem.innerHTML = UI.notice(UI.errorText(err, 'Không thể tạo yêu cầu thu tiền.'), { tone: 'bad', title: 'Chưa tạo được mã' });
+      }
+    });
+  },
+
+  _bindStage(box) {
+    const s = CollectPage._state;
+    const intent = s.currentIntent;
+
+    document.getElementById('btn-next-charge')?.addEventListener('click', () => {
+      // A finished request leaves the screen; one still waiting stays above the form.
+      if (intent.status !== 'CREATED' && intent.status !== 'UNDERPAID') {
+        s.currentIntent = null;
+        CollectPage._renderRoot();
+      }
+      document.getElementById('charge-amount').focus();
+    });
+
+    document.getElementById('btn-copy-ref')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(intent.referenceCode);
+        Toast.success(`Đã sao chép ${intent.referenceCode}`);
+      } catch {
+        Toast.error('Trình duyệt không cho sao chép. Bạn chọn và chép nội dung bằng tay nhé.');
       }
     });
 
-    document.getElementById('btn-copy-ref')?.addEventListener('click', () => {
-      if (intent && navigator.clipboard) {
-        navigator.clipboard.writeText(intent.referenceCode).catch(() => {});
-        if (window.Toast) Toast.success(`Đã sao chép mã ${intent.referenceCode}`);
-      }
-    });
-
-    document.getElementById('btn-cancel-current')?.addEventListener('click', async () => {
-      if (!intent) return;
+    const cancelBtn = document.getElementById('btn-cancel-current');
+    cancelBtn?.addEventListener('click', async () => {
+      const ready = UI.busy(cancelBtn, 'Đang hủy…');
       try {
         const cancelled = await api.collect.cancelIntent(intent.id);
         s.currentIntent = { ...intent, ...cancelled };
         CollectPage._stopPolling();
         await CollectPage._loadIntents(true);
-        CollectPage._renderRoot();
+        CollectPage._renderStage();
+        CollectPage._showStage();
       } catch (err) {
-        if (window.Toast) Toast.error(err.message || 'Không thể hủy yêu cầu.');
+        ready();
+        Toast.error(UI.errorText(err, 'Không thể hủy yêu cầu.'));
       }
     });
 
-    body.querySelectorAll('[data-sim-type]').forEach((btn) => {
+    box.querySelectorAll('[data-sim-type]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        if (!intent) return;
         const type = btn.getAttribute('data-sim-type');
         let amountVnd = intent.amountVnd;
         let content = `${intent.referenceCode} thanh toan don hang`;
@@ -520,21 +613,38 @@ const CollectPage = {
         btn.disabled = true;
         try {
           await api.collect.simulateBankEvent({ amountVnd, content, transferType: 'in' });
-          if (window.Toast) Toast.success('Đã gửi sự kiện ngân hàng mô phỏng.');
+          if (window.Toast) Toast.success(type === 'unknown' ? 'Đã mô phỏng một khoản sai nội dung. Xem ở mục Chưa khớp.' : 'Đã gửi sự kiện ngân hàng mô phỏng.');
           await CollectPage._refreshCurrentIntent();
           await CollectPage._loadReconciliation();
           CollectPage._renderRoot();
         } catch (err) {
-          if (window.Toast) Toast.error(err.message || 'Mô phỏng thất bại.');
+          if (window.Toast) Toast.error(UI.errorText(err, 'Mô phỏng thất bại.'));
         } finally {
           btn.disabled = false;
         }
       });
     });
 
-    if (intent && (intent.status === 'CREATED' || intent.status === 'UNDERPAID')) {
-      CollectPage._startPollingCurrentIntent();
-    }
+    if (intent.status === 'CREATED' || intent.status === 'UNDERPAID') CollectPage._startPollingCurrentIntent();
+  },
+
+  _bindOpenIntent(body) {
+    const s = CollectPage._state;
+    body.querySelectorAll('[data-open-intent]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          s.currentIntent = await api.collect.getIntent(btn.getAttribute('data-open-intent'));
+          s.pollFailures = 0;
+          s.activeTab = 'charge';
+          CollectPage._renderRoot();
+          CollectPage._showStage();
+        } catch (err) {
+          btn.disabled = false;
+          Toast.error(UI.errorText(err, 'Không thể tải chi tiết.'));
+        }
+      });
+    });
   },
 
   async _refreshCurrentIntent() {
@@ -544,24 +654,35 @@ const CollectPage = {
       CollectPage._stopPolling();
       return;
     }
+    const { id } = s.currentIntent;
+    const showStale = () => {
+      const line = document.getElementById('collect-stale');
+      if (line) line.hidden = s.pollFailures < 2;
+    };
     try {
-      const latest = await api.collect.getIntent(s.currentIntent.id);
-      if (!latest) return;
+      const latest = await api.collect.getIntent(id);
+      if (!latest || s.currentIntent?.id !== id) return; // another request is on screen by now
+      s.pollFailures = 0;
+      showStale();
       const changed =
         latest.status !== s.currentIntent.status ||
         latest.receivedAmountVnd !== s.currentIntent.receivedAmountVnd;
       s.currentIntent = latest;
       if (changed) {
+        const live = document.getElementById('collect-live');
         if (latest.status === 'PAID' || latest.status === 'OVERPAID') {
           CollectPage._stopPolling();
           if (window.Toast) Toast.success(`Đã nhận tiền cho mã ${latest.referenceCode}!`);
         } else if (latest.status === 'EXPIRED' || latest.status === 'CANCELLED') {
           CollectPage._stopPolling();
         }
-        CollectPage._renderRoot();
+        if (live && latest.status !== 'PAID') live.textContent = `${latest.referenceCode}: ${CollectPage._status(latest.status).label}`;
+        CollectPage._renderStage();
       }
     } catch {
-      // Ignore transient poll errors
+      // The next check tries again; after two misses the page says that what it shows may be old.
+      s.pollFailures += 1;
+      showStale();
     }
   },
 
@@ -574,112 +695,64 @@ const CollectPage = {
 
   _renderListTab(body) {
     const s = CollectPage._state;
-    body.innerHTML = `
-      <div class="layer-primary rounded-3xl p-6 space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <h3 class="text-white font-bold text-[17px]">Danh sách yêu cầu thu tiền</h3>
-          <div class="flex items-center gap-2">
-            <select id="collect-status-filter" class="bg-ai-surface border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none">
-              <option value="" ${s.statusFilter === '' ? 'selected' : ''}>Tất cả trạng thái</option>
-              <option value="CREATED" ${s.statusFilter === 'CREATED' ? 'selected' : ''}>Chờ thanh toán</option>
-              <option value="UNDERPAID" ${s.statusFilter === 'UNDERPAID' ? 'selected' : ''}>Chuyển thiếu</option>
-              <option value="PAID" ${s.statusFilter === 'PAID' ? 'selected' : ''}>Đã thanh toán</option>
-              <option value="OVERPAID" ${s.statusFilter === 'OVERPAID' ? 'selected' : ''}>Chuyển thừa</option>
-              <option value="EXPIRED" ${s.statusFilter === 'EXPIRED' ? 'selected' : ''}>Hết hạn</option>
-              <option value="CANCELLED" ${s.statusFilter === 'CANCELLED' ? 'selected' : ''}>Đã hủy</option>
-            </select>
-            <button id="btn-reload-intents" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold">Làm mới</button>
-          </div>
+    const item = (it) => `
+      <div class="pay-item">
+        <div><b>${UI.esc(it.description || 'Không có mô tả')}</b><small>${UI.esc(it.referenceCode)}${it.createdAt ? ` · ${CollectPage._when(it.createdAt)}` : ''}</small></div>
+        <div class="pay-item-money"><b class="nv-num">${CollectPage._fmtVnd(it.amountVnd)}</b><small>Đã nhận ${CollectPage._fmtVnd(it.receivedAmountVnd)}</small></div>
+        <div class="pay-item-tail">
+          ${CollectPage._statusBadge(it.status)}
+          ${UI.button('Xem QR', { attrs: `data-open-intent="${UI.esc(it.id)}" aria-label="Xem QR ${UI.esc(it.referenceCode)}"` })}
+          ${it.status === 'CREATED' ? UI.button('Hủy', { kind: 'danger', attrs: `data-cancel-intent="${UI.esc(it.id)}" aria-label="Hủy ${UI.esc(it.referenceCode)}"` }) : ''}
         </div>
+      </div>`;
+    const filters = [['', 'Tất cả trạng thái'], ...Object.entries(CollectPage.STATUS).map(([value, [label]]) => [value, label])];
 
-        ${
-          s.intents.length === 0
-            ? `<div class="py-12 text-center text-ai-muted text-sm">Chưa có yêu cầu thu tiền nào.</div>`
-            : `
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-[13px]">
-              <thead class="text-[11px] font-mono uppercase text-ai-muted border-b border-white/10">
-                <tr>
-                  <th class="py-3 pr-3">Mã đối chiếu</th>
-                  <th class="py-3 pr-3">Số tiền</th>
-                  <th class="py-3 pr-3">Đã nhận</th>
-                  <th class="py-3 pr-3">Trạng thái</th>
-                  <th class="py-3 pr-3">Mô tả</th>
-                  <th class="py-3 text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-white/5">
-                ${s.intents
-                  .map(
-                    (it) => `
-                  <tr class="hover:bg-white/5">
-                    <td class="py-3 pr-3 font-mono text-status-highlight font-semibold">${CollectPage._esc(it.referenceCode)}</td>
-                    <td class="py-3 pr-3 text-white font-bold">${CollectPage._fmtVnd(it.amountVnd)}</td>
-                    <td class="py-3 pr-3 text-status-success">${CollectPage._fmtVnd(it.receivedAmountVnd)}</td>
-                    <td class="py-3 pr-3">${CollectPage._statusBadge(it.status)}</td>
-                    <td class="py-3 pr-3 text-ai-muted max-w-[200px] truncate">${CollectPage._esc(it.description || '—')}</td>
-                    <td class="py-3 text-right whitespace-nowrap space-x-2">
-                      <button data-open-intent="${CollectPage._esc(it.id)}" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs">Xem QR</button>
-                      ${
-                        it.status === 'CREATED'
-                          ? `<button data-cancel-intent="${CollectPage._esc(it.id)}" class="px-2.5 py-1 rounded-lg bg-status-alert/15 hover:bg-status-alert/25 text-status-alert text-xs">Hủy</button>`
-                          : ''
-                      }
-                    </td>
-                  </tr>
-                `
-                  )
-                  .join('')}
-              </tbody>
-            </table>
-          </div>
-          ${
-            s.intentsHasMore
-              ? `<div class="pt-3 text-center">
-                   <button id="btn-load-more-intents" class="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold">Tải thêm</button>
-                 </div>`
-              : ''
-          }
-        `
-        }
+    body.innerHTML = `
+      <div class="nv-section-head"><h2>Danh sách yêu cầu thu tiền</h2></div>
+      <div class="pay-pair">
+        ${UI.field({ id: 'collect-status-filter', label: 'Trạng thái', type: 'select', value: s.statusFilter, options: filters })}
+        ${UI.button('Làm mới', { id: 'btn-reload-intents', icon: 'refresh-cw' })}
       </div>
+      ${
+        s.errors.intents
+          ? UI.problem(s.errors.intents, { retryId: 'btn-retry-intents' })
+          : s.intents.length
+            ? `${UI.rows(s.intents.map(item))}${s.intentsHasMore ? UI.button('Tải thêm', { id: 'btn-load-more-intents', block: true }) : ''}`
+            : s.statusFilter
+              ? UI.empty(`Không có yêu cầu nào ở trạng thái “${CollectPage._status(s.statusFilter).label}”`)
+              : UI.empty('Chưa có yêu cầu thu tiền nào', { text: 'Mỗi mã QR bạn tạo sẽ nằm ở đây.' })
+      }
     `;
 
+    ['btn-reload-intents', 'btn-retry-intents'].forEach((id) => document.getElementById(id)?.addEventListener('click', async (e) => {
+      UI.busy(e.currentTarget, 'Đang tải…');
+      await CollectPage._loadIntents(true);
+      CollectPage._renderRoot();
+    }));
     document.getElementById('collect-status-filter')?.addEventListener('change', async (e) => {
       s.statusFilter = e.target.value;
       await CollectPage._loadIntents(true);
       CollectPage._renderRoot();
     });
-    document.getElementById('btn-reload-intents')?.addEventListener('click', async () => {
-      await CollectPage._loadIntents(true);
-      CollectPage._renderRoot();
-    });
-    document.getElementById('btn-load-more-intents')?.addEventListener('click', async () => {
+    document.getElementById('btn-load-more-intents')?.addEventListener('click', async (e) => {
+      UI.busy(e.currentTarget, 'Đang tải…');
       await CollectPage._loadIntents(false);
       CollectPage._renderRoot();
     });
-    body.querySelectorAll('[data-open-intent]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.getAttribute('data-open-intent');
-        try {
-          s.currentIntent = await api.collect.getIntent(id);
-          s.activeTab = 'charge';
-          CollectPage._renderRoot();
-        } catch (err) {
-          if (window.Toast) Toast.error(err.message || 'Không thể tải chi tiết.');
-        }
-      });
-    });
+    CollectPage._bindOpenIntent(body);
     body.querySelectorAll('[data-cancel-intent]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-cancel-intent');
+        const ready = UI.busy(btn, 'Đang hủy…');
         try {
-          await api.collect.cancelIntent(id);
+          const cancelled = await api.collect.cancelIntent(id);
+          if (s.currentIntent?.id === id) s.currentIntent = { ...s.currentIntent, ...cancelled };
           if (window.Toast) Toast.success('Đã hủy yêu cầu thu tiền.');
           await CollectPage._loadIntents(true);
           CollectPage._renderRoot();
         } catch (err) {
-          if (window.Toast) Toast.error(err.message || 'Không thể hủy.');
+          ready();
+          Toast.error(UI.errorText(err, 'Không thể hủy.'));
         }
       });
     });
@@ -692,57 +765,51 @@ const CollectPage = {
       ? s.matchableIntents
       : s.intents.filter((it) => it.status !== 'CANCELLED');
 
-    body.innerHTML = `
-      <div class="layer-primary rounded-3xl p-6 space-y-4">
-        <div class="flex items-center justify-between">
-          <div>
-            <h3 class="text-white font-bold text-[17px]">Giao dịch ngân hàng chưa khớp</h3>
-            <p class="text-xs text-ai-muted mt-0.5">Các khoản tiền vào sai nội dung hoặc chuyển trễ sau khi hết hạn (đang ghi nhận tại tài khoản tạm giữ)</p>
-          </div>
-          <button id="btn-reload-unmatched" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold">Làm mới</button>
-        </div>
+    const option = (it) =>
+      `<option value="${CollectPage._esc(it.id)}">${CollectPage._esc(it.referenceCode)}, ${CollectPage._fmtVnd(it.amountVnd)}, ${CollectPage._esc(CollectPage._status(it.status).label)}</option>`;
 
-        ${
-          unmatched.length === 0
-            ? `<div class="py-12 text-center text-status-success text-sm">Không có giao dịch nào chưa khớp!</div>`
-            : `<div class="space-y-4">
+    body.innerHTML = `
+      <div class="nv-section-head">
+        <h2>Tiền vào chưa khớp</h2>
+        <button type="button" class="nv-btn" id="btn-reload-unmatched">${CollectPage._icon('refresh-cw')}<span>Làm mới</span></button>
+        <p>Khách chuyển sai nội dung, hoặc chuyển sau khi mã hết hạn. Tiền đang ghi ở tài khoản tạm giữ. Chọn đúng yêu cầu để ghi nhận.</p>
+      </div>
+      ${
+        s.errors.reconciliation
+          ? UI.problem(s.errors.reconciliation)
+          : unmatched.length === 0
+            ? `<div class="nv-blank"><span class="nv-ring">${CollectPage._icon('check-check')}</span><b>Không có giao dịch nào chưa khớp</b><p>Mọi khoản tiền vào đều đã gắn với một yêu cầu.</p></div>`
+            : `<ul class="nv-rows">
                 ${unmatched
                   .map(
                     (ev) => `
-                  <div class="layer-tertiary rounded-2xl p-4 space-y-3 border border-status-warning/20">
-                    <div class="flex flex-wrap justify-between gap-2">
-                      <div>
-                        <span class="text-lg font-bold text-status-warning">${CollectPage._fmtVnd(ev.amountVnd)}</span>
-                        <span class="ml-2 text-xs font-mono text-ai-muted">#${CollectPage._esc(ev.providerEventId)}</span>
-                      </div>
-                      <span class="text-xs text-ai-muted">${new Date(ev.receivedAt).toLocaleString('vi-VN')}</span>
+                  <li class="pay-event">
+                    <div class="pay-item">
+                      <div><b>${CollectPage._esc(ev.content || 'Không có nội dung')}</b>
+                        <small>${CollectPage._when(ev.receivedAt)} · Mã giao dịch ${CollectPage._esc(ev.providerEventId)}</small>
+                        ${ev.matchNote ? `<small>Ghi chú hệ thống: ${CollectPage._esc(ev.matchNote)}</small>` : ''}</div>
+                      <div class="pay-item-money"><b class="nv-num">${CollectPage._fmtVnd(ev.amountVnd)}</b></div>
                     </div>
-                    <div class="text-sm text-white">Nội dung: <span class="font-mono text-status-highlight">${CollectPage._esc(ev.content)}</span></div>
-                    ${ev.matchNote ? `<div class="text-xs text-ai-muted">Ghi chú hệ thống: ${CollectPage._esc(ev.matchNote)}</div>` : ''}
-                    <form data-match-form="${CollectPage._esc(ev.id)}" class="grid grid-cols-1 md:grid-cols-12 gap-2 pt-2">
-                      <select name="paymentIntentId" required class="md:col-span-5 bg-ai-surface border border-white/10 rounded-xl px-3 py-2 text-xs text-white">
-                        <option value="">-- Chọn yêu cầu thu tiền để khớp --</option>
-                        ${matchableIntents
-                          .map(
-                            (it) =>
-                              `<option value="${CollectPage._esc(it.id)}">${CollectPage._esc(it.referenceCode)} · ${CollectPage._fmtVnd(it.amountVnd)} (${CollectPage._esc(it.status)})</option>`
-                          )
-                          .join('')}
-                      </select>
-                      <input type="text" name="reason" required maxlength="300" placeholder="Lý do khớp thủ công (lưu kiểm toán)..."
-                             class="md:col-span-5 bg-ai-surface border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none">
-                      <button type="submit" class="md:col-span-2 bg-status-highlight text-black rounded-xl py-2 px-3 text-xs font-bold">Khớp thủ công</button>
+                    <form data-match-form="${CollectPage._esc(ev.id)}" class="pay-event-form">
+                      <div class="nv-f"><label for="match-intent-${CollectPage._esc(ev.id)}">Yêu cầu thu tiền</label>
+                        <div class="nv-input-box"><select id="match-intent-${CollectPage._esc(ev.id)}" name="paymentIntentId" required>
+                          <option value="">Chọn yêu cầu</option>
+                          ${matchableIntents.map(option).join('')}
+                        </select>${CollectPage._icon('chevron-down')}</div></div>
+                      <div class="nv-f"><label for="match-reason-${CollectPage._esc(ev.id)}">Lý do (được lưu lại)</label>
+                        <div class="nv-input-box"><input type="text" id="match-reason-${CollectPage._esc(ev.id)}" name="reason" required maxlength="300"></div></div>
+                      <button type="submit" class="nv-btn nv-btn-main"><span>Khớp thủ công</span></button>
                     </form>
-                  </div>
+                  </li>
                 `
                   )
                   .join('')}
-              </div>`
-        }
-      </div>
+              </ul>`
+      }
     `;
 
-    document.getElementById('btn-reload-unmatched')?.addEventListener('click', async () => {
+    document.getElementById('btn-reload-unmatched')?.addEventListener('click', async (e) => {
+      UI.busy(e.currentTarget, 'Đang tải…');
       await Promise.all([
         CollectPage._loadIntents(true),
         CollectPage._loadMatchableIntents(),
@@ -757,9 +824,10 @@ const CollectPage = {
         const bankEventId = form.getAttribute('data-match-form');
         const paymentIntentId = form.elements.paymentIntentId.value;
         const reason = form.elements.reason.value.trim();
+        const ready = UI.busy(form.querySelector('button[type="submit"]'), 'Đang khớp…');
         try {
           await api.collect.manualMatch(bankEventId, { paymentIntentId, reason });
-          if (window.Toast) Toast.success('Đã khớp thủ công và ghi bút toán điều chỉnh sổ cái.');
+          Toast.success('Đã khớp thủ công và ghi bút toán điều chỉnh sổ cái.');
           await Promise.all([
             CollectPage._loadIntents(true),
             CollectPage._loadMatchableIntents(),
@@ -767,99 +835,71 @@ const CollectPage = {
           ]);
           CollectPage._renderRoot();
         } catch (err) {
-          if (window.Toast) Toast.error(err.message || 'Khớp thủ công thất bại.');
+          ready();
+          Toast.error(UI.errorText(err, 'Khớp thủ công thất bại.'));
         }
       });
     });
   },
+
+  ACCOUNT_TYPES: { ASSET: 'Tài sản', LIABILITY: 'Nợ phải trả', REVENUE: 'Doanh thu', EXPENSE: 'Chi phí', EQUITY: 'Vốn' },
 
   _renderReconTab(body) {
     const s = CollectPage._state;
     const r = s.reconciliation;
     const dailyAccounts = r?.ledger?.daily?.accounts || {};
     const cumAccounts = r?.ledger?.cumulative?.accounts || {};
+    const check = (ok, yes, no) => ({ html: UI.status(ok ? yes : no, ok ? 'ok' : 'bad') });
+    const day = new Date(`${r?.date || s.reconDate}T00:00:00`).toLocaleDateString('vi-VN');
+    const accounts = Object.entries(cumAccounts);
 
     body.innerHTML = `
-      <div class="space-y-6">
-        <div class="layer-primary rounded-3xl p-6">
-          <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
-            <div>
-              <h3 class="text-white font-bold text-[17px]">Đối soát trong ngày</h3>
-              <p class="text-xs text-ai-muted">So sánh yêu cầu thu tiền, biến động ngân hàng SePay và sổ cái kép (giờ Việt Nam UTC+7)</p>
-            </div>
-            <div class="flex items-center gap-2">
-              <input type="date" id="recon-date-input" value="${CollectPage._esc(s.reconDate)}"
-                     class="bg-ai-surface border border-white/10 rounded-xl px-3 py-2 text-xs text-white">
-              <button id="btn-reload-recon" class="px-4 py-2 rounded-xl bg-status-highlight/20 text-status-highlight border border-status-highlight/40 text-xs font-bold">Xem đối soát</button>
-            </div>
-          </div>
-
-          ${
-            r
-              ? `
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-              <div class="layer-tertiary rounded-2xl p-4">
-                <div class="text-[11px] font-mono text-ai-muted uppercase">Yêu cầu tạo trong ngày</div>
-                <div class="text-xl font-bold text-white mt-1">${r.intents.totalCount} yêu cầu</div>
-                <div class="text-xs text-ai-muted mt-1">Kỳ vọng: ${CollectPage._fmtVnd(r.intents.expectedVnd)}</div>
-              </div>
-              <div class="layer-tertiary rounded-2xl p-4">
-                <div class="text-[11px] font-mono text-ai-muted uppercase">Tiền vào ngân hàng (SePay)</div>
-                <div class="text-xl font-bold text-status-success mt-1">${CollectPage._fmtVnd(r.bankEvents.incomingVnd)}</div>
-                <div class="text-xs text-ai-muted mt-1">${r.bankEvents.incomingCount} giao dịch vào · ${r.bankEvents.outgoingIgnoredCount} tiền ra bỏ qua</div>
-              </div>
-              <div class="layer-tertiary rounded-2xl p-4">
-                <div class="text-[11px] font-mono text-ai-muted uppercase">Cân đối sổ cái (Trial Balance)</div>
-                <div class="text-xl font-bold ${r.checks.ledgerBalanced ? 'text-status-success' : 'text-status-alert'} mt-1">
-                  ${r.checks.ledgerBalanced ? 'Cân bằng (0 ₫)' : `Lệch ${CollectPage._fmtVnd(r.ledger.cumulative.trialBalanceVnd)}`}
-                </div>
-                <div class="text-xs text-ai-muted mt-1">Ngân hàng khớp sổ cái: ${r.checks.bankMatchesLedgerDaily ? 'Khớp 100%' : 'Cần kiểm tra'}</div>
-              </div>
-              <div class="layer-tertiary rounded-2xl p-4">
-                <div class="text-[11px] font-mono text-ai-muted uppercase">Chưa khớp đang mở</div>
-                <div class="text-xl font-bold ${r.checks.openUnmatchedCount === 0 ? 'text-status-success' : 'text-status-warning'} mt-1">${r.checks.openUnmatchedCount}</div>
-                <div class="text-xs text-ai-muted mt-1">Đã khớp trong ngày: ${r.bankEvents.matchedCount}</div>
-              </div>
-            </div>
-
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-[13px]">
-                <thead class="text-[11px] font-mono uppercase text-ai-muted border-b border-white/10">
-                  <tr>
-                    <th class="py-3">Tài khoản sổ cái</th>
-                    <th class="py-3">Loại</th>
-                    <th class="py-3 text-right">Phát sinh trong ngày</th>
-                    <th class="py-3 text-right">Số dư lũy kế</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-white/5">
-                  ${Object.entries(cumAccounts)
-                    .map(([code, acc]) => {
-                      const d = dailyAccounts[code] || { displayBalanceVnd: 0 };
-                      return `
-                        <tr>
-                          <td class="py-3">
-                            <div class="text-white font-semibold">${CollectPage._esc(acc.name)}</div>
-                            <div class="text-[11px] font-mono text-ai-muted">${CollectPage._esc(code)}</div>
-                          </td>
-                          <td class="py-3 text-xs font-mono text-ai-muted">${CollectPage._esc(acc.type)}</td>
-                          <td class="py-3 text-right font-mono text-white">${CollectPage._fmtVnd(d.displayBalanceVnd)}</td>
-                          <td class="py-3 text-right font-mono text-status-highlight font-bold">${CollectPage._fmtVnd(acc.displayBalanceVnd)}</td>
-                        </tr>
-                      `;
-                    })
-                    .join('')}
-                </tbody>
-              </table>
-            </div>
-          `
-              : `<div class="py-8 text-center text-ai-muted">Chưa có dữ liệu đối soát.</div>`
-          }
-        </div>
+      <div class="nv-section-head"><h2>Đối soát trong ngày</h2><p>So yêu cầu thu tiền với biến động ngân hàng (SePay) và sổ cái kép, theo giờ Việt Nam.</p></div>
+      <div class="pay-pair">
+        ${UI.field({ id: 'recon-date-input', label: 'Ngày', type: 'date', value: s.reconDate })}
+        ${UI.button('Xem đối soát', { id: 'btn-reload-recon' })}
       </div>
+      ${
+        !r
+          ? s.errors.reconciliation
+            ? UI.problem(s.errors.reconciliation)
+            : UI.empty('Chưa có dữ liệu đối soát')
+          : `
+        <section class="nv-section nv-mint" aria-label="Tiền vào ngân hàng">
+          <p>Tiền vào ngân hàng ngày ${day}</p>
+          ${UI.amount(r.bankEvents.incomingVnd, { size: 'lg' })}
+          <p>${r.bankEvents.incomingCount} giao dịch vào, ${r.bankEvents.outgoingIgnoredCount} giao dịch ra bỏ qua</p>
+        </section>
+        <section class="nv-section" aria-label="Kết quả đối soát">
+          ${UI.facts([
+            ['Yêu cầu tạo trong ngày', `${r.intents.totalCount} yêu cầu`],
+            ['Tổng tiền cần thu', CollectPage._fmtVnd(r.intents.expectedVnd)],
+            ['Đã khớp trong ngày', `${r.bankEvents.matchedCount} giao dịch`],
+            ['Chưa khớp đang mở', { html: UI.status(`${r.checks.openUnmatchedCount} giao dịch`, r.checks.openUnmatchedCount ? 'warn' : 'ok') }],
+            ['Ngân hàng so với sổ cái', check(r.checks.bankMatchesLedgerDaily, 'Khớp', 'Cần kiểm tra')],
+            ['Cân đối sổ cái', check(r.checks.ledgerBalanced, 'Cân bằng (0 ₫)', `Lệch ${CollectPage._fmtVnd(r.ledger.cumulative.trialBalanceVnd)}`)]
+          ])}
+        </section>
+        ${UI.section({
+          title: 'Sổ cái',
+          body: accounts.length
+            ? `<div class="nv-table-box" tabindex="0" role="region" aria-label="Bảng sổ cái"><table class="nv-table">
+                <thead><tr><th scope="col">Tài khoản</th><th scope="col">Loại</th><th scope="col" class="nv-r">Trong ngày</th><th scope="col" class="nv-r">Lũy kế</th></tr></thead>
+                <tbody>${accounts
+                  .map(([code, acc]) => `<tr>
+                    <td><b>${UI.esc(acc.name)}</b><br><span class="nv-small nv-muted">${UI.esc(code)}</span></td>
+                    <td>${UI.esc(CollectPage.ACCOUNT_TYPES[acc.type] || acc.type)}</td>
+                    <td class="nv-r">${CollectPage._fmtVnd(dailyAccounts[code]?.displayBalanceVnd)}</td>
+                    <td class="nv-r"><b>${CollectPage._fmtVnd(acc.displayBalanceVnd)}</b></td>
+                  </tr>`)
+                  .join('')}</tbody></table></div>`
+            : UI.empty('Sổ cái chưa có bút toán nào')
+        })}`
+      }
     `;
 
-    document.getElementById('btn-reload-recon')?.addEventListener('click', async () => {
+    document.getElementById('btn-reload-recon')?.addEventListener('click', async (e) => {
+      UI.busy(e.currentTarget, 'Đang tải…');
       s.reconDate = document.getElementById('recon-date-input').value || CollectPage._todayVn();
       await CollectPage._loadReconciliation();
       CollectPage._renderRoot();
@@ -871,138 +911,64 @@ const CollectPage = {
     const m = s.merchant;
     const webhookUrl = m ? `${api.getBaseUrl()}${m.webhookPath}` : '';
 
+    const locked = s.demoMode ? 'disabled' : '';
+    const banks = [['', 'Chọn ngân hàng'], ...s.banks.map((b) => [b.bin, `${b.name} (${b.code})`])];
+    const secret = (title, value) =>
+      `<div class="pay-secret">${UI.notice('Chỉ hiển thị một lần, hãy sao chép ngay.', { tone: 'warn', title, body: `<p class="nv-code">${UI.esc(value)}</p>` })}</div>`;
+    const keyRow = (k) => UI.row({
+      icon: 'key-round',
+      title: k.name,
+      note: `${k.keyPrefix}••••${k.active ? ', đang hoạt động' : ''}`,
+      end: k.active
+        ? UI.button('Thu hồi', { kind: 'danger', attrs: `data-revoke-key="${UI.esc(k.id)}" aria-label="Thu hồi khóa ${UI.esc(k.name)}" ${locked}` })
+        : UI.status('Đã thu hồi')
+    });
+
     body.innerHTML = `
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div class="lg:col-span-6 layer-primary rounded-3xl p-6 space-y-5">
-          <div>
-            <h3 class="text-white font-bold text-[17px]">Thiết lập cửa hàng & Tài khoản nhận tiền</h3>
-            <p class="text-xs text-ai-muted mt-1">Tiền khách chuyển sẽ đi trực tiếp vào số tài khoản này (NeoViet360 không giữ tiền hộ).</p>
-          </div>
-          <form id="merchant-setup-form" class="space-y-4">
-            <div>
-              <label class="block text-[11px] font-mono text-ai-muted uppercase mb-1.5">Tên cửa hàng</label>
-              <input type="text" id="m-name" required maxlength="120" value="${CollectPage._esc(m?.name || '')}" placeholder="Ví dụ: Cà Phê Phố Cổ"
-                     class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3 text-white outline-none">
-            </div>
-            <div>
-              <label class="block text-[11px] font-mono text-ai-muted uppercase mb-1.5">Ngân hàng (NAPAS BIN)</label>
-              <select id="m-bin" required class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3 text-white outline-none">
-                <option value="">-- Chọn ngân hàng --</option>
-                ${s.banks
-                  .map(
-                    (b) =>
-                      `<option value="${CollectPage._esc(b.bin)}" ${m?.bankBin === b.bin ? 'selected' : ''}>${CollectPage._esc(b.name)} (${CollectPage._esc(b.code)} - ${CollectPage._esc(b.bin)})</option>`
-                  )
-                  .join('')}
-              </select>
-            </div>
-            <div>
-              <label class="block text-[11px] font-mono text-ai-muted uppercase mb-1.5">Số tài khoản nhận tiền</label>
-              <input type="text" id="m-acc-num" required value="${CollectPage._esc(m?.accountNumber || '')}" placeholder="Ví dụ: 1017588888"
-                     class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3 text-white font-mono outline-none">
-            </div>
-            <div>
-              <label class="block text-[11px] font-mono text-ai-muted uppercase mb-1.5">Tên chủ tài khoản</label>
-              <input type="text" id="m-acc-name" required value="${CollectPage._esc(m?.accountName || '')}" placeholder="NGUYEN VAN A"
-                     class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3 text-white uppercase outline-none">
-            </div>
-            <button type="submit" ${s.demoMode ? 'disabled' : ''} class="w-full py-3.5 rounded-xl font-bold ${
-              s.demoMode
-                ? 'bg-white/10 text-ai-muted cursor-not-allowed'
-                : 'bg-status-highlight text-black'
-            }">
-              ${
-                s.demoMode
-                  ? 'CỬA HÀNG DEMO CỐ ĐỊNH (KHÔNG THỂ CHỈNH SỬA)'
-                  : m
-                    ? 'CẬP NHẬT CỬA HÀNG'
-                    : 'KÍCH HOẠT THU TIỀN VIETQR'
-              }
-            </button>
+      <div class="nv-split">
+        <section class="pay-form" aria-label="Tài khoản nhận tiền">
+          <div class="nv-section-head"><h2>${m ? 'Tài khoản nhận tiền' : 'Thêm tài khoản nhận tiền'}</h2>
+            <p>Khách chuyển thẳng vào tài khoản này. NeoViet 360 không giữ tiền hộ.</p></div>
+          <form id="merchant-setup-form" class="nv-form">
+            ${UI.field({ id: 'm-name', label: 'Tên cửa hàng', value: m?.name || '', required: true, placeholder: 'Ví dụ: Cà phê Phố Cổ', attrs: `maxlength="120" ${locked}` })}
+            ${UI.field({ id: 'm-bin', label: 'Ngân hàng', type: 'select', value: m?.bankBin || '', required: true, options: banks, attrs: locked })}
+            ${UI.field({ id: 'm-acc-num', label: 'Số tài khoản', value: m?.accountNumber || '', required: true, attrs: `inputmode="numeric" autocomplete="off" ${locked}` })}
+            ${UI.field({ id: 'm-acc-name', label: 'Tên chủ tài khoản', value: m?.accountName || '', required: true, placeholder: 'NGUYEN VAN A', attrs: `autocapitalize="characters" autocomplete="off" ${locked}` })}
+            <div id="merchant-problem"></div>
+            ${UI.button(s.demoMode ? 'Cửa hàng demo cố định, không sửa được' : m ? 'Lưu thay đổi' : 'Bắt đầu thu tiền', { kind: s.demoMode ? '' : 'main', type: 'submit', id: 'btn-save-merchant', block: true, attrs: locked })}
           </form>
-
+        </section>
+        <section aria-label="Kết nối">
           ${
             m
               ? `
-            <div class="pt-4 border-t border-white/10 space-y-3">
-              <div class="text-xs font-bold text-white uppercase tracking-wider">Cấu hình SePay Webhook</div>
-              <div class="bg-black/30 rounded-xl p-3 font-mono text-[11px] text-status-highlight break-all">${CollectPage._esc(webhookUrl)}</div>
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-xs text-ai-muted">Hỗ trợ HMAC-SHA256 và Authorization: Apikey</span>
-                <button id="btn-rotate-secret" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold">Đổi khóa Webhook</button>
-              </div>
-              ${
-                s.lastRevealedSecret
-                  ? `<div class="p-3 rounded-xl bg-status-warning/15 border border-status-warning/40 text-xs">
-                       <div class="font-bold text-status-warning mb-1">Khóa Webhook SePay (chỉ hiển thị 1 lần):</div>
-                       <div class="font-mono text-white break-all select-all">${CollectPage._esc(s.lastRevealedSecret)}</div>
-                     </div>`
-                  : ''
-              }
-            </div>
-          `
-              : ''
-          }
-        </div>
+            <div class="nv-section-head"><h2>Báo có từ SePay</h2><p>Dán địa chỉ này vào phần webhook của SePay để trang tự biết khi tiền vào.</p></div>
+            <p class="nv-code">${UI.esc(webhookUrl)}</p>
+            <p class="nv-small nv-muted">Hỗ trợ chữ ký HMAC-SHA256 và tiêu đề Authorization: Apikey.</p>
+            <div class="pay-actions">${UI.button('Đổi khóa webhook', { id: 'btn-rotate-secret', icon: 'rotate-ccw', attrs: locked })}</div>
+            ${s.lastRevealedSecret ? secret('Khóa webhook SePay', s.lastRevealedSecret) : ''}
 
-        <div class="lg:col-span-6 layer-secondary rounded-3xl p-6 space-y-5">
-          <div>
-            <h3 class="text-white font-bold text-[17px]">Khóa API tích hợp (/api/v1)</h3>
-            <p class="text-xs text-ai-muted mt-1">Dùng cho POS, website hoặc SDK <span class="font-mono">@neoviet360/payments-sdk</span>. Khóa chỉ lưu dạng băm SHA-256.</p>
-          </div>
-          ${
-            m
-              ? `
-            <form id="api-key-create-form" class="flex gap-2">
-              <input type="text" id="apikey-name" required maxlength="80" placeholder="Tên khóa (VD: Máy POS Quầy 1)"
-                     class="flex-1 bg-ai-surface border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white outline-none">
-              <button type="submit" class="px-4 py-2.5 rounded-xl bg-status-highlight/20 hover:bg-status-highlight/30 text-status-highlight border border-status-highlight/40 text-xs font-bold whitespace-nowrap">
-                + Tạo API Key
-              </button>
-            </form>
-            ${
-              s.lastRevealedApiKey
-                ? `<div class="p-3 rounded-xl bg-status-success/15 border border-status-success/40 text-xs">
-                     <div class="font-bold text-status-success mb-1">Khóa API mới (chỉ hiển thị 1 lần — hãy sao chép ngay):</div>
-                     <div class="font-mono text-white break-all select-all">${CollectPage._esc(s.lastRevealedApiKey)}</div>
-                   </div>`
-                : ''
-            }
-            <div class="space-y-2.5">
-              ${
-                s.apiKeys.length === 0
-                  ? `<div class="text-xs text-ai-muted py-6 text-center">Chưa có khóa API nào.</div>`
-                  : s.apiKeys
-                      .map(
-                        (k) => `
-                    <div class="layer-tertiary rounded-xl p-3.5 flex items-center justify-between gap-3">
-                      <div class="min-w-0">
-                        <div class="text-sm font-semibold text-white truncate">${CollectPage._esc(k.name)}</div>
-                        <div class="text-[11px] font-mono text-ai-muted">${CollectPage._esc(k.keyPrefix)}••••••••</div>
-                      </div>
-                      <div class="flex items-center gap-2">
-                        ${
-                          k.active
-                            ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-bold">Hoạt động</span>
-                               <button data-revoke-key="${CollectPage._esc(k.id)}" class="px-2.5 py-1 rounded-lg bg-status-alert/15 hover:bg-status-alert/25 text-status-alert text-xs font-semibold">Thu hồi</button>`
-                            : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-ai-muted">Đã thu hồi</span>`
-                        }
-                      </div>
-                    </div>
-                  `
-                      )
-                      .join('')
-              }
+            <div class="nv-section">
+              <div class="nv-section-head"><h2>Khóa API</h2><p>Để nối máy bán hàng hoặc trang web với phần thu tiền. Hệ thống chỉ lưu bản băm của khóa.</p></div>
+              <form id="api-key-create-form" class="pay-pair">
+                ${UI.field({ id: 'apikey-name', label: 'Tên khóa', required: true, placeholder: 'Ví dụ: Máy bán hàng quầy 1', attrs: `maxlength="80" ${locked}` })}
+                ${UI.button('Tạo khóa', { type: 'submit', icon: 'plus', id: 'btn-create-key', attrs: locked })}
+              </form>
+              ${s.lastRevealedApiKey ? secret('Khóa API mới', s.lastRevealedApiKey) : ''}
+              ${s.errors.apiKeys ? UI.problem(s.errors.apiKeys) : s.apiKeys.length ? UI.rows(s.apiKeys.map(keyRow)) : '<p class="nv-empty">Chưa có khóa API nào.</p>'}
             </div>
           `
-              : `<div class="py-10 text-center text-xs text-ai-muted">Hãy thiết lập thông tin cửa hàng ở bên trái trước khi tạo khóa API.</div>`
+              : UI.empty('Kết nối SePay và khóa API', { icon: 'webhook', text: 'Hiện ra sau khi bạn lưu tài khoản nhận tiền.' })
           }
-        </div>
+        </section>
       </div>
     `;
 
     document.getElementById('merchant-setup-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const problem = document.getElementById('merchant-problem');
+      problem.replaceChildren();
+      const ready = UI.busy(document.getElementById('btn-save-merchant'), 'Đang lưu…');
       try {
         const res = await api.collect.saveMerchant({
           name: document.getElementById('m-name').value.trim(),
@@ -1012,7 +978,7 @@ const CollectPage = {
         });
         s.merchant = res.merchant;
         if (res.webhookSecret) s.lastRevealedSecret = res.webhookSecret;
-        if (window.Toast) Toast.success('Đã lưu thông tin cửa hàng thành công!');
+        Toast.success('Đã lưu thông tin cửa hàng.');
         await Promise.all([
           CollectPage._loadIntents(true),
           CollectPage._loadMatchableIntents(),
@@ -1021,46 +987,62 @@ const CollectPage = {
         ]);
         CollectPage._renderRoot();
       } catch (err) {
-        if (window.Toast) Toast.error(err.message || 'Không thể lưu thông tin cửa hàng.');
+        ready();
+        problem.innerHTML = UI.notice(UI.errorText(err, 'Không thể lưu thông tin cửa hàng.'), { tone: 'bad' });
       }
     });
 
-    document.getElementById('btn-rotate-secret')?.addEventListener('click', async () => {
-      try {
-        const res = await api.collect.rotateWebhookSecret();
-        s.lastRevealedSecret = res.webhookSecret;
-        if (window.Toast) Toast.success('Đã tạo khóa Webhook SePay mới.');
-        CollectPage._renderRoot();
-      } catch (err) {
-        if (window.Toast) Toast.error(err.message || 'Không thể xoay khóa.');
+    document.getElementById('btn-rotate-secret')?.addEventListener('click', () => CollectPage._confirm({
+      title: 'Đổi khóa webhook?',
+      text: 'Khóa cũ ngừng hoạt động ngay. Bạn cần dán khóa mới vào SePay thì trang mới tiếp tục nhận báo có.',
+      label: 'Đổi khóa',
+      run: async () => {
+        try {
+          const res = await api.collect.rotateWebhookSecret();
+          s.lastRevealedSecret = res.webhookSecret;
+          Toast.success('Đã tạo khóa webhook SePay mới.');
+          CollectPage._renderRoot();
+        } catch (err) {
+          Toast.error(UI.errorText(err, 'Không thể đổi khóa.'));
+        }
       }
-    });
+    }));
 
     document.getElementById('api-key-create-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = document.getElementById('apikey-name').value.trim();
+      const ready = UI.busy(document.getElementById('btn-create-key'), 'Đang tạo…');
       try {
         const res = await api.collect.createApiKey({ name });
         s.lastRevealedApiKey = res.rawKey;
         await CollectPage._loadApiKeys();
-        if (window.Toast) Toast.success('Đã tạo API key mới.');
+        Toast.success('Đã tạo khóa API mới.');
         CollectPage._renderRoot();
       } catch (err) {
-        if (window.Toast) Toast.error(err.message || 'Không thể tạo API key.');
+        ready();
+        Toast.error(UI.errorText(err, 'Không thể tạo khóa API.'));
       }
     });
 
     body.querySelectorAll('[data-revoke-key]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => {
         const keyId = btn.getAttribute('data-revoke-key');
-        try {
-          await api.collect.revokeApiKey(keyId);
-          await CollectPage._loadApiKeys();
-          if (window.Toast) Toast.success('Đã thu hồi khóa API.');
-          CollectPage._renderRoot();
-        } catch (err) {
-          if (window.Toast) Toast.error(err.message || 'Không thể thu hồi khóa.');
-        }
+        const name = s.apiKeys.find((k) => k.id === keyId)?.name || '';
+        CollectPage._confirm({
+          title: 'Thu hồi khóa API?',
+          text: `Máy hoặc trang web đang dùng khóa “${name}” sẽ không tạo được mã thu tiền nữa. Không khôi phục được khóa đã thu hồi.`,
+          label: 'Thu hồi khóa',
+          run: async () => {
+            try {
+              await api.collect.revokeApiKey(keyId);
+              await CollectPage._loadApiKeys();
+              Toast.success('Đã thu hồi khóa API.');
+              CollectPage._renderRoot();
+            } catch (err) {
+              Toast.error(UI.errorText(err, 'Không thể thu hồi khóa.'));
+            }
+          }
+        });
       });
     });
   }
