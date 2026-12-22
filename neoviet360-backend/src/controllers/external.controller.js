@@ -33,12 +33,29 @@ function getGeminiChatModel() {
   return String(process.env.GEMINI_MODEL || "").trim() || resolveDefaultGeminiModel();
 }
 
-const buildSmartRuleBasedReply = (message, { totalBalance, totalBudget, totalSavings, userName }) => {
+/** Balances per currency. Amounts in different currencies are never added together. */
+const sumByCurrency = (accounts) => {
+  const totals = {};
+  for (const account of accounts) {
+    const currency = String(account.currency || "VND").toUpperCase();
+    totals[currency] = (totals[currency] || 0) + (Number(account.balance) || 0);
+  }
+  return totals;
+};
+
+const describeForeign = (totals) =>
+  Object.entries(totals)
+    .filter(([currency, amount]) => currency !== "VND" && amount !== 0)
+    .map(([currency, amount]) => `${amount.toLocaleString("vi-VN", { maximumFractionDigits: 2 })} ${currency}`)
+    .join(", ");
+
+const buildSmartRuleBasedReply = (message, { totalBalance, foreign, totalBudget, totalSavings, userName }) => {
   const lower = String(message || "").toLowerCase();
   const fmt = (n) => `${Math.round(Number(n) || 0).toLocaleString("vi-VN")} ₫`;
+  const foreignNote = foreign ? `, ngoài ra có ${foreign} (chưa cộng vào tổng)` : "";
 
   if (lower.includes("số dư") || lower.includes("tài khoản") || lower.includes("tiền")) {
-    return `Chào ${userName || "bạn"}, tổng số dư hiện tại trên các tài khoản NeoViet 360 của bạn là ${fmt(totalBalance)} (trong đó quỹ tiết kiệm mục tiêu đạt ${fmt(totalSavings)}). Gợi ý: bạn nên giữ khoảng 3–6 tháng chi tiêu ở quỹ dự phòng và trích tự động 20% thu nhập ngay khi nhận lương.`;
+    return `Chào ${userName || "bạn"}, tổng số dư hiện tại trên các tài khoản NeoViet 360 của bạn là ${fmt(totalBalance)}${foreignNote}. Quỹ tiết kiệm mục tiêu đạt ${fmt(totalSavings)}. Gợi ý: bạn nên giữ khoảng 3–6 tháng chi tiêu ở quỹ dự phòng và trích tự động 20% thu nhập ngay khi nhận lương.`;
   }
 
   if (lower.includes("tiết kiệm") || lower.includes("mục tiêu") || lower.includes("saving")) {
@@ -192,7 +209,9 @@ const chat = asyncHandler(async (req, res) => {
   const savingsGoals = userContext?.savingsGoals || [];
   const transactions = userContext?.transactions || [];
 
-  const totalBalance = accounts.reduce((s, a) => s + parseFloat(a.balance || 0), 0);
+  const balances = sumByCurrency(accounts);
+  const totalBalance = balances.VND || 0;
+  const foreign = describeForeign(balances);
   const totalBudget = budgets.reduce((s, b) => s + parseFloat(b.limitAmount || 0), 0);
   const totalSavings = savingsGoals.reduce((s, g) => s + parseFloat(g.currentAmount || 0), 0);
 
@@ -201,7 +220,8 @@ const chat = asyncHandler(async (req, res) => {
 
   if (process.env.GEMINI_API_KEY) {
     const context = `User: ${userContext?.name || "NeoViet User"}, Email: ${userContext?.email || ""}
-Accounts: ${accounts.length} accounts, Total Balance: ${totalBalance.toLocaleString()} VND
+Accounts: ${accounts.length} accounts, Total VND Balance: ${totalBalance.toLocaleString()} VND
+Foreign currency balances (not included in the VND total, do not add them): ${foreign || "none"}
 Budgets: ${budgets.length} active budgets, Total: ${totalBudget.toLocaleString()} VND
 Savings Goals: ${savingsGoals.length} goals, Total Saved: ${totalSavings.toLocaleString()} VND
 Recent Transactions: ${transactions.length} transactions`;
@@ -227,6 +247,7 @@ Recent Transactions: ${transactions.length} transactions`;
   if (!reply) {
     reply = buildSmartRuleBasedReply(message, {
       totalBalance,
+      foreign,
       totalBudget,
       totalSavings,
       userName: userContext?.name
