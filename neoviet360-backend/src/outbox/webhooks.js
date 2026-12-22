@@ -259,16 +259,20 @@ async function enqueueIntentStatus(db, { merchantId, intent, status, receivedAmo
     webhookUrl = rows.length ? rows[0].outbound_webhook_url : null;
   }
   if (!webhookUrl) return false;
+  return outbox.enqueue(db, { topic: TOPIC, ...intentEvent({ merchantId, intent, status, receivedAmountVnd, paidAt }) });
+}
+
+/** The outbox row (aggregateId, idempotencyKey, payload) of an intent status change. */
+function intentEvent({ merchantId, intent, status, receivedAmountVnd, paidAt }) {
   const eventId = `evt_${intent.id}_${status}_${String(receivedAmountVnd)}`;
-  return outbox.enqueue(db, {
-    topic: TOPIC,
+  return {
     aggregateId: intent.id,
     idempotencyKey: eventId,
     payload: {
       merchantId,
       event: {
         id: eventId,
-        type,
+        type: EVENT_TYPES[status],
         created: Math.floor(Date.now() / 1000),
         data: {
           id: intent.id,
@@ -280,16 +284,19 @@ async function enqueueIntentStatus(db, { merchantId, intent, status, receivedAmo
         },
       },
     },
-  });
+  };
 }
 
 /**
  * Explicit expiry: moves up to `limit` CREATED intents whose `expires_at` has passed to EXPIRED and enqueues
  * one `payment_intent.expired` per intent for merchants with an outbound URL. Must run inside ONE database
- * transaction (`db` is that transaction), so the status change and its event commit together. Idempotent: the
+ * transaction (`db` is that transaction), so the status change and its events commit together. Idempotent: the
  * conditional UPDATE only matches CREATED rows, a concurrent sweep skips locked rows, and the event's
  * idempotency key is unique. Only CREATED expires (an UNDERPAID intent keeps waiting for the rest, as on read).
  * `expires_at` is a UTC `timestamp without time zone` (Prisma), so `now` is compared in UTC.
+ *
+ * Set-based: at most two statements whatever the number of intents (one UPDATE ... RETURNING, one multi-row
+ * INSERT ... ON CONFLICT DO NOTHING), so a full sweep stays far inside a short transaction timeout.
  */
 async function expireDueIntents(db, { limit = 100, now = new Date() } = {}) {
   const rows = await db.query(
@@ -306,17 +313,31 @@ async function expireDueIntents(db, { limit = 100, now = new Date() } = {}) {
       RETURNING p.id, p.merchant_id, p.reference_code, p.amount_vnd, p.received_amount_vnd, m.outbound_webhook_url`,
     [new Date(now).toISOString(), limit]
   );
-  let enqueued = 0;
-  for (const r of rows) {
-    const ok = await enqueueIntentStatus(db, {
+  const events = rows
+    .filter((r) => r.outbound_webhook_url)
+    .map((r) => intentEvent({
       merchantId: r.merchant_id,
       intent: { id: r.id, referenceCode: r.reference_code, amountVnd: r.amount_vnd },
       status: "EXPIRED",
       receivedAmountVnd: r.received_amount_vnd ?? 0,
       paidAt: null,
-      webhookUrl: r.outbound_webhook_url ?? null,
-    });
-    if (ok) enqueued += 1;
+    }));
+  let enqueued = 0;
+  if (events.length) {
+    const inserted = await db.query(
+      `INSERT INTO outbox_events (topic, aggregate_id, payload, idempotency_key)
+       SELECT $1, t.aggregate_id, t.payload::jsonb, t.idempotency_key
+         FROM unnest($2::text[], $3::text[], $4::text[]) AS t(aggregate_id, payload, idempotency_key)
+       ON CONFLICT (topic, idempotency_key) DO NOTHING
+       RETURNING id`,
+      [
+        TOPIC,
+        events.map((e) => String(e.aggregateId)),
+        events.map((e) => JSON.stringify(e.payload)),
+        events.map((e) => e.idempotencyKey),
+      ]
+    );
+    enqueued = inserted.length;
   }
   return { expired: rows.length, enqueued };
 }
@@ -348,9 +369,19 @@ function makeWebhookHandler({
       const remaining = until - now();
       if (remaining < 1_000) { deferred.push(...events.slice(i).map((x) => x.id)); break; }
       let host = null;
+      let endpoint;
       try {
-        const endpoint = await loadEndpoint(e.payload.merchantId);
-        if (!endpoint) { delivered.push(e.id); continue; }
+        endpoint = await loadEndpoint(e.payload.merchantId);
+      } catch (err) {
+        failed.push({ id: e.id, error: err });
+        continue;
+      }
+      if (!endpoint) { delivered.push(e.id); continue; }
+      // The lookup may itself have been slow: measure what is left right before the request, never reuse the
+      // value from before an await, so a request can never run past the deadline.
+      const left = until - now();
+      if (left < 1_000) { deferred.push(...events.slice(i).map((x) => x.id)); break; }
+      try {
         const url = validateWebhookUrl(endpoint.url);
         host = new URL(url).hostname.toLowerCase();
         if (downHosts.has(host)) { deferred.push(e.id); continue; }
@@ -364,7 +395,7 @@ function makeWebhookHandler({
             "X-NeoViet-Signature": sign(endpoint.secret, ts, body),
           },
           body,
-          timeoutMs: Math.min(timeoutMs, remaining),
+          timeoutMs: Math.min(timeoutMs, left),
           lookup: safeLookup,
           maxResponseBytes,
         });
@@ -383,5 +414,5 @@ function makeWebhookHandler({
 
 module.exports = {
   TOPIC, EVENT_TYPES, isPrivateAddress, parseIPv6, embeddedIPv4, validateWebhookUrl, assertPublicTarget,
-  makeSafeLookup, httpsPost, sign, verifySignature, enqueueIntentStatus, expireDueIntents, makeWebhookHandler,
+  makeSafeLookup, httpsPost, sign, verifySignature, enqueueIntentStatus, intentEvent, expireDueIntents, makeWebhookHandler,
 };

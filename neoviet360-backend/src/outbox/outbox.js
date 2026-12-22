@@ -141,39 +141,52 @@ async function replay(db, id) {
 }
 
 /**
- * Deliver one leased batch per topic. `handlers[topic](events)` returns
+ * Run `handler(events)` on an already leased batch and record the outcome. The handler returns
  * `{ delivered: [id...], failed: [{ id, error }...], deferred: [id...] }`: deferred events were not tried and
  * go back without spending an attempt; an event it does not mention counts as failed, and a handler that
- * throws fails the whole batch. Returns per-topic counts.
+ * throws fails the whole batch. Returns the counts for the batch.
  */
+async function deliverLeased(db, handler, { token, events }, opts = {}) {
+  const counts = { leased: events.length, delivered: 0, retried: 0, dead: 0, deferred: 0 };
+  if (!events.length) return counts;
+  let result;
+  try {
+    result = (await handler(events)) || {};
+  } catch (err) {
+    result = { delivered: [], failed: events.map((e) => ({ id: e.id, error: err })) };
+  }
+  const delivered = new Set(result.delivered || []);
+  const deferred = new Set((result.deferred || []).filter((id) => !delivered.has(id)));
+  const errors = new Map((result.failed || []).map((f) => [f.id, f.error]));
+  counts.delivered = await markDelivered(db, events.filter((e) => delivered.has(e.id)).map((e) => e.id), token);
+  counts.deferred = await markDeferred(db, events.filter((e) => deferred.has(e.id)).map((e) => e.id), token, opts.deferMs);
+  for (const e of events) {
+    if (delivered.has(e.id) || deferred.has(e.id)) continue;
+    const out = await markFailed(db, e, token, errors.get(e.id) || "not acknowledged by handler", opts);
+    if (out && out.status === "dead") counts.dead += 1;
+    else if (out) counts.retried += 1;
+  }
+  return counts;
+}
+
+function batchSizeFor(topic, opts) {
+  return (opts.batchSizes && opts.batchSizes[topic]) || opts.batchSize;
+}
+
+/** Lease one batch of `topic`, honouring per-topic `batchSizes` (else `batchSize`). */
+async function leaseFor(db, topic, opts = {}) {
+  const batchSize = batchSizeFor(topic, opts);
+  return lease(db, topic, { ...opts, ...(batchSize ? { batchSize } : {}) });
+}
+
+/** Deliver one leased batch per topic (see `deliverLeased`). Returns per-topic counts. */
 async function dispatch(db, handlers, opts = {}) {
   const summary = {};
   for (const topic of Object.keys(handlers)) {
     assertTopic(topic);
-    const batchSize = (opts.batchSizes && opts.batchSizes[topic]) || opts.batchSize;
-    const { token, events } = await lease(db, topic, { ...opts, ...(batchSize ? { batchSize } : {}) });
-    const counts = { leased: events.length, delivered: 0, retried: 0, dead: 0, deferred: 0 };
-    summary[topic] = counts;
-    if (!events.length) continue;
-    let result;
-    try {
-      result = (await handlers[topic](events)) || {};
-    } catch (err) {
-      result = { delivered: [], failed: events.map((e) => ({ id: e.id, error: err })) };
-    }
-    const delivered = new Set(result.delivered || []);
-    const deferred = new Set((result.deferred || []).filter((id) => !delivered.has(id)));
-    const errors = new Map((result.failed || []).map((f) => [f.id, f.error]));
-    counts.delivered = await markDelivered(db, events.filter((e) => delivered.has(e.id)).map((e) => e.id), token);
-    counts.deferred = await markDeferred(db, events.filter((e) => deferred.has(e.id)).map((e) => e.id), token, opts.deferMs);
-    for (const e of events) {
-      if (delivered.has(e.id) || deferred.has(e.id)) continue;
-      const out = await markFailed(db, e, token, errors.get(e.id) || "not acknowledged by handler", opts);
-      if (out && out.status === "dead") counts.dead += 1;
-      else if (out) counts.retried += 1;
-    }
+    summary[topic] = await deliverLeased(db, handlers[topic], await leaseFor(db, topic, opts), opts);
   }
   return summary;
 }
 
-module.exports = { TOPICS, DEFAULTS, fromPrisma, enqueue, backoffMs, lease, markDelivered, markFailed, markDeferred, replay, dispatch };
+module.exports = { TOPICS, DEFAULTS, fromPrisma, enqueue, backoffMs, lease, markDelivered, markFailed, markDeferred, replay, leaseFor, deliverLeased, dispatch };

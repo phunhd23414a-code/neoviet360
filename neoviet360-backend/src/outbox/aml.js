@@ -128,8 +128,12 @@ function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 8_000, bu
   async function sendOne(e, limitMs) {
     const idempotencyKey = uuidv5(`event:${e.idempotency_key}`);
     const controller = new AbortController();
+    // The timer covers the whole exchange, body included: a server that sends headers and then stalls the body
+    // must not hold the request past its limit.
     const timer = setTimeout(() => controller.abort(), limitMs);
     let resp;
+    let body = null;
+    let text = "";
     try {
       resp = await fetchFn(`${apiUrl}/api/v1/transactions`, {
         method: "POST",
@@ -138,18 +142,18 @@ function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 8_000, bu
         redirect: "manual", // a redirect is never an acknowledgement
         signal: controller.signal,
       });
+      if (resp.status === 200 || resp.status === 201) body = await resp.json().catch(() => null);
+      else text = await resp.text().catch(() => "");
     } finally {
       clearTimeout(timer);
     }
     if (resp.status === 200 || resp.status === 201) {
-      const body = await resp.json().catch(() => null);
       if (!acknowledged(body, 1)) {
         return { ok: false, retryable: true, error: new Error(`AML answered HTTP ${resp.status} without a valid ingest acknowledgement`) };
       }
       if (onResult) await onResult({ event: e, body, idempotencyKey });
       return { ok: true };
     }
-    const text = await resp.text().catch(() => "");
     const retryable = RETRYABLE.has(resp.status) || (resp.status >= 300 && resp.status < 400);
     return { ok: false, retryable, error: new Error(`AML ${retryable ? "retryable" : "rejected"} HTTP ${resp.status}: ${text.slice(0, 300)}`) };
   }
@@ -162,6 +166,7 @@ function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 8_000, bu
     const failed = [];
     const deferred = [];
     for (let i = 0; i < events.length; i += 1) {
+      // Measured right before each request (nothing is awaited between this and the call), never reused.
       const remaining = until - now();
       if (remaining < 1_000) { deferred.push(...events.slice(i).map((e) => e.id)); break; }
       let out;
