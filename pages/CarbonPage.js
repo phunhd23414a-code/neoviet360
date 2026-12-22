@@ -1,172 +1,86 @@
 // neoviet360/pages/CarbonPage.js
+// Dấu chân carbon: a rough estimate from the spending of the newest month that has data (same month and rules as Phân tích).
 const CarbonPage = {
-  render: async (container) => {
-    container.innerHTML = SkeletonLoader.card(1);
-    await mockDelay(500);
+  TREE_KG: 20, // kg CO₂ one tree takes up in a year
 
-    const transactions = state.transactions || [];
-    const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
-
-    const thisMonthTx = transactions.filter(tx => {
-      const d = new Date(tx.timestamp);
-      return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
-    });
-
-    const lastMonthTx = transactions.filter(tx => {
-      const d = new Date(tx.timestamp);
-      let lm = currentMonth - 1;
-      let ly = currentYear;
-      if (lm < 0) { lm = 11; ly--; }
-      return d.getMonth() === lm && d.getFullYear() === ly;
-    });
-
-    const calculateCarbon = (txs) => {
-      return txs.reduce((acc, tx) => {
-        let factor = 0.05; // default
-        const cat = tx.category.toLowerCase();
-        if (cat.includes('transport') || cat.includes('di chuyển') || cat.includes('xe')) factor = 0.21;
-        else if (cat.includes('food') || cat.includes('ăn uống') || cat.includes('nhà hàng')) factor = 0.15;
-        else if (cat.includes('shopping') || cat.includes('mua sắm')) factor = 0.12;
-        
-        return acc + (tx.amount / 1000) * factor;
-      }, 0);
-    };
-
-    const thisMonthCarbon = calculateCarbon(thisMonthTx);
-    const lastMonthCarbon = calculateCarbon(lastMonthTx);
-    const diff = lastMonthCarbon > 0 ? ((thisMonthCarbon - lastMonthCarbon) / lastMonthCarbon * 100).toFixed(1) : 0;
-    const isIncrease = diff > 0;
-
-    // Breakdown
-    const categories = {};
-    thisMonthTx.forEach(tx => {
-      const cat = tx.category || 'Khác';
-      let factor = 0.05;
-      const c = cat.toLowerCase();
-      if (c.includes('transport')) factor = 0.21;
-      else if (c.includes('food')) factor = 0.15;
-      else if (c.includes('shopping')) factor = 0.12;
-      
-      const carbon = (tx.amount / 1000) * factor;
-      categories[cat] = (categories[cat] || 0) + carbon;
-    });
-
-    const breakdownHtml = Object.entries(categories)
-      .sort((a, b) => b[1] - a[1])
-      .map(([cat, val]) => `
-        <div class="flex items-center justify-between p-4 layer-tertiary rounded-2xl">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center text-ai-muted">
-              <i data-lucide="leaf" class="w-5 h-5"></i>
-            </div>
-            <div>
-              <div class="text-white font-bold text-sm">${cat}</div>
-              <div class="text-[11px] text-ai-muted">Dựa trên chi tiêu tháng này</div>
-            </div>
-          </div>
-          <div class="text-right">
-            <div class="text-white font-mono font-bold">${val.toFixed(2)} kg</div>
-            <div class="text-[10px] text-status-success">CO₂e</div>
-          </div>
-        </div>
-      `).join('');
-
-    container.innerHTML = `
-      <div class="max-w-4xl mx-auto w-full animate__animated animate__fadeIn space-y-8">
-        <div class="flex items-center gap-3 mb-2">
-          ${BackButton.render('insights')}
-          <h2 class="text-xl font-bold text-white tracking-wide">Carbon Footprint Tracker</h2>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div class="md:col-span-2 layer-primary rounded-3xl p-8 border border-white/5 relative overflow-hidden">
-            <div class="absolute top-0 right-0 w-64 h-64 bg-status-success/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/4"></div>
-            <div class="relative z-10">
-              <div class="text-ai-muted text-[12px] font-mono uppercase tracking-widest mb-2">Tổng phát thải tháng này</div>
-              <div class="flex items-baseline gap-3 mb-6">
-                <span class="text-white text-5xl font-extrabold">${thisMonthCarbon.toFixed(1)}</span>
-                <span class="text-status-success font-bold text-xl">kg CO₂e</span>
-              </div>
-              
-              <div class="flex items-center gap-2 ${isIncrease ? 'text-status-alert' : 'text-status-success'} font-bold text-sm">
-                <i data-lucide="${isIncrease ? 'trending-up' : 'trending-down'}" class="w-4 h-4"></i>
-                <span>${isIncrease ? '+' : ''}${diff}% so với tháng trước</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="layer-primary rounded-3xl p-6 flex flex-col justify-center items-center text-center border border-white/5">
-            <div class="w-16 h-16 rounded-full bg-status-success/20 flex items-center justify-center mb-4">
-              <i data-lucide="tree-pine" class="w-8 h-8 text-status-success"></i>
-            </div>
-            <div class="text-white font-bold mb-1">Tương đương</div>
-            <div class="text-status-success text-lg font-bold">${Math.ceil(thisMonthCarbon / 20)} cây xanh</div>
-            <p class="text-ai-muted text-[11px] mt-2">Số lượng cây cần thiết để hấp thụ lượng carbon này trong 1 năm.</p>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          <div>
-            <h3 class="text-white font-bold mb-4 flex items-center gap-2">
-              <i data-lucide="chart-column" class="w-5 h-5 text-status-success"></i>
-              Phân bổ theo danh mục
-            </h3>
-            <div class="space-y-3">
-              ${breakdownHtml || '<p class="text-ai-muted italic text-sm">Chưa có dữ liệu phát thải tháng này.</p>'}
-            </div>
-          </div>
-
-          <div class="space-y-6">
-            <h3 class="text-white font-bold mb-4 flex items-center gap-2">
-              <i data-lucide="sparkles" class="w-5 h-5 text-status-highlight"></i>
-              Gợi ý giảm phát thải
-            </h3>
-            <div class="space-y-4">
-              <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
-                <div class="font-bold text-white text-sm mb-1">Sử dụng phương tiện công cộng</div>
-                <p class="text-ai-muted text-xs">Giảm đến 80% lượng carbon so với việc tự lái xe cá nhân.</p>
-              </div>
-              <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
-                <div class="font-bold text-white text-sm mb-1">Ưu tiên thực phẩm địa phương</div>
-                <p class="text-ai-muted text-xs">Giảm thiểu quãng đường vận chuyển thực phẩm giúp giảm CO₂.</p>
-              </div>
-              <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
-                <div class="font-bold text-white text-sm mb-1">Tắt thiết bị khi không sử dụng</div>
-                <p class="text-ai-muted text-xs">Tiết kiệm điện năng là cách trực tiếp nhất để bảo vệ môi trường.</p>
-              </div>
-            </div>
-
-            <button onclick="CarbonPage.offset()" class="w-full bg-status-success text-black py-4 rounded-2xl font-bold hover:shadow-[0_0_20px_rgba(34,197,94,0.4)] transition-all flex items-center justify-center gap-2">
-              <i data-lucide="heart" class="w-5 h-5"></i>
-              BÙ ĐẮP CARBON NGAY
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-    lucide.createIcons();
+  /** kg CO₂e for every 1.000 ₫ spent. */
+  factor(tx) {
+    const cat = String(tx.category || '').toLowerCase();
+    if (cat.includes('transport') || cat.includes('di chuyển') || cat.includes('xe')) return 0.21;
+    if (cat.includes('food') || cat.includes('ăn uống') || cat.includes('nhà hàng')) return 0.15;
+    if (cat.includes('shopping') || cat.includes('mua sắm')) return 0.12;
+    return 0.05;
   },
 
-  offset: () => {
-    const toast = document.createElement('div');
-    toast.className = 'animate__animated animate__fadeInUp glass-layer border-l-4 border-status-success p-4 rounded-xl shadow-2xl flex items-center gap-3 pointer-events-auto';
-    toast.innerHTML = `
-      <div class="w-8 h-8 rounded-full bg-status-success/20 flex items-center justify-center text-status-success">
-        <i data-lucide="check-circle" class="w-5 h-5"></i>
-      </div>
-      <div>
-        <p class="text-white text-sm font-bold">Cảm ơn bạn!</p>
-        <p class="text-ai-muted text-xs">Yêu cầu bù đắp carbon đã được ghi nhận. Chúng tôi sẽ gửi chứng chỉ sớm.</p>
-      </div>
-    `;
-    document.getElementById('toast-container').appendChild(toast);
-    lucide.createIcons();
-    setTimeout(() => {
-      toast.classList.replace('animate__fadeInUp', 'animate__fadeOutDown');
-      setTimeout(() => toast.remove(), 500);
-    }, 3000);
+  kg(transactions) {
+    return transactions.filter((tx) => Monthly.isSpending(tx)).reduce((sum, tx) => sum + (tx.amount / 1000) * this.factor(tx), 0);
+  },
+
+  /** { total, now, compare, parts } for the newest month, or null without transactions. */
+  estimate(transactions) {
+    const compare = InsightsPage.compare(transactions);
+    if (!compare) return null;
+    const parts = {};
+    compare.now.transactions.filter((tx) => Monthly.isSpending(tx)).forEach((tx) => {
+      const [label, icon] = UI.category(tx);
+      const factor = this.factor(tx);
+      const part = parts[`${label}${factor}`] ||= { label, icon, factor, amount: 0, kg: 0 };
+      part.amount += tx.amount;
+      part.kg += (tx.amount / 1000) * factor;
+    });
+    return { total: this.kg(compare.now.transactions), now: compare.now, compare, parts: Object.values(parts).sort((a, b) => b.kg - a.kg) };
+  },
+
+  num: (value, digits = 1) => value.toLocaleString('vi-VN', { minimumFractionDigits: digits, maximumFractionDigits: digits }),
+
+  compareText(e) {
+    if (e.compare.reason) return UI.esc(e.compare.reason);
+    const before = this.kg(e.compare.same);
+    const diff = e.total - before;
+    return `${e.compare.period}: ${this.num(before)} kg. Tháng này <b>${diff > 0 ? 'nhiều hơn' : 'ít hơn'} ${this.num(Math.abs(diff))} kg</b>.`;
+  },
+
+  render(container) {
+    const e = this.estimate(state.transactions || []);
+    const head = UI.pageHead({ title: 'Dấu chân carbon', note: 'Ước tính từ số tiền bạn chi, không phải số đo thật.', back: 'insights' });
+    if (!e) {
+      container.innerHTML = UI.page(`${head}${state.loadError?.transactions ? UI.problem('Chưa tải được giao dịch.')
+        : UI.empty('Chưa có giao dịch để ước tính', { icon: 'leaf', text: 'Số liệu sẽ hiện ở đây sau khoản chi đầu tiên.' })}`);
+      return;
+    }
+
+    container.innerHTML = UI.page(`${head}
+      <section class="nv-mint nvi-figure" aria-labelledby="carbon-total">
+        <div>
+          <h2 id="carbon-total">Phát thải ${e.now.name}, đến ${Monthly.dayName(e.now.lastDay)} ${UI.simulated('Ước tính')}</h2>
+          <p class="nv-amount nv-amount-lg" style="--len:15">${this.num(e.total)} kg CO₂e</p>
+          <p>${this.compareText(e)}</p>
+        </div>
+        ${UI.facts([
+          ['Tương đương', `${Math.ceil(e.total / this.TREE_KG).toLocaleString('vi-VN')} cây xanh hấp thụ trong 1 năm`],
+          ['Tính từ', `${UI.money(e.now.spent)} đã chi`]
+        ])}
+      </section>
+      <div class="nv-split nvi-cols">
+        ${UI.section({
+          title: 'Theo danh mục', note: 'Số tiền chi nhân với hệ số cho mỗi 1.000 ₫.',
+          body: e.parts.length ? UI.rows(e.parts.map((p) => `<div class="nv-row"><span class="nv-ring">${UI.icon(p.icon)}</span>
+            <span class="nv-row-text"><b>${UI.esc(p.label)}</b><small>${UI.money(p.amount)} × ${this.num(p.factor, 2)} kg</small>${UI.share(e.total ? (p.kg / e.total) * 100 : 0, p.label)}</span>
+            <span class="nv-row-value"><b class="nv-num">${this.num(p.kg)} kg</b><small>${UI.percent(e.total ? (p.kg / e.total) * 100 : 0)}</small></span></div>`))
+            : UI.empty('Tháng này chưa chi khoản nào', { icon: 'leaf' })
+        })}
+        ${UI.section({ title: 'Cách giảm phát thải', body: `${UI.rows([
+          UI.row({ icon: 'bus', title: 'Đi phương tiện công cộng', note: 'Chia sẻ chuyến đi thải ít hơn tự lái xe.' }),
+          UI.row({ icon: 'sprout', title: 'Chọn thực phẩm địa phương', note: 'Quãng đường vận chuyển ngắn hơn.' }),
+          UI.row({ icon: 'zap', title: 'Tắt thiết bị khi không dùng', note: 'Giảm cả phát thải lẫn tiền điện.' })
+        ])}
+        <div style="margin-top:14px">${UI.button('Bù đắp carbon', { kind: 'main', icon: 'heart', block: true, attrs: 'onclick="CarbonPage.offset()"' })}</div>
+        <p class="nvi-note">Mô phỏng: chưa có khoản tiền nào được chuyển.</p>` })}
+      </div>`);
+  },
+
+  offset() {
+    Toast.success('Cảm ơn bạn! Đây là bản mô phỏng, chưa có khoản bù đắp nào được thực hiện.');
   }
 };
 
