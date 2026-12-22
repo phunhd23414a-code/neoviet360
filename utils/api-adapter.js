@@ -160,6 +160,10 @@ class APIAdapter {
     const url = `${this.getBaseUrl()}${endpoint}`;
     const timeoutMs = requestOptions.timeoutMs || DEFAULT_TIMEOUT_MS;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const callerSignal = requestOptions.signal; // lets a page cancel its own request, for example the chat's Stop button
+    const cancel = () => controller?.abort();
+    if (callerSignal?.aborted) cancel();
+    callerSignal?.addEventListener('abort', cancel, { once: true });
     let timeoutId = null;
 
     const options = {
@@ -235,6 +239,7 @@ class APIAdapter {
       return parsed;
     } catch (error) {
       if (error && error.name === 'AbortError') {
+        if (callerSignal?.aborted) throw error;
         const timeoutErr = new Error('Kết nối máy chủ quá thời gian chờ. Vui lòng thử lại.');
         timeoutErr.isTimeout = true;
         timeoutErr.isNetworkError = true;
@@ -249,6 +254,7 @@ class APIAdapter {
       console.error(`API Error [${method} ${endpoint}]:`, error);
       throw error;
     } finally {
+      callerSignal?.removeEventListener('abort', cancel);
       if (timeoutId) {
         clearTimeout(timeoutId);
       }
@@ -541,7 +547,7 @@ class APIAdapter {
 
     getCryptoPrices: () => this.request('GET', '/api/crypto'),
 
-    chat: (message) => this.request('POST', '/api/chat', { message }),
+    chat: (message, opts = {}) => this.request('POST', '/api/chat', { message }, opts),
 
     getCarbonTracks: () => this.request('GET', '/api/carbon'),
 

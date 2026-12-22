@@ -28,9 +28,12 @@ const AiCopilotPanel = {
     ]
   },
 
+  FAILED: 'Trợ lý AI chưa trả lời được. Bạn thử lại nhé.',
+
   _esc: (v) => UI.esc(v),
 
   ACTIONS: { FREEZE_CARD: 'Khóa thẻ', LOWER_BUDGET_LIMIT: 'Giảm hạn mức ngân sách' },
+  TOOLS: { search_banking_kb: 'tra cứu quy định', run_analytics_sql: 'truy vấn số liệu', propose_action: 'tạo đề xuất' },
   RISK: { LOW: ['Rủi ro thấp', 'ok'], MEDIUM: ['Rủi ro vừa', 'warn'], HIGH: ['Rủi ro cao', 'bad'], CRITICAL: ['Rủi ro rất cao', 'bad'] },
 
   _destroyCharts: () => {
@@ -196,7 +199,7 @@ const AiCopilotPanel = {
             P._renderFeed();
           },
           onError: (e) => {
-            entry.error = e.message || 'AI chưa trả lời được. Bạn thử lại nhé.';
+            entry.error = UI.errorText(e, P.FAILED);
             P._renderFeed();
           },
           onDone: (d) => {
@@ -216,7 +219,7 @@ const AiCopilotPanel = {
         if (res.ok && res.data) {
           entry.sqlResult = res.data;
         } else {
-          entry.error = res.error;
+          entry.error = UI.errorText(res.error, P.FAILED);
         }
       } else if (mode === 'rag') {
         const sel = document.getElementById('ai-rag-mode');
@@ -226,7 +229,7 @@ const AiCopilotPanel = {
         if (res.ok && res.data) {
           entry.ragResult = res.data;
         } else {
-          entry.error = res.error;
+          entry.error = UI.errorText(res.error, P.FAILED);
         }
       }
     } finally {
@@ -265,7 +268,7 @@ const AiCopilotPanel = {
         entry.triageResult = res.data;
         entry.proposals = Array.isArray(res.data.pending_actions) ? res.data.pending_actions : [];
       } else {
-        entry.error = res.error;
+        entry.error = UI.errorText(res.error, P.FAILED);
       }
     } finally {
       P._busy = false;
@@ -295,7 +298,7 @@ const AiCopilotPanel = {
         );
       }
     } else if (window.Toast) {
-      Toast.error(res.error || 'Bạn cần đăng nhập để duyệt đề xuất này.');
+      Toast.error(UI.errorText(res.error, 'Chưa xử lý được đề xuất này. Bạn thử lại nhé.'));
     }
     P._renderFeed();
   },
@@ -414,7 +417,7 @@ const AiCopilotPanel = {
         const ragHits = e.ragResult ? e.ragResult.hits || [] : null;
         const ragHtml = ragHits ? (ragHits.length ? P._renderCitations(ragHits) : UI.empty('Không tìm thấy đoạn nào phù hợp', { icon: 'search', text: 'Thử từ khóa khác hoặc đổi cách tìm.' })) : '';
 
-        const usedTools = (e.tools || []).filter((t) => t.status !== 'running').map((t) => t.tool);
+        const usedTools = (e.tools || []).filter((t) => t.status !== 'running').map((t) => P.TOOLS[t.tool] || t.tool);
 
         return `
           <article class="nv-section">

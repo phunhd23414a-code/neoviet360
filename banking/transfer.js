@@ -11,14 +11,6 @@ const TransferPage = {
   ],
   MIN: 1000,
 
-  // The transfer API answers these in English.
-  SERVER_TEXT: {
-    'Insufficient balance': 'Số dư không đủ để thực hiện giao dịch này.',
-    'Source account not found': 'Không tìm thấy tài khoản nguồn.',
-    'Destination account not found': 'Không tìm thấy tài khoản nhận. Bạn kiểm tra lại số tài khoản.',
-    'Cannot transfer to the same account': 'Tài khoản nhận trùng với tài khoản nguồn.'
-  },
-
   _sourceOptions: (accounts) =>
     accounts.map((a) => `<option value="${UI.esc(a.id)}">${UI.esc(a.name)} - ${UI.money(a.balance, a.currency)}</option>`).join(''),
 
@@ -104,7 +96,7 @@ const TransferPage = {
 
   /** The words for a failed transfer. sent: the request to move money left this browser, so without an answer the result is unknown. */
   _failure: (error, sent) => {
-    const text = TransferPage.SERVER_TEXT[error.message] || UI.errorText(error, 'Không thể thực hiện chuyển tiền. Vui lòng thử lại.');
+    const text = UI.errorText(error, 'Không thể thực hiện chuyển tiền. Vui lòng thử lại.');
     if (sent && (error.isNetworkError || !error.status || error.status === 504)) {
       return UI.notice(text, {
         tone: 'warn',
@@ -339,7 +331,7 @@ const TransferPage = {
         btnBack.disabled = false;
 
         if ((error.status === 401 || error.status === 403) && requiresPasswordConfirm) {
-          passwordError(error.message || 'Mật khẩu xác nhận không chính xác.');
+          passwordError(UI.errorText(error, 'Mật khẩu xác nhận không chính xác.'));
           passwordInput?.focus();
           return;
         }

@@ -136,10 +136,11 @@ const LoginPage = {
     [emailInput, passwordInput].forEach((input) => input.addEventListener('input', syncCards));
   },
 
-  /** An error stays next to the form until the next try. */
-  showError: (box, message = '') => {
+  /** An error stays next to the form until the next try. raw: the server's own words, folded away when they are not what we show. */
+  showError: (box, message = '', raw = '') => {
     box.hidden = !message;
-    box.innerHTML = message ? UI.notice(message, { tone: 'bad' }) : '';
+    const detail = raw && raw !== message ? `<details class="nv-details"><summary>Chi tiết kỹ thuật</summary><p class="nv-small">${UI.esc(raw)}</p></details>` : '';
+    box.innerHTML = message ? UI.notice(message, { tone: 'bad', body: detail }) : '';
   },
 
   bindEvents: () => {
@@ -182,7 +183,7 @@ const LoginPage = {
       } catch (error) {
         console.error('Login error:', error);
         const message = UI.errorText(error, 'Lỗi đăng nhập. Vui lòng kiểm tra thông tin.');
-        LoginPage.showError(errorBox, message);
+        LoginPage.showError(errorBox, message, error.message);
         ready();
       }
     });

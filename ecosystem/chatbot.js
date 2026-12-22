@@ -158,8 +158,9 @@ const ChatbotPage = {
   // ---- Asking ----
   stop: () => {
     if (!ChatbotPage.running()) return;
-    const { text } = ChatbotPage._run;
-    ChatbotPage._run = null; // the answer still on its way is dropped
+    const { text, abort } = ChatbotPage._run;
+    ChatbotPage._run = null; // an answer still on its way is dropped
+    abort.abort();
     ChatbotPage.showBusy();
     state.chatHistory.push({ role: 'model', parts: [{ text: 'Đã dừng trả lời.' }], retry: text });
     ChatbotPage.append();
@@ -170,13 +171,14 @@ const ChatbotPage = {
     if (!state.chatHistory) state.chatHistory = [];
 
     const history = state.chatHistory;
-    const run = { text, history };
+    ChatbotPage._run?.abort.abort(); // one left over from a session that signed out
+    const run = { text, history, abort: new AbortController() };
     ChatbotPage._run = run;
     history.push({ role: 'user', parts: [{ text }] });
     ChatbotPage.append();
     ChatbotPage.showBusy();
 
-    const answer = await ChatbotPage.fetchAnswer(text, history);
+    const answer = await ChatbotPage.fetchAnswer(text, history, run.abort.signal);
 
     // Stopped, or signed out meanwhile (sign-out starts a new history): the answer belongs to nobody.
     const mine = ChatbotPage._run === run;
@@ -190,16 +192,17 @@ const ChatbotPage = {
   },
 
   /** Backend first, then Gemini if a client key was set, then an answer written in advance that says so. Never throws. */
-  fetchAnswer: async (text, history) => {
+  fetchAnswer: async (text, history, signal) => {
     const reply = (value, extra = {}) => ({ role: 'model', parts: [{ text: value }], ...extra });
     try {
       if (window.api?.external?.chat) {
         try {
-          const result = await window.api.external.chat(text);
+          const result = await window.api.external.chat(text, { signal });
           if (result?.reply) {
             return reply(result.reply, result.source === 'smart_assistant' ? { note: 'Câu trả lời theo mẫu có sẵn, không phải do AI viết.' } : {});
           }
         } catch (backendErr) {
+          if (signal?.aborted) return null;
           console.warn('Backend AI chat unavailable, falling back:', backendErr?.message);
         }
       }
@@ -207,6 +210,7 @@ const ChatbotPage = {
       if (typeof CONFIG !== 'undefined' && CONFIG.GEMINI_API_KEY) {
         const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${CONFIG.GEMINI_API_KEY}`, {
           method: 'POST',
+          signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             system_instruction: { parts: [{ text: 'Bạn là trợ lý AI cao cấp của hệ sinh thái ngân hàng số NeoViet 360. Trả lời ngắn gọn, chuyên nghiệp, thông minh bằng tiếng Việt.' }] },

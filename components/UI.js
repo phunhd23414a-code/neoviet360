@@ -21,6 +21,31 @@ const UI = {
     loan: ['Khoản vay', 'hand-coins']
   },
 
+  // Server messages that are still in English, in plain Vietnamese. First match wins; any other English text becomes the page's own message.
+  SERVER_TEXT: [
+    [/^insufficient balance/i, 'Số dư không đủ để thực hiện giao dịch này.'],
+    [/^source account not found/i, 'Không tìm thấy tài khoản nguồn.'],
+    [/^destination account not found/i, 'Không tìm thấy tài khoản nhận. Bạn kiểm tra lại số tài khoản.'],
+    [/^cannot transfer to the same account/i, 'Tài khoản nhận trùng với tài khoản nguồn.'],
+    [/^(attempt to|request (for|to) |destructive|schema-altering|mutation of|data-modifying|card freeze requested)|blocked|not allowed|only .*select|not permitted/i, 'Câu hỏi này bị chặn vì lý do an toàn. Bạn hỏi theo cách khác nhé.'],
+    [/spending limit exceeded/i, 'Vượt hạn mức chi tiêu của thẻ.'],
+    [/exceeded your .+ budget/i, 'Khoản này vượt ngân sách bạn đã đặt cho danh mục.'],
+    [/failed to fetch|networkerror|load failed|aborted/i, 'Chưa kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại.'],
+    [/rate limit|too many|service is busy|quota|\b429\b/i, 'Có quá nhiều yêu cầu cùng lúc. Bạn chờ một phút rồi thử lại.'],
+    [/GEMINI_API_KEY|AI .*(unavailable|not available)/i, 'Trợ lý AI chưa được bật trên máy chủ này.'],
+    [/^AI .*error/i, 'Trợ lý AI đang gặp lỗi. Bạn thử lại sau ít phút.'],
+    [/proposal has expired/i, 'Đề xuất này đã hết hạn.'],
+    [/proposal was already|cannot reject action/i, 'Đề xuất này đã được xử lý trước đó.'],
+    [/proposal not found/i, 'Không tìm thấy đề xuất này nữa.'],
+    [/^forbidden/i, 'Bạn không có quyền làm việc này.'],
+    [/unauthorized|authentication required|session required|invalid or expired token/i, 'Bạn cần đăng nhập lại để tiếp tục.'],
+    [/timed out|timeout/i, 'Máy chủ trả lời quá lâu. Bạn thử lại nhé.'],
+    [/database|temporarily unavailable/i, 'Cơ sở dữ liệu đang tạm nghỉ. Bạn thử lại sau ít phút.'],
+    [/already exists/i, 'Thông tin này đã có trong hệ thống.'],
+    [/must be 2-|must be a string between|is required|^invalid|malformed|must be a/i, 'Thông tin gửi đi chưa đúng. Bạn kiểm tra lại các ô đã nhập.'],
+    [/not found/i, 'Không tìm thấy thông tin này.']
+  ],
+
   TX_STATUS: { success: 'Thành công', pending: 'Đang xử lý' },
 
   // ---- Text and numbers ----
@@ -112,11 +137,11 @@ const UI = {
     };
   },
 
-  /** The words to show for a caught error: the server's own message, or `fallback`. A lost connection never shows as "Failed to fetch". */
+  /** The words to show for a caught error (or its text): the server's own Vietnamese message, a translation of an English one, or `fallback`. */
   errorText(error, fallback = 'Có lỗi xảy ra. Bạn thử lại nhé.') {
-    const text = error?.message || '';
-    if (/failed to fetch|networkerror|load failed|aborted/i.test(text)) return 'Chưa kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại.';
-    return text || fallback;
+    const text = String((typeof error === 'string' ? error : error?.message) || '').trim();
+    if (/[À-ỹĐđ]/.test(text)) return text;
+    return this.SERVER_TEXT.find(([pattern]) => pattern.test(text))?.[1] || fallback;
   },
 
   /** tone: ok | warn | bad | note | '' (grey). The words carry the meaning, the colour only helps. size: '' | 'lg' (read from a metre away). */

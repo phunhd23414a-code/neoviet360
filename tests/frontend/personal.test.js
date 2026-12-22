@@ -75,6 +75,29 @@ describe('chat', () => {
     assert.equal(app.window.state.chatHistory.length, 0);
     app.close();
   });
+
+  it('cancels the request itself when stopped', async () => {
+    const app = await live();
+    let signal;
+    app.window.api.external.chat = (_text, opts) => { signal = opts.signal; return new Promise(() => {}); };
+    go(app, 'chatbot');
+    ask(app, 'Câu một');
+    assert.equal(signal.aborted, false);
+    app.submit('chat-form');
+    assert.equal(signal.aborted, true);
+    app.close();
+  });
+});
+
+describe('server messages in English', () => {
+  it('become plain Vietnamese, and unknown ones become the message of the page', async () => {
+    const app = await live();
+    const say = (text) => app.window.eval(`UI.errorText(${JSON.stringify(text)}, 'Lời của trang.')`);
+    assert.equal(say('AI Copilot unavailable: GEMINI_API_KEY is not configured on the server.'), 'Trợ lý AI chưa được bật trên máy chủ này.');
+    assert.equal(say('Something odd (HTTP 500)'), 'Lời của trang.');
+    assert.equal(say('Mật khẩu xác nhận không chính xác.'), 'Mật khẩu xác nhận không chính xác.');
+    app.close();
+  });
 });
 
 describe('exchange and profile', () => {
