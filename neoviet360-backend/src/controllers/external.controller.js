@@ -6,6 +6,7 @@ const { validateBody, addCarbonTrackSchema } = require("../validation/schemas");
 const {
   checkDbAvailability,
   shouldUseDemoFallback,
+  isSharedAccount,
   getDemoAccounts,
   getDemoBudgets,
   getDemoSavings,
@@ -232,7 +233,7 @@ Recent Transactions: ${transactions.length} transactions`;
     });
   }
 
-  if (!useDemo) {
+  if (!useDemo && !isSharedAccount(req.user)) {
     try {
       await prisma.chatHistory.createMany({
         data: [
