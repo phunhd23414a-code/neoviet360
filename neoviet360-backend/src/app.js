@@ -20,7 +20,8 @@ const { createRateLimiter, getClientIp } = require("./middleware/rateLimit");
 const { checkDbAvailability, triggerSupabaseRestore } = require("./utils/dbHealth");
 const { isProductionRuntime } = require("./config/jwt");
 const { isPaymentsCryptoConfigured } = require("./payments/crypto");
-const { requestObservability, metricsHandler } = require("./observability");
+const { requestObservability, metricsHandler, logger } = require("./observability");
+const { redactUntrusted } = require("./observability/redact");
 
 const app = express();
 
@@ -61,9 +62,12 @@ app.use(cors({
       return callback(null, true);
     }
 
-    // Log blocked origins for debugging
-    console.warn(`CORS blocked for origin: ${origin}`);
-    return callback(new Error(`CORS blocked for origin: ${origin}`));
+    // Log blocked origins for debugging; the Origin header is client-controlled, so redact and
+    // length-limit it, and keep it out of the error message (which reaches the error handler).
+    logger.warn("CORS origin blocked", { type: "cors", origin: redactUntrusted(origin, 200) });
+    const corsError = new Error("CORS origin not allowed");
+    corsError.code = "CORS_ORIGIN_NOT_ALLOWED";
+    return callback(corsError);
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],

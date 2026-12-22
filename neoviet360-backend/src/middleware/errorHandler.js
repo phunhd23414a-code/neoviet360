@@ -1,4 +1,29 @@
 const { HttpError } = require("../utils/httpError");
+const { logger } = require("../observability/logger");
+const { redactUntrusted } = require("../observability/redact");
+const { routeTemplate } = require("../observability/middleware");
+
+const MALFORMED_JSON_MESSAGE = "Malformed JSON request body";
+// Only short, code-like values are logged as `code` (never free text from a driver or client).
+const SAFE_CODE_RE = /^[A-Za-z0-9_.-]{1,40}$/;
+const SAFE_NAME_RE = /^[A-Za-z0-9_.]{1,60}$/;
+
+// body-parser / express.json() failures: their message (and err.body) can echo request body data.
+const isBodyParseError = (err) =>
+  Boolean(err) &&
+  (err.type === "entity.parse.failed" ||
+    (err instanceof SyntaxError && (err.status === 400 || err.statusCode === 400)));
+
+// Other body-parser client errors (too large, bad charset/encoding...): fixed messages per type.
+const BODY_PARSER_MESSAGES = {
+  "entity.too.large": "Request body too large",
+  "encoding.unsupported": "Unsupported request body encoding",
+  "charset.unsupported": "Unsupported request body charset",
+  "request.aborted": "Request aborted",
+  "request.size.invalid": "Invalid request body size",
+  "stream.encoding.set": "Invalid request body stream",
+  "parameters.too.many": "Too many parameters"
+};
 
 // Prisma error codes that indicate database connectivity / timeout issues
 const DB_CONNECTION_CODES = new Set(["P1001", "P1002", "P1008", "P1017"]);
@@ -81,22 +106,40 @@ const sanitizeError = (err) => {
     }
   }
 
-  return message;
+  return redactUntrusted(message);
 };
 
 const errorHandler = (err, req, res, next) => {
-  console.error("[Error Handler]", {
-    name: err.name,
-    message: err.message,
-    code: err.code || err.errorCode,
-    path: req.path,
-    method: req.method,
-    requestId: req.requestId
-  });
+  err = err || new Error("Unknown error");
+  const parseError = isBodyParseError(err);
+  const code = err.code || err.errorCode;
+  try {
+    logger.error(parseError ? MALFORMED_JSON_MESSAGE : "Request failed", {
+      type: "error",
+      error_name: SAFE_NAME_RE.test(String(err.name || "")) ? err.name : "Error",
+      ...(typeof code === "string" && SAFE_CODE_RE.test(code) ? { error_code: code } : {}),
+      ...(err.type && SAFE_CODE_RE.test(String(err.type)) ? { error_type: err.type } : {}),
+      // body-parser messages can echo the request body: never log them
+      ...(parseError || err.type ? {} : { error_message: redactUntrusted(err.message || "", 300) }),
+      route: routeTemplate(req),
+      method: req.method
+    });
+  } catch {
+    // logging must never break error handling
+  }
+
+  if (parseError) {
+    return res.status(400).json({ message: MALFORMED_JSON_MESSAGE });
+  }
+
+  const bodyParserStatus = Number(err.status || err.statusCode);
+  if (err.type && BODY_PARSER_MESSAGES[err.type] && bodyParserStatus >= 400 && bodyParserStatus < 500) {
+    return res.status(bodyParserStatus).json({ message: BODY_PARSER_MESSAGES[err.type] });
+  }
 
   if (err instanceof HttpError) {
     return res.status(err.statusCode).json({
-      message: err.message,
+      message: redactUntrusted(err.message),
       ...(err.code ? { code: err.code } : {}),
       details: err.details
     });
@@ -138,5 +181,7 @@ module.exports = {
   errorHandler,
   isDbConnectionError,
   DB_CONNECTION_CODES,
-  DB_CONNECTION_PATTERNS
+  DB_CONNECTION_PATTERNS,
+  isBodyParseError,
+  MALFORMED_JSON_MESSAGE
 };

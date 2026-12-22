@@ -83,7 +83,8 @@ describe("request observability middleware", () => {
       assert.equal(line.level, "info");
       assert.equal(line.method, "GET");
       assert.equal(line.route, "/api/accounts/:id");
-      assert.equal(line.path, "/api/accounts/acc-9");
+      assert.equal(line.path, undefined, "raw request paths are never logged");
+      assert.ok(!JSON.stringify(line).includes("acc-9"));
       assert.equal(line.status, 200);
       assert.equal(typeof line.duration_ms, "number");
       assert.ok(line.duration_ms >= 0);
@@ -196,7 +197,9 @@ describe("request observability middleware", () => {
 describe("app.js wiring", () => {
   let server;
   const saved = process.env.METRICS_TOKEN;
+  const savedOtlp = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   before(async () => {
+    delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT; // the real app must not export spans from tests
     process.env.NODE_ENV = "test";
     process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret-observability";
     delete process.env.METRICS_TOKEN;
@@ -205,6 +208,7 @@ describe("app.js wiring", () => {
   after(async () => {
     if (saved === undefined) delete process.env.METRICS_TOKEN;
     else process.env.METRICS_TOKEN = saved;
+    if (savedOtlp !== undefined) process.env.OTEL_EXPORTER_OTLP_ENDPOINT = savedOtlp;
     await close(server);
   });
 

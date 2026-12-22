@@ -33,15 +33,23 @@ Every line is a single JSON object on stdout (`warn`/`error` on stderr):
 
 ```json
 {"ts":"2026-12-22T06:14:55.643Z","level":"warn","msg":"GET unmatched 404","service":"neoviet360-backend",
- "request_id":"r1","trace_id":"d957063dec0bfd992999d1ac68002822","span_id":"79ea5626b568080a",
- "type":"access","method":"GET","route":"unmatched","path":"/api/nothing","status":404,"duration_ms":4.062,"response_bytes":76}
+ "request_id":"5f0c2a8e-3b1d-4c6e-9a7f-2d4b8e1c0f93","trace_id":"d957063dec0bfd992999d1ac68002822","span_id":"79ea5626b568080a",
+ "type":"access","method":"GET","route":"unmatched","status":404,"duration_ms":4.062,"response_bytes":76}
 ```
 
 * Envelope: `ts`, `level`, `msg`, `service`, `request_id`, `trace_id`, `span_id` (cannot be overwritten by fields).
 * Access line (`type: "access"`), one per request on `finish` (or `close` with status `499` if the client aborts):
-  `method`, `route` (Express route **template**, e.g. `/api/v1/payment-intents/:id`, or `unmatched`), `path`
-  (**without the query string**), `status`, `duration_ms`, `response_bytes`, `parent_span_id` when the caller sent a traceparent.
+  `method`, `route` (Express route **template**, e.g. `/api/v1/payment-intents/:id`, or `unmatched`),
+  `status`, `duration_ms`, `response_bytes`, `parent_span_id` when the caller sent a traceparent.
   Level: `info` for <400, `warn` for 4xx, `error` for 5xx.
+  The raw request path is **never** logged, exported or used as a metric label: path segments are
+  client-controlled (account ids, card numbers, phone numbers, tokens, including on 404s), so telemetry only
+  carries the route template. Spans carry `http.route`, not `url.path`.
+* Error line (`type: "error"`, from `middleware/errorHandler.js`): `error_name`, `error_code` (only short
+  code-like values), `error_type` (body-parser type), `error_message` (redacted, long tokens masked, 300 chars max),
+  `route`, `method`. Malformed JSON bodies log only a fixed message and return
+  `400 {"message":"Malformed JSON request body"}`; other body-parser errors return a fixed message per type.
+* Blocked CORS origin (`type: "cors"`): `origin`, redacted and cut to 200 characters; the response never echoes it.
 * Application code: `const { logger } = require("./observability"); logger.info("msg", { ...fields })`.
   Inside a request the correlation ids are added automatically.
 
@@ -63,13 +71,18 @@ Card masking is intentionally aggressive (no Luhn check): a 13-digit millisecond
 inside a message will also be masked. Numbers stored as JSON numbers are never touched.
 UUIDs and hex trace ids are not masked.
 
+Untrusted free text (error messages, rejected CORS origins) additionally goes through `redactUntrusted()`:
+runs of 32+ token characters mixing letters and digits become `[REDACTED]`, and the result is length-limited.
+
 ## Trace context
 
 * Incoming `traceparent` is validated per W3C Trace Context (lowercase hex, version ≠ `ff`, non-zero ids,
   version `00` exactly 55 chars). Valid → same `trace_id`, caller's span becomes `parent_span_id`, flags kept.
   Absent/invalid → new random trace id, flags `01` (sampled).
 * Each request gets a new server `span_id`. Response header: `traceparent: 00-<trace_id>-<server span_id>-<flags>`.
-* `X-Request-Id`: honoured if it matches `^[A-Za-z0-9._:-]{1,128}$`, otherwise a UUID v4 is generated. Always echoed back.
+* `X-Request-Id`: honoured only if it is a UUID, or matches `^[A-Za-z0-9-]{8,64}$` with no run of 9+ digits
+  (dashes ignored), so it cannot carry a card number, phone number or token; otherwise a UUID v4 is generated.
+  The sanitized id is what is echoed back, logged, exported and forwarded by `outgoingHeaders()`.
 * CORS allows `traceparent` and `X-Request-Id` request headers and exposes both response headers to the browser.
 
 ### Outbound propagation

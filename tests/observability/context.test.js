@@ -70,11 +70,33 @@ describe("request context", () => {
   });
 
   it("honours a valid X-Request-Id and replaces an invalid one", () => {
-    assert.equal(createRequestContext({ "x-request-id": "abc-123_X.y:z" }).requestId, "abc-123_X.y:z");
-    for (const bad of ["has space", "x".repeat(129), "<script>", ""]) {
+    assert.equal(createRequestContext({ "x-request-id": "abc-123-XyZ" }).requestId, "abc-123-XyZ");
+    const uuid = "550e8400-e29b-41d4-a716-446655440000";
+    assert.equal(createRequestContext({ "x-request-id": uuid }).requestId, uuid);
+    for (const bad of ["has space", "x".repeat(65), "<script>", "", "short", "abc-123_X.y:z", undefined, ["a-b-c-d-e-f"]]) {
       const id = createRequestContext({ "x-request-id": bad }).requestId;
       assert.notEqual(id, bad);
       assert.match(id, /^[0-9a-f-]{36}$/);
+    }
+  });
+
+  it("rejects request ids that could carry card numbers, phone numbers or tokens", () => {
+    const leaky = [
+      "4111111111111111", // PAN
+      "4111-1111-1111-1111", // PAN with dashes
+      "card-4111111111111111",
+      "0912345678", // VN phone
+      "84912345678",
+      "phone-0912-345-678",
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig", // JWT (dots)
+      "Bearer abcdefghijklmnop",
+      ["sk", "live", "x".repeat(24)].join("_"), // underscore
+      "t".repeat(65)
+    ];
+    for (const bad of leaky) {
+      const id = createRequestContext({ "x-request-id": bad }).requestId;
+      assert.notEqual(id, bad, bad);
+      assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, bad);
     }
   });
 
@@ -92,14 +114,14 @@ describe("outgoingHeaders()", () => {
   });
 
   it("propagates the current trace across async boundaries", async () => {
-    const ctx = createRequestContext({ traceparent: VALID, "x-request-id": "req-1" });
+    const ctx = createRequestContext({ traceparent: VALID, "x-request-id": "req-00001" });
     const headers = await runWithContext(ctx, async () => {
       await new Promise((r) => setTimeout(r, 5));
       await Promise.resolve();
       return outgoingHeaders({ "Content-Type": "application/json" });
     });
     assert.equal(headers.traceparent, `00-${TRACE}-${ctx.spanId}-01`);
-    assert.equal(headers["x-request-id"], "req-1");
+    assert.equal(headers["x-request-id"], "req-00001");
     assert.equal(headers["Content-Type"], "application/json");
     assert.ok(parseTraceparent(headers.traceparent));
   });

@@ -13,7 +13,12 @@ const HEX_16 = /^[0-9a-f]{16}$/;
 const HEX_2 = /^[0-9a-f]{2}$/;
 const ZERO_TRACE = "0".repeat(32);
 const ZERO_SPAN = "0".repeat(16);
-const REQUEST_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+// Incoming X-Request-Id is client-controlled and ends up in every log line, span and outbound
+// header, so it must not be able to carry a card number, phone number or token. Accept only a
+// canonical UUID or a short opaque id with no long digit run (dashes ignored when counting).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REQUEST_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+const LONG_DIGIT_RUN_RE = /[0-9]{9,}/;
 
 function randomHex(bytes) {
   let hex;
@@ -53,7 +58,9 @@ function formatTraceparent(traceId, spanId, flags = "01") {
 }
 
 function isValidRequestId(value) {
-  return typeof value === "string" && REQUEST_ID_RE.test(value);
+  if (typeof value !== "string") return false;
+  if (UUID_RE.test(value)) return true;
+  return REQUEST_ID_RE.test(value) && !LONG_DIGIT_RUN_RE.test(value.replace(/-/g, ""));
 }
 
 /** Build the context for an incoming request from its headers. */

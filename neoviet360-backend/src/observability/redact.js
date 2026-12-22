@@ -60,6 +60,23 @@ function redactString(input) {
     .replace(EMAIL_RE, (_m, first, _rest, domain) => `${first}***@${domain}`);
 }
 
+// Long opaque tokens (API keys, session ids, base64url/hex secrets): 32+ token characters that
+// mix letters and digits. Only applied to free text from untrusted sources (error messages,
+// rejected CORS origins), not to every log string, so trace/span ids stay readable.
+const LONG_TOKEN_RE = /[A-Za-z0-9_~+=-]{32,}/g;
+
+/**
+ * Redact untrusted free text (error messages, header values) for logs and API responses:
+ * redactString() plus long opaque tokens, then cut to `maxLen` characters.
+ */
+function redactUntrusted(input, maxLen = 512) {
+  let s = redactString(input == null ? "" : input).replace(LONG_TOKEN_RE, (m) =>
+    /[0-9]/.test(m) && /[A-Za-z]/.test(m) ? REDACTED : m
+  );
+  if (s.length > maxLen) s = `${s.slice(0, maxLen)}...[truncated]`;
+  return s;
+}
+
 function serializeError(err, depth, seen) {
   const out = {
     name: err.name,
@@ -104,4 +121,4 @@ function redactValue(value, depth = 0, seen = new WeakSet()) {
   return out;
 }
 
-module.exports = { redactValue, redactString, isSensitiveKey, maskCard, REDACTED };
+module.exports = { redactValue, redactString, redactUntrusted, isSensitiveKey, maskCard, REDACTED };
