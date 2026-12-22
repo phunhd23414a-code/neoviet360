@@ -209,13 +209,9 @@ not for anything reachable from the internet. Use a long random value (e.g.
 listener has no authentication; keep it off (`ISO_TCP_ADDR=off`, as in
 `render.yaml`) or on a private network.
 
-**Follow-up (not done here):** the NeoViet360 Node client
-(`neoviet360-backend/src/cards/issuerClient.js`) does not send this header yet.
-Before setting `ISO_SIM_TOKEN` on a deployed simulator, add an
-`ISO8583_SIM_TOKEN` env var to the backend and have the client send
-`Authorization: Bearer $ISO8583_SIM_TOKEN` on `/authorize`, `/reverse` and
-`/status`; otherwise every card call will get 401 (treated as an unknown
-outcome).
+The NeoViet360 Node client (`neoviet360-backend/src/cards/issuerClient.js`) sends this
+header when the backend has `ISO8583_SIM_TOKEN`. Set both sides to the same value: with
+only `ISO_SIM_TOKEN` set, every card call gets 401 (treated as an unknown outcome).
 
 ### Recovery without the PAN
 
