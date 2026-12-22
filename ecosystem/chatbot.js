@@ -1,224 +1,313 @@
 // neoviet360/ecosystem/chatbot.js
+// One conversation with the assistant, kept in state.chatHistory until sign-out.
+// A message: { role: 'user' | 'model', parts: [{ text }], note?, retry? }. note says where an answer came from when it is not the AI.
 const ChatbotPage = {
+  HINT: 'Hỏi về chi tiêu, tiết kiệm…',
+  SUGGESTIONS: ['Số dư của tôi còn bao nhiêu?', 'Làm sao để chi tiêu ít hơn?', 'Nên bắt đầu tiết kiệm thế nào?'],
+
+  _run: null, // the question being answered; replaced or cleared to ignore a late answer
+  _recognition: null,
+
+  /** The question in progress in this conversation. One left over from a session that signed out does not count. */
+  running: () => (ChatbotPage._run && ChatbotPage._run.history === state.chatHistory ? ChatbotPage._run : null),
+
+  /** An answer written in advance, for when the assistant cannot be reached. */
   buildLocalFallbackReply: (message) => {
     const lower = String(message || '').toLowerCase();
-    const accounts = Array.isArray(window.state?.accounts) ? window.state.accounts : [];
-    const totalBalance = accounts.reduce((sum, a) => sum + Number(a.balance || 0), 0);
-    const formattedBalance = `${Math.round(totalBalance || 208450000).toLocaleString('vi-VN')} ₫`;
+    const accounts = (Array.isArray(window.state?.accounts) ? window.state.accounts : []).filter((a) => (a.currency || 'VND') === 'VND');
+    const balance = accounts.length
+      ? `Tổng số dư các tài khoản tiền đồng của bạn là ${UI.money(accounts.reduce((sum, a) => sum + Number(a.balance || 0), 0))}.`
+      : 'Mình chưa xem được số dư của bạn lúc này.';
 
     if (lower.includes('số dư') || lower.includes('tài khoản')) {
-      return `Tổng số dư khả dụng hiện tại của bạn trên NeoViet 360 ước tính ${formattedBalance}. Bạn nên phân bổ ít nhất 20% thu nhập vào mục Tiết kiệm tự động mỗi tháng.`;
+      return `${balance} Bạn nên dành ít nhất 20% thu nhập mỗi tháng cho tiết kiệm.`;
     }
     if (lower.includes('tiết kiệm') || lower.includes('mục tiêu')) {
-      return `Mẹo tiết kiệm hiệu quả: áp dụng quy tắc 50/30/20 (50% thiết yếu, 30% cá nhân, 20% tiết kiệm & đầu tư) và bật chuyển khoản định kỳ ngay ngày nhận lương.`;
+      return 'Một cách dễ bắt đầu là quy tắc 50/30/20:\n- 50% cho chi tiêu thiết yếu\n- 30% cho nhu cầu cá nhân\n- 20% để tiết kiệm và đầu tư\n\nHãy chuyển tiền tiết kiệm ngay ngày nhận lương.';
     }
     if (lower.includes('chi tiêu') || lower.includes('ngân sách')) {
-      return `Bạn có thể theo dõi tỷ trọng chi tiêu theo danh mục và cảnh báo bất thường trực tiếp tại mục Phân tích (Insights). Hãy đặt hạn mức ngân sách cho Ăn uống và Mua sắm để tối ưu dòng tiền.`;
+      return 'Bạn xem tiền đã chi vào đâu ở trang Phân tích, rồi đặt hạn mức cho ăn uống và mua sắm ở trang Ngân sách.';
     }
     if (lower.includes('đầu tư') || lower.includes('crypto')) {
-      return `Trước khi phân bổ vốn vào tài sản rủi ro như cổ phiếu hoặc crypto, hãy đảm bảo quỹ dự phòng đủ 3–6 tháng chi phí sinh hoạt, sau đó đa dạng hóa định kỳ theo phương pháp trung bình giá (DCA).`;
+      return 'Trước khi bỏ tiền vào tài sản rủi ro như cổ phiếu hoặc tiền mã hóa, hãy có quỹ dự phòng đủ 3 đến 6 tháng sinh hoạt. Sau đó chia nhỏ khoản đầu tư và mua định kỳ.';
     }
-    return `NeoViet AI Coach luôn sẵn sàng hỗ trợ bạn! Hiện tổng thanh khoản ghi nhận khoảng ${formattedBalance}. Bạn muốn phân tích chi tiêu tháng này, lập ngân sách hay tối ưu kế hoạch tiết kiệm?`;
+    return `${balance} Bạn muốn xem chi tiêu tháng này, lập ngân sách hay lên kế hoạch tiết kiệm?`;
   },
 
   render: (container) => {
-    container.innerHTML = `
-      <div class="max-w-4xl mx-auto w-full pt-4 animate__animated animate__fadeIn flex flex-col h-[calc(100vh-140px)]">
-        <div class="flex items-center gap-3 mb-6 flex-shrink-0">
-          ${BackButton.render()}
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-full bg-status-highlight/10 border border-status-highlight/30 flex items-center justify-center shadow-[0_0_15px_rgba(0,245,255,0.2)]">
-              <i data-lucide="bot" class="w-5 h-5 text-status-highlight animate-pulse"></i>
-            </div>
-            <div>
-              <h2 class="text-xl font-bold text-white tracking-wide">Trợ lý AI NeoViet</h2>
-              <p class="text-[11px] font-mono text-status-highlight uppercase tracking-widest mt-0.5">NeoViet AI Financial Coach</p>
-            </div>
+    ChatbotPage._recognition?.abort();
+    container.innerHTML = `<div class="nv nv-page nv-page-narrow !pb-0">
+      <div id="chat-box" class="flex flex-col h-[70dvh] min-h-[240px]">
+        ${UI.pageHead({ title: 'Hỏi NeoViet AI', note: 'AI có thể trả lời sai. Hãy kiểm tra lại trước khi quyết định.', back: 'dashboard' })}
+        <div id="chat-messages" class="relative flex-1 min-h-0 overflow-y-auto overscroll-contain py-2" role="log" aria-label="Cuộc trò chuyện" tabindex="0"></div>
+        <form id="chat-form" class="flex flex-none items-end gap-2 pt-3 pb-3 border-0 border-t border-solid">
+          <button type="button" id="btn-voice-chat" class="nv-tool flex-none !min-w-[48px] !h-[50px]" aria-label="Nói câu hỏi" aria-pressed="false">${UI.icon('mic')}</button>
+          <div class="nv-input-box flex-1 min-w-0">
+            <textarea id="chat-input" rows="1" class="!min-h-0 !h-[48px] max-h-[132px] !resize-none" aria-label="Câu hỏi của bạn" placeholder="${ChatbotPage.HINT}" autocomplete="off" enterkeyhint="send"></textarea>
           </div>
-        </div>
-
-        <div class="layer-primary rounded-3xl flex flex-col flex-1 overflow-hidden border-status-highlight/20 relative">
-          <div class="absolute inset-0 cyber-grid opacity-10 pointer-events-none"></div>
-
-          <div id="chat-messages" class="flex-1 overflow-y-auto p-6 space-y-6 native-scrollbar relative z-10">
-            <div class="flex gap-4 items-start">
-              <div class="w-8 h-8 rounded-full bg-status-highlight/20 flex items-center justify-center border border-status-highlight/30 shrink-0">
-                <i data-lucide="sparkles" class="w-4 h-4 text-status-highlight"></i>
-              </div>
-              <div class="bg-ai-surface/80 border border-white/5 p-4 rounded-2xl rounded-tl-none max-w-[80%] backdrop-blur-md">
-                <p class="text-[14px] text-white leading-relaxed">Chào bạn, tôi là trợ lý AI của hệ sinh thái tài chính NeoViet 360 (tích hợp VNPAY, VCB Digibank và Revolut). Tôi có thể giúp gì cho bạn hôm nay?</p>
-              </div>
-            </div>
-          </div>
-
-          <div class="p-4 bg-ai-surface border-t border-white/5 relative z-10">
-            <form id="chat-form" class="flex items-center gap-3">
-              <button type="button" id="btn-voice-chat" class="w-14 h-14 rounded-xl bg-white/5 hover:bg-white/10 text-ai-muted border border-white/10 flex items-center justify-center transition-all shrink-0">
-                <i data-lucide="mic" class="w-5 h-5"></i>
-              </button>
-              <input type="text" id="chat-input" placeholder="Hỏi AI về quản lý chi tiêu, đầu tư..." required autocomplete="off"
-                     class="flex-1 bg-[#07111F] border border-white/10 rounded-xl px-5 py-4 text-[14px] text-white placeholder-ai-muted outline-none focus:border-status-highlight/50 transition-colors">
-              <button type="submit" id="btn-send-chat" class="w-14 h-14 rounded-xl bg-status-highlight/20 hover:bg-status-highlight/30 text-status-highlight border border-status-highlight/50 flex items-center justify-center transition-all shadow-[0_0_15px_rgba(0,245,255,0.1)] shrink-0">
-                <i data-lucide="send" class="w-5 h-5"></i>
-              </button>
-            </form>
-          </div>
-        </div>
+          <button type="submit" id="btn-send-chat" class="nv-btn nv-btn-main flex-none !min-h-[50px] !px-4"></button>
+        </form>
       </div>
-    `;
-    lucide.createIcons();
-    ChatbotPage.bindEvents();
+    </div>`;
 
-    if (state.chatHistory && state.chatHistory.length > 0) {
-      ChatbotPage.renderHistory();
+    ChatbotPage.renderHistory();
+    ChatbotPage.showBusy();
+    ChatbotPage.bindEvents();
+    ChatbotPage.fit();
+  },
+
+  /** Ends the box right above the phone bar, or above the keyboard while it is open. */
+  fit: () => {
+    const box = document.getElementById('chat-box');
+    if (!box) return;
+    const view = window.visualViewport;
+    const keyboard = view && window.innerHeight - view.height > 120;
+    const bar = document.querySelector('.nv-bottom')?.offsetHeight || 0;
+    const bottom = keyboard ? view.offsetTop + view.height : window.innerHeight - bar;
+    box.style.height = `${Math.max(240, Math.round(bottom - box.getBoundingClientRect().top))}px`;
+  },
+
+  // ---- Messages ----
+  /** The assistant's text as paragraphs, lists and bold. Everything is escaped first; only these tags are ever added. */
+  format: (text) => {
+    const inline = (line) => UI.esc(line).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<span class="nv-code">$1</span>');
+    const out = [];
+    let list = null;
+    const endList = () => {
+      if (list) out.push(`<${list.tag} class="grid gap-1.5 !pl-6 ${list.tag === 'ol' ? '!list-decimal' : '!list-disc'}" ${list.start > 1 ? `start="${list.start}"` : ''}>${list.items.map((i) => `<li>${i}</li>`).join('')}</${list.tag}>`);
+      list = null;
+    };
+    String(text || '').split(/\r?\n/).forEach((raw) => {
+      const line = raw.trim();
+      const item = line.match(/^(?:[-*•]|(\d{1,3})[.)])\s+(.+)$/);
+      if (item) {
+        const tag = item[1] ? 'ol' : 'ul';
+        if (list?.tag !== tag) {
+          endList();
+          list = { tag, start: Number(item[1]) || 1, items: [] };
+        }
+        list.items.push(inline(item[2]));
+      } else if (line) {
+        endList();
+        const heading = line.match(/^#{1,6}\s+(.+)$/);
+        out.push(heading ? `<p><b>${inline(heading[1].replace(/\*\*/g, ''))}</b></p>` : `<p>${inline(line)}</p>`);
+      }
+    });
+    endList();
+    return out.join('');
+  },
+
+  message: (msg, index) => {
+    const text = msg.parts?.[0]?.text || '';
+    if (msg.role === 'user') {
+      return `<div class="flex justify-end" data-message="user"><p class="max-w-[85%] px-4 py-3 rounded-2xl !bg-[var(--nv-band)] whitespace-pre-wrap [overflow-wrap:anywhere]"><span class="nv-sr">Bạn: </span>${UI.esc(text)}</p></div>`;
     }
+    return `<div class="flex items-start gap-3" data-message="model">
+      <span class="nv-in-money mt-0.5 text-[20px]">${UI.icon('spark')}</span>
+      <div class="min-w-0 flex-1 grid gap-2.5 [overflow-wrap:anywhere]"><span class="nv-sr">NeoViet AI: </span>${ChatbotPage.format(text)}
+        ${msg.note ? `<p class="nv-small nv-muted">${UI.esc(msg.note)}</p>` : ''}
+        ${msg.retry ? `<div><button type="button" class="nv-retry" data-retry="${index}">Hỏi lại</button></div>` : ''}</div>
+    </div>`;
   },
 
   renderHistory: () => {
     const box = document.getElementById('chat-messages');
     if (!box) return;
-    box.innerHTML = '';
-    state.chatHistory.forEach(msg => {
-      const isUser = msg.role === 'user';
-      const safeText = String(msg.parts?.[0]?.text || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-      box.innerHTML += `
-        <div class="flex gap-4 items-start ${isUser ? 'flex-row-reverse' : ''}">
-          <div class="w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${isUser ? 'bg-status-premium/20 border-status-premium/30' : 'bg-status-highlight/20 border-status-highlight/30'} border">
-            <i data-lucide="${isUser ? 'user' : 'sparkles'}" class="w-4 h-4 ${isUser ? 'text-status-premium' : 'text-status-highlight'}"></i>
-          </div>
-          <div class="${isUser ? 'bg-status-premium/10 border-status-premium/20 rounded-tr-none' : 'bg-ai-surface/80 border-white/5 rounded-tl-none'} border p-4 rounded-2xl max-w-[80%] backdrop-blur-md">
-            <p class="text-[14px] text-white leading-relaxed whitespace-pre-wrap">${safeText}</p>
-          </div>
-        </div>
-      `;
-    });
-    lucide.createIcons();
-    box.scrollTop = box.scrollHeight;
+    const history = state.chatHistory || [];
+    box.innerHTML = history.length
+      ? `<div id="chat-list" class="grid gap-6 pb-4">${history.map(ChatbotPage.message).join('')}</div>`
+      : `<div id="chat-list" class="grid gap-6 pb-4">
+          ${ChatbotPage.message({ role: 'model', parts: [{ text: 'Chào bạn, mình là trợ lý AI của NeoViet 360. Bạn muốn hỏi gì về tiền của mình?' }] })}
+          <div id="chat-suggestions">${UI.rows(ChatbotPage.SUGGESTIONS.map((q) => UI.row({ title: q, tap: true, end: UI.icon('arrow-up-right', 'nv-in-money'), attrs: `data-ask="${UI.esc(q)}"` })))}</div>
+        </div>`;
+    ChatbotPage.scroll();
+  },
+
+  /** Adds the newest message only, so a screen reader hears just that one. */
+  append: () => {
+    const list = document.getElementById('chat-list');
+    const history = state.chatHistory || [];
+    if (!list || !history.length) return;
+    document.getElementById('chat-suggestions')?.remove();
+    list.insertAdjacentHTML('beforeend', ChatbotPage.message(history[history.length - 1], history.length - 1));
+    ChatbotPage.scroll();
+  },
+
+  /** Puts the last question at the top, so a long answer is read from its beginning. */
+  scroll: () => {
+    const box = document.getElementById('chat-messages');
+    const asked = box && [...box.querySelectorAll('[data-message="user"]')].pop();
+    if (asked) box.scrollTop = asked.offsetTop - 8;
+  },
+
+  /** The waiting line and the send / stop button follow _run. */
+  showBusy: () => {
+    const button = document.getElementById('btn-send-chat');
+    if (!button) return;
+    const busy = Boolean(ChatbotPage.running());
+    button.innerHTML = UI.icon(busy ? 'square' : 'send');
+    button.setAttribute('aria-label', busy ? 'Dừng trả lời' : 'Gửi câu hỏi');
+    document.getElementById('chat-wait')?.remove();
+    if (busy) {
+      document.getElementById('chat-list').insertAdjacentHTML('beforeend',
+        `<p id="chat-wait" class="nv-muted flex items-center gap-3"><span class="nv-in-money text-[20px]">${UI.icon('loader', 'nv-spin')}</span>Đang trả lời…</p>`);
+      ChatbotPage.scroll();
+    }
+  },
+
+  // ---- Asking ----
+  stop: () => {
+    if (!ChatbotPage.running()) return;
+    const { text } = ChatbotPage._run;
+    ChatbotPage._run = null; // the answer still on its way is dropped
+    ChatbotPage.showBusy();
+    state.chatHistory.push({ role: 'model', parts: [{ text: 'Đã dừng trả lời.' }], retry: text });
+    ChatbotPage.append();
+  },
+
+  ask: async (text) => {
+    if (!text || ChatbotPage.running()) return;
+    if (!state.chatHistory) state.chatHistory = [];
+
+    const history = state.chatHistory;
+    const run = { text, history };
+    ChatbotPage._run = run;
+    history.push({ role: 'user', parts: [{ text }] });
+    ChatbotPage.append();
+    ChatbotPage.showBusy();
+
+    const answer = await ChatbotPage.fetchAnswer(text, history);
+
+    // Stopped, or signed out meanwhile (sign-out starts a new history): the answer belongs to nobody.
+    const mine = ChatbotPage._run === run;
+    if (mine) {
+      ChatbotPage._run = null;
+      ChatbotPage.showBusy();
+    }
+    if (!mine || state.chatHistory !== history) return;
+    history.push(answer);
+    ChatbotPage.append();
+  },
+
+  /** Backend first, then Gemini if a client key was set, then an answer written in advance that says so. Never throws. */
+  fetchAnswer: async (text, history) => {
+    const reply = (value, extra = {}) => ({ role: 'model', parts: [{ text: value }], ...extra });
+    try {
+      if (window.api?.external?.chat) {
+        try {
+          const result = await window.api.external.chat(text);
+          if (result?.reply) {
+            return reply(result.reply, result.source === 'smart_assistant' ? { note: 'Câu trả lời theo mẫu có sẵn, không phải do AI viết.' } : {});
+          }
+        } catch (backendErr) {
+          console.warn('Backend AI chat unavailable, falling back:', backendErr?.message);
+        }
+      }
+
+      if (typeof CONFIG !== 'undefined' && CONFIG.GEMINI_API_KEY) {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${CONFIG.GEMINI_API_KEY}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: 'Bạn là trợ lý AI cao cấp của hệ sinh thái ngân hàng số NeoViet 360. Trả lời ngắn gọn, chuyên nghiệp, thông minh bằng tiếng Việt.' }] },
+            contents: history.map(({ role, parts }) => ({ role, parts }))
+          })
+        });
+        const data = window.api?.safeParseResponse
+          ? await window.api.safeParseResponse(res)
+          : await res.json();
+        const direct = !data?.error && data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (direct) return reply(direct);
+      }
+    } catch (error) {
+      console.warn('Chatbot error:', error?.message);
+    }
+    return reply(ChatbotPage.buildLocalFallbackReply(text), { note: 'Chưa kết nối được trợ lý AI. Đây là câu trả lời soạn sẵn.', retry: text });
   },
 
   bindEvents: () => {
+    const input = document.getElementById('chat-input');
+    const form = document.getElementById('chat-form');
+    const grow = () => {
+      input.style.setProperty('height', '48px', 'important');
+      input.style.setProperty('height', `${Math.min(132, Math.max(48, input.scrollHeight))}px`, 'important');
+    };
+
+    input.addEventListener('input', grow);
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return; // isComposing: a Vietnamese keyboard is still building the word
+      e.preventDefault();
+      if (!ChatbotPage.running()) form.requestSubmit();
+    });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (ChatbotPage.running()) {
+        ChatbotPage.stop();
+        return;
+      }
+      const text = input.value.trim();
+      if (text) {
+        input.value = '';
+        grow();
+        ChatbotPage.ask(text);
+      }
+      input.focus({ preventScroll: true });
+    });
+    document.getElementById('chat-messages').addEventListener('click', (e) => {
+      const button = e.target.closest('[data-ask], [data-retry]');
+      if (!button) return;
+      ChatbotPage.ask(button.dataset.ask || state.chatHistory[Number(button.dataset.retry)]?.retry);
+    });
+
+    if (!ChatbotPage._fitting) {
+      ChatbotPage._fitting = true; // once for the app; fit() does nothing on other pages
+      window.addEventListener('resize', ChatbotPage.fit);
+      window.visualViewport?.addEventListener('resize', ChatbotPage.fit);
+    }
+    ChatbotPage.bindVoice(input, grow);
+  },
+
+  bindVoice: (input, grow) => {
     const voiceBtn = document.getElementById('btn-voice-chat');
-    const chatInput = document.getElementById('chat-input');
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-    if (SpeechRecognition) {
-      const recognition = new SpeechRecognition();
-      recognition.lang = 'vi-VN';
-      recognition.interimResults = false;
-      recognition.maxAlternatives = 1;
-
-      let isListening = false;
-
-      voiceBtn.addEventListener('click', () => {
-        if (!isListening) {
-          recognition.start();
-        } else {
-          recognition.stop();
-        }
-      });
-
-      recognition.onstart = () => {
-        isListening = true;
-        voiceBtn.classList.add('bg-status-alert/20', 'text-status-alert', 'border-status-alert/50', 'animate-pulse');
-        voiceBtn.innerHTML = '<i data-lucide="mic-off" class="w-5 h-5"></i>';
-        lucide.createIcons();
-        chatInput.placeholder = 'Đang nghe...';
-      };
-
-      recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        chatInput.value = transcript;
-      };
-
-      recognition.onend = () => {
-        isListening = false;
-        voiceBtn.classList.remove('bg-status-alert/20', 'text-status-alert', 'border-status-alert/50', 'animate-pulse');
-        voiceBtn.innerHTML = '<i data-lucide="mic" class="w-5 h-5"></i>';
-        lucide.createIcons();
-        chatInput.placeholder = 'Hỏi AI về quản lý chi tiêu, đầu tư...';
-      };
-
-      recognition.onerror = (event) => {
-        console.error('Speech recognition error:', event.error);
-        recognition.stop();
-      };
-    } else if (voiceBtn) {
-      voiceBtn.style.display = 'none';
+    if (!SpeechRecognition) {
+      voiceBtn.hidden = true;
+      return;
     }
 
-    document.getElementById('chat-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const input = document.getElementById('chat-input');
-      const text = input.value.trim();
-      const btn = document.getElementById('btn-send-chat');
+    const recognition = new SpeechRecognition();
+    ChatbotPage._recognition = recognition;
+    recognition.lang = 'vi-VN';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
 
-      if (!text) return;
+    let isListening = false;
+    const show = (listening) => {
+      isListening = listening;
+      voiceBtn.setAttribute('aria-pressed', String(listening));
+      voiceBtn.setAttribute('aria-label', listening ? 'Dừng nghe' : 'Nói câu hỏi');
+      voiceBtn.classList.toggle('nv-bad', listening);
+      voiceBtn.innerHTML = UI.icon(listening ? 'mic-off' : 'mic');
+      input.placeholder = listening ? 'Đang nghe…' : ChatbotPage.HINT;
+    };
 
-      if (!state.chatHistory) state.chatHistory = [];
-
-      state.chatHistory.push({ role: 'user', parts: [{ text }] });
-      input.value = '';
-      ChatbotPage.renderHistory();
-
-      btn.innerHTML = `<i class="animate-spin w-5 h-5" data-lucide="loader"></i>`;
-      lucide.createIcons();
-      btn.disabled = true;
-
-      try {
-        let aiResponse = null;
-
-        // 1. Call backend /api/chat first (uses server-side Gemini key or smart Vietnamese coach)
-        if (window.api?.external?.chat) {
-          try {
-            const backendResult = await window.api.external.chat(text);
-            if (backendResult?.reply) {
-              aiResponse = backendResult.reply;
-            }
-          } catch (backendErr) {
-            console.warn('Backend AI chat unavailable, falling back:', backendErr?.message);
-          }
-        }
-
-        // 2. Optional direct Gemini fallback only if a client key was explicitly configured
-        if (!aiResponse && typeof CONFIG !== 'undefined' && CONFIG.GEMINI_API_KEY) {
-          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${CONFIG.GEMINI_API_KEY}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              system_instruction: { parts: [{ text: 'Bạn là trợ lý AI cao cấp của hệ sinh thái ngân hàng số NeoViet 360. Trả lời ngắn gọn, chuyên nghiệp, thông minh bằng tiếng Việt.' }] },
-              contents: state.chatHistory
-            })
-          });
-          const data = window.api?.safeParseResponse
-            ? await window.api.safeParseResponse(res)
-            : await res.json();
-          if (data && !data.error) {
-            aiResponse = data.candidates?.[0]?.content?.parts?.[0]?.text || null;
-          }
-        }
-
-        // 3. Always guarantee a helpful Vietnamese response offline/demo
-        if (!aiResponse) {
-          aiResponse = ChatbotPage.buildLocalFallbackReply(text);
-        }
-
-        state.chatHistory.push({ role: 'model', parts: [{ text: aiResponse }] });
-      } catch (error) {
-        console.error('Chatbot error:', error);
-        state.chatHistory.push({
-          role: 'model',
-          parts: [{ text: ChatbotPage.buildLocalFallbackReply(text) }]
-        });
-      } finally {
-        ChatbotPage.renderHistory();
-        btn.innerHTML = `<i data-lucide="send" class="w-5 h-5"></i>`;
-        lucide.createIcons();
-        btn.disabled = false;
-        input.focus();
-      }
+    voiceBtn.addEventListener('click', () => {
+      if (isListening) recognition.stop();
+      else recognition.start();
     });
+    recognition.onstart = () => show(true);
+    recognition.onend = () => show(false);
+    recognition.onresult = (event) => {
+      input.value = event.results[0][0].transcript;
+      grow();
+    };
+    recognition.onerror = (event) => {
+      if (event.error === 'aborted') return;
+      Toast.error(event.error === 'not-allowed' ? 'Trình duyệt chưa cho phép dùng micro.'
+        : event.error === 'no-speech' ? 'Chưa nghe thấy gì. Bạn thử nói lại nhé.' : 'Chưa nghe được. Bạn gõ câu hỏi giúp nhé.');
+      recognition.stop();
+    };
   }
 };
+
+window.ChatbotPage = ChatbotPage;
