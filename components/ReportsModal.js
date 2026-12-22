@@ -62,7 +62,7 @@ const ReportsModal = {
   },
 
   exportTaxReport: async function () {
-    const taxData = advancedAnalytics.generateTaxExport([...(state.transactions || [])]);
+    const taxData = advancedAnalytics.generateTaxExport(state.transactions || []);
     const filename = `NeoViet_TaxReport_${new Date().toISOString().slice(0, 10)}.csv`;
     advancedAnalytics.exportToCSV(taxData.headers, taxData.rows, filename);
     this.showSuccess('Báo cáo thuế đã được tải xuống.');

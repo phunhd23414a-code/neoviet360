@@ -1134,7 +1134,7 @@ const InsightsPage = {
         const [headers, ...body] = rows;
         P._download(P._csv(headers, body), `NeoViet360_BI_Report_${stamp}.csv`, 'text/csv;charset=utf-8');
       } else if (format === 'tax') {
-        const { headers, rows } = advancedAnalytics.generateTaxExport([...(state.transactions || [])]); // a copy: the export sorts its input
+        const { headers, rows } = advancedAnalytics.generateTaxExport(state.transactions || [])
         advancedAnalytics.exportToCSV(headers, rows, `NeoViet360_Report_${stamp}.csv`);
       }
       Toast.success('Đã tải báo cáo xuống');
