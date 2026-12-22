@@ -123,12 +123,12 @@ function acknowledged(body, rowsSent) {
  * acknowledgement; anything else fails the event for a retry with backoff. After a transport error or a
  * retryable status the rest of the lease is failed too, instead of hammering an unavailable service.
  */
-function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 25_000, onResult } = {}) {
+function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 8_000, budgetMs = 18_000, now = Date.now, onResult } = {}) {
   if (!apiUrl || !apiKey) throw new Error("AML link is not configured (AML_API_URL, AML_API_KEY)");
-  async function sendOne(e) {
+  async function sendOne(e, limitMs) {
     const idempotencyKey = uuidv5(`event:${e.idempotency_key}`);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), limitMs);
     let resp;
     try {
       resp = await fetchFn(`${apiUrl}/api/v1/transactions`, {
@@ -153,24 +153,31 @@ function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 25_000, o
     const retryable = RETRYABLE.has(resp.status) || (resp.status >= 300 && resp.status < 400);
     return { ok: false, retryable, error: new Error(`AML ${retryable ? "retryable" : "rejected"} HTTP ${resp.status}: ${text.slice(0, 300)}`) };
   }
+  // The whole call must fit in the serverless limit (30 s on Vercel): stop starting new requests once the
+  // budget is spent and give the rest back untried (deferred, no attempt spent).
   return async function deliver(events) {
+    const deadline = now() + budgetMs;
     const delivered = [];
     const failed = [];
+    const deferred = [];
     for (let i = 0; i < events.length; i += 1) {
+      const remaining = deadline - now();
+      if (remaining < 1_000) { deferred.push(...events.slice(i).map((e) => e.id)); break; }
       let out;
       try {
-        out = await sendOne(events[i]);
+        out = await sendOne(events[i], Math.min(timeoutMs, remaining));
       } catch (err) {
         out = { ok: false, retryable: true, error: err };
       }
       if (out.ok) { delivered.push(events[i].id); continue; }
       failed.push({ id: events[i].id, error: out.error });
       if (out.retryable) {
-        for (const rest of events.slice(i + 1)) failed.push({ id: rest.id, error: out.error });
+        // The service is unavailable: the events not tried yet keep their attempts.
+        deferred.push(...events.slice(i + 1).map((e) => e.id));
         break;
       }
     }
-    return { delivered, failed };
+    return { delivered, failed, deferred };
   };
 }
 

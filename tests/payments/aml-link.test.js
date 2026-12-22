@@ -118,7 +118,8 @@ test('a retryable failure fails the rest of the lease without calling again; a r
   const down = aml.makeAmlHandler({ apiUrl: 'https://a', apiKey: 'k', fetchFn: async () => { n += 1; return new Response('', { status: 503 }); } });
   const out = await down(events(3));
   assert.equal(n, 1);
-  assert.deepEqual(out.failed.map((f) => f.id), ['e0', 'e1', 'e2']);
+  assert.deepEqual(out.failed.map((f) => f.id), ['e0']);
+  assert.deepEqual(out.deferred, ['e1', 'e2']); // never tried: no attempt spent
   const replies = [422, 201];
   const mixed = aml.makeAmlHandler({ apiUrl: 'https://a', apiKey: 'k', fetchFn: async () => {
     const st = replies.shift();
@@ -150,4 +151,13 @@ test('simulated receipts never become AML events; real SePay receipts do', async
   assert.equal(inserted.length, 0);
   assert.equal(await aml.enqueueReceipt(db, { bankEvent: { ...base, provider: 'SEPAY' }, merchant }), true);
   assert.equal(inserted.length, 1);
+});
+
+test('the time budget stops new requests and defers the rest untried', async () => {
+  let t = 0;
+  const fetchFn = async () => { t += 10_000; return new Response(JSON.stringify({ batch_id: 'b', row_count: 1 }), { status: 201 }); };
+  const deliver = aml.makeAmlHandler({ apiUrl: 'https://a', apiKey: 'k', fetchFn, budgetMs: 18_000, now: () => t });
+  const out = await deliver(events(4));
+  assert.deepEqual(out.delivered, ['e0', 'e1']);
+  assert.deepEqual(out.deferred, ['e2', 'e3']);
 });

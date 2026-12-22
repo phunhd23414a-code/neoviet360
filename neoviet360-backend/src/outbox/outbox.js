@@ -109,6 +109,24 @@ async function markFailed(db, event, token, error, opts = {}) {
   return rows[0] || null;
 }
 
+/**
+ * Give leased events back without counting an attempt (they were never tried, e.g. the batch stopped after
+ * the service went down or the time budget ran out). They become due again after `delayMs`.
+ */
+async function markDeferred(db, ids, token, delayMs = 60_000) {
+  if (!ids.length) return 0;
+  const rows = await db.query(
+    `UPDATE outbox_events
+        SET status = 'pending', attempts = GREATEST(attempts - 1, 0),
+            next_attempt_at = now() + ($3::int * interval '1 millisecond'),
+            leased_until = NULL, lease_token = NULL
+      WHERE id = ANY($1::text[]) AND status = 'leased' AND lease_token = $2
+      RETURNING id`,
+    [ids, token, delayMs]
+  );
+  return rows.length;
+}
+
 /** Put a dead (or delivered, for a deliberate resend) event back in the queue. */
 async function replay(db, id) {
   const rows = await db.query(
@@ -124,8 +142,9 @@ async function replay(db, id) {
 
 /**
  * Deliver one leased batch per topic. `handlers[topic](events)` returns
- * `{ delivered: [id...], failed: [{ id, error }...] }`; an event it does not mention counts as failed, and a
- * handler that throws fails the whole batch. Returns per-topic counts.
+ * `{ delivered: [id...], failed: [{ id, error }...], deferred: [id...] }`: deferred events were not tried and
+ * go back without spending an attempt; an event it does not mention counts as failed, and a handler that
+ * throws fails the whole batch. Returns per-topic counts.
  */
 async function dispatch(db, handlers, opts = {}) {
   const summary = {};
@@ -133,7 +152,7 @@ async function dispatch(db, handlers, opts = {}) {
     assertTopic(topic);
     const batchSize = (opts.batchSizes && opts.batchSizes[topic]) || opts.batchSize;
     const { token, events } = await lease(db, topic, { ...opts, ...(batchSize ? { batchSize } : {}) });
-    const counts = { leased: events.length, delivered: 0, retried: 0, dead: 0 };
+    const counts = { leased: events.length, delivered: 0, retried: 0, dead: 0, deferred: 0 };
     summary[topic] = counts;
     if (!events.length) continue;
     let result;
@@ -143,10 +162,12 @@ async function dispatch(db, handlers, opts = {}) {
       result = { delivered: [], failed: events.map((e) => ({ id: e.id, error: err })) };
     }
     const delivered = new Set(result.delivered || []);
+    const deferred = new Set((result.deferred || []).filter((id) => !delivered.has(id)));
     const errors = new Map((result.failed || []).map((f) => [f.id, f.error]));
     counts.delivered = await markDelivered(db, events.filter((e) => delivered.has(e.id)).map((e) => e.id), token);
+    counts.deferred = await markDeferred(db, events.filter((e) => deferred.has(e.id)).map((e) => e.id), token, opts.deferMs);
     for (const e of events) {
-      if (delivered.has(e.id)) continue;
+      if (delivered.has(e.id) || deferred.has(e.id)) continue;
       const out = await markFailed(db, e, token, errors.get(e.id) || "not acknowledged by handler", opts);
       if (out && out.status === "dead") counts.dead += 1;
       else if (out) counts.retried += 1;
@@ -155,4 +176,4 @@ async function dispatch(db, handlers, opts = {}) {
   return summary;
 }
 
-module.exports = { TOPICS, DEFAULTS, fromPrisma, enqueue, backoffMs, lease, markDelivered, markFailed, replay, dispatch };
+module.exports = { TOPICS, DEFAULTS, fromPrisma, enqueue, backoffMs, lease, markDelivered, markFailed, markDeferred, replay, dispatch };

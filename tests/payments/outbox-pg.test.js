@@ -128,3 +128,14 @@ test('row-level security is on and the table shape is enforced', async () => {
   assert.equal((await db.query("SELECT relrowsecurity FROM pg_class WHERE relname = 'outbox_events'"))[0].relrowsecurity, true);
   await assert.rejects(db.query("INSERT INTO outbox_events (topic, aggregate_id, payload, idempotency_key, status) VALUES ('aml.transaction','a','{}','k','leased')"));
 });
+
+test('deferred events go back without spending an attempt, so they can never die untried', async () => {
+  await outbox.enqueue(db, ev('untried'));
+  const defer = async (events) => ({ deferred: events.map((e) => e.id) });
+  for (let i = 0; i < 20; i += 1) {
+    const out = await outbox.dispatch(db, { 'aml.transaction': defer }, { maxAttempts: 3, deferMs: 0 });
+    assert.equal(out['aml.transaction'].deferred, 1);
+  }
+  const [row] = await db.query('SELECT status, attempts FROM outbox_events');
+  assert.deepEqual([row.status, row.attempts], ['pending', 0]);
+});

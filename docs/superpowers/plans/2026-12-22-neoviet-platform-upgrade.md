@@ -130,4 +130,4 @@ OpenTelemetry: traceparent propagated NeoViet → AML / simulator / webhooks; JS
 - Each task gets its own PR on `phunhd23414a-code/neoviet360`.
 - Reviews: dot (codex fallback), at most 3 rounds.
 - Merge after CI is green.
-- After the merge: apply migrations to live Supabase (inferred from the earlier pre-approval for Supabase migrations; earlier NeoViet migrations were applied the same way). Vercel/Render env changes are stated to the user before they are made.
+- BEFORE the merge (Vercel deploys main at once; the posting transactions write to the new tables): apply migrations to live Supabase and check the backend role can write them (inferred from the earlier pre-approval for Supabase migrations; earlier NeoViet migrations were applied the same way). Vercel/Render env changes are stated to the user before they are made.

@@ -15,17 +15,18 @@ function buildHandlers(env = process.env, { fetchFn } = {}) {
   return handlers;
 }
 
-async function runDispatch({ prisma, env = process.env, fetchFn, rounds = 3 } = {}) {
+async function runDispatch({ prisma, env = process.env, fetchFn, rounds = 3, budgetMs = 20_000, now = Date.now } = {}) {
+  const deadline = now() + budgetMs; // stays well inside the 30 s Vercel function limit
   const db = outbox.fromPrisma(prisma);
   const handlers = buildHandlers(env, { fetchFn });
   const totals = {};
   // A few rounds per call drain a backlog without exceeding the serverless time limit.
-  for (let i = 0; i < rounds; i += 1) {
+  for (let i = 0; i < rounds && deadline - now() > 2_000; i += 1) {
     // AML: one request per event and 60 requests/minute per key on the AML side, so keep its lease small.
     const summary = await outbox.dispatch(db, handlers, { batchSizes: { [aml.TOPIC]: 15 } });
     let leased = 0;
     for (const [topic, c] of Object.entries(summary)) {
-      const t = (totals[topic] ||= { leased: 0, delivered: 0, retried: 0, dead: 0 });
+      const t = (totals[topic] ||= { leased: 0, delivered: 0, retried: 0, dead: 0, deferred: 0 });
       for (const k of Object.keys(t)) t[k] += c[k];
       leased += c.leased;
     }
