@@ -117,6 +117,11 @@ describe("Shared Idempotency Module — 422 on body mismatch", () => {
     prisma.idempotencyKey = idempDelegate;
     prisma.$transaction = async (fn) => {
       const tx = {
+        // Outbox inserts (AML events) are raw SQL; record them like a database would.
+        $queryRawUnsafe: async (sql, ...params) => {
+          (globalThis.__outboxInserts ||= []).push({ sql, params });
+          return [{ id: `ob-${globalThis.__outboxInserts.length}` }];
+        },
         account: {
           findUnique: async ({ where }) => (accounts.get(where.id) ? { ...accounts.get(where.id) } : null),
           findFirst: async ({ where }) => {
