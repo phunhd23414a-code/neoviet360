@@ -100,11 +100,18 @@ describe("OTLP export", () => {
           init.signal.addEventListener("abort", () => (aborted = true));
         })
     });
-    const started = Date.now();
-    assert.equal(await exporter.export(span), false);
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < 500, `took ${elapsed}ms`);
-    assert.equal(aborted, true);
-    await exporter.flush();
+    // The exporter unrefs its timeout timer on purpose (it must never keep a serverless process alive), and
+    // the never-settling fetch holds nothing either, so keep the event loop alive while this test waits.
+    const keepAlive = setInterval(() => {}, 1000);
+    try {
+      const started = Date.now();
+      assert.equal(await exporter.export(span), false);
+      const elapsed = Date.now() - started;
+      assert.ok(elapsed < 500, `took ${elapsed}ms`);
+      assert.equal(aborted, true);
+      await exporter.flush();
+    } finally {
+      clearInterval(keepAlive);
+    }
   });
 });
