@@ -2,6 +2,7 @@ const express = require("express");
 const authGuard = require("../middleware/authGuard");
 const { requireApiKey } = require("../middleware/apiKeyAuth");
 const ctrl = require("../controllers/paymentsV1.controller");
+const outboundWebhooks = require("../controllers/merchantWebhooks.controller");
 
 const router = express.Router();
 
@@ -27,6 +28,10 @@ router.get("/merchants/me", authGuard, ctrl.getMyMerchant);
 router.post("/merchants", authGuard, ctrl.upsertMyMerchant);
 router.put("/merchants/me", authGuard, ctrl.upsertMyMerchant);
 router.post("/merchants/me/webhook-secret/rotate", authGuard, ctrl.rotateMyWebhookSecret);
+router.put("/merchants/me/outbound-webhook", authGuard, outboundWebhooks.setOutboundWebhook);
+router.delete("/merchants/me/outbound-webhook", authGuard, outboundWebhooks.deleteOutboundWebhook);
+router.get("/merchants/me/outbound-webhook/deliveries", authGuard, outboundWebhooks.listDeliveries);
+router.post("/merchants/me/outbound-webhook/deliveries/:id/replay", authGuard, outboundWebhooks.replayDelivery);
 
 router.get("/merchants/me/api-keys", authGuard, ctrl.listMyApiKeys);
 router.post("/merchants/me/api-keys", authGuard, ctrl.createMyApiKey);

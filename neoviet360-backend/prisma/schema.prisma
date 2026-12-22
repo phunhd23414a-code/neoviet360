@@ -493,6 +493,9 @@ model Merchant {
   accountName            String          @map("account_name")
   webhookSecretHash      String?         @map("webhook_secret_hash")
   webhookSecretEncrypted String?         @map("webhook_secret_encrypted")
+  outboundWebhookUrl             String?   @map("outbound_webhook_url")
+  outboundWebhookSecretEncrypted String?   @map("outbound_webhook_secret_encrypted")
+  outboundWebhookUpdatedAt       DateTime? @map("outbound_webhook_updated_at")
   createdAt              DateTime        @default(now()) @map("created_at")
   updatedAt              DateTime        @updatedAt @map("updated_at")
 
