@@ -432,3 +432,77 @@ func TestPANlessOnlyForReverse(t *testing.T) {
 		assertNoPAN(t, name, string(raw), testPAN)
 	}
 }
+
+// TestStrictBodyTrailingData: a body is exactly one JSON object followed by
+// at most a little whitespace. Anything else after it (garbage, a second
+// object, whitespace that runs past MaxBodyBytes) and oversize bodies are
+// refused before the issuer is called, so no hold is placed or released.
+func TestStrictBodyTrailingData(t *testing.T) {
+	srv, _, iss := newServer(t)
+	_, raw := post(t, srv, "/authorize", body(testPAN, 400_000, "61", "TRL1"))
+	var out TxnResponse
+	_ = json.Unmarshal(raw, &out)
+	if out.ResponseCode != "00" {
+		t.Fatalf("auth %+v", out)
+	}
+	_, heldBefore, _ := iss.CardSnapshot(testPAN)
+	if heldBefore != 400_000 {
+		t.Fatalf("held %d after auth", heldBefore)
+	}
+
+	bigWS := strings.Repeat(" ", MaxBodyBytes+1024)
+	auth := body(testPAN, 250_000, "62", "TRL2")
+	rev := body(testPAN, 400_000, "61", "TRL1")
+	cases := []struct {
+		name, suffix string
+		want         int
+	}{
+		{"garbage", "garbage", http.StatusBadRequest},
+		{"garbage after newline", "\n}", http.StatusBadRequest},
+		{"second object", `{"pan":"` + testPAN + `"}`, http.StatusBadRequest},
+		{"second object after ws", "\n\t {}", http.StatusBadRequest},
+		{"array", "[]", http.StatusBadRequest},
+		{"huge whitespace then garbage", bigWS + "x", http.StatusRequestEntityTooLarge},
+		{"huge whitespace then object", bigWS + "{}", http.StatusRequestEntityTooLarge},
+		{"huge whitespace only", bigWS, http.StatusRequestEntityTooLarge},
+	}
+	for _, path := range []string{"/authorize", "/reverse", "/status"} {
+		base := auth
+		switch path {
+		case "/reverse":
+			base = rev
+		case "/status":
+			base = `{"rrn":"TRL1","stan":"61"}`
+		}
+		for _, c := range cases {
+			code, raw := post(t, srv, path, base+c.suffix)
+			if code != c.want {
+				t.Fatalf("%s %s: status %d want %d: %s", path, c.name, code, c.want, raw)
+			}
+			if _, held, _ := iss.CardSnapshot(testPAN); held != heldBefore {
+				t.Fatalf("%s %s: held %d, want %d unchanged", path, c.name, held, heldBefore)
+			}
+		}
+		// Oversize body inside the object itself.
+		pad := strings.Replace(base, `"rrn":`, `"rrn_pad":"`+strings.Repeat("a", MaxBodyBytes)+`","rrn":`, 1)
+		if code, raw := post(t, srv, path, pad); code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("%s oversize object: status %d: %s", path, code, raw)
+		}
+	}
+	if st, _ := status(t, srv, "TRL2", "62"); st.State != "unknown" || st.Detail != "" {
+		t.Fatalf("refused authorize left state %+v", st)
+	}
+	if st, _ := status(t, srv, "TRL1", "61"); st.State != issuer.StateHeld {
+		t.Fatalf("refused reversals changed state %+v", st)
+	}
+
+	// A little trailing whitespace is still fine, and the reversal then works.
+	code, raw := post(t, srv, "/reverse", rev+" \r\n\t ")
+	_ = json.Unmarshal(raw, &out)
+	if code != http.StatusOK || out.ResponseCode != "00" {
+		t.Fatalf("clean reversal with trailing ws: %d %s", code, raw)
+	}
+	if _, held, _ := iss.CardSnapshot(testPAN); held != 0 {
+		t.Fatalf("held %d after clean reversal", held)
+	}
+}

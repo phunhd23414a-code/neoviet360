@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -93,19 +94,30 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, errorBody{"request body too large"})
-			return false
-		}
-		writeJSON(w, http.StatusBadRequest, errorBody{"invalid JSON body"})
+		writeBodyError(w, err, "invalid JSON body")
 		return false
 	}
-	if dec.More() {
-		writeJSON(w, http.StatusBadRequest, errorBody{"invalid JSON body: trailing data"})
+	// The body must end right after the object: a second Decode has to hit a
+	// clean io.EOF. dec.More() is not enough, because it reports false on any
+	// read error (including the size limit) and on some invalid trailing bytes,
+	// so a body with garbage or more than MaxBodyBytes of trailing whitespace
+	// would otherwise reach the issuer.
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		writeBodyError(w, err, "invalid JSON body: trailing data")
 		return false
 	}
 	return true
+}
+
+// writeBodyError answers 413 when the body hit MaxBodyBytes, else 400.
+func writeBodyError(w http.ResponseWriter, err error, msg string) {
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errorBody{"request body too large"})
+		return
+	}
+	writeJSON(w, http.StatusBadRequest, errorBody{msg})
 }
 
 // StatusRequest is the JSON body of POST /status. There is no PAN.
