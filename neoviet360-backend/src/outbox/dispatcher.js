@@ -9,6 +9,38 @@ const outbox = require("./outbox");
 const aml = require("./aml");
 const webhooks = require("./webhooks");
 
+// Card authorization recovery runs inside each dispatch (the scheduled path; the
+// /api/internal/cards/recover route is the manual one). It gets its own bounded share
+// of the dispatch budget and a small row limit; outbox delivery always runs after it,
+// whatever it does.
+const CARD_RECOVERY_DEFAULTS = Object.freeze({ limit: 10, maxShareMs: 8_000, shareRatio: 0.4 });
+
+/** The recovery function for this environment, or null when ISO8583_SIM_URL is not configured. */
+function buildCardRecovery(prisma, env = process.env) {
+  const { resolveIssuerConfig, createIssuerClient } = require("../cards/issuerClient");
+  const cfg = resolveIssuerConfig(env);
+  if (!cfg.enabled) return null;
+  const { createCardAuthService, prismaDbAdapter } = require("../cards/cardAuth.service");
+  const { getPrismaTransactionOptions } = require("../utils/prismaTx");
+  const service = createCardAuthService({
+    db: prismaDbAdapter(prisma, getPrismaTransactionOptions()),
+    issuer: createIssuerClient({ config: cfg })
+  });
+  return (opts) => service.recoverCardAuthorizations(opts);
+}
+
+async function runCardRecovery(recover, budgetMs) {
+  if (!recover) return { ran: false, reason: "ISO8583_SIM_URL is not configured" };
+  try {
+    const summary = await recover({ limit: CARD_RECOVERY_DEFAULTS.limit, budgetMs });
+    return { ran: true, ...summary };
+  } catch (err) {
+    // Isolated: a failing recovery never stops outbox delivery.
+    console.error("[outbox] card recovery failed", JSON.stringify({ code: err && (err.statusCode || err.code || err.name) }));
+    return { ran: false, reason: "error" };
+  }
+}
+
 /**
  * `deadline(topic)`, when given, is the time (ms) by which that topic's handler must have finished starting
  * requests; the dispatcher moves it per batch to give every topic its fair share of the run.
@@ -115,10 +147,20 @@ function outcomeReserveMs(slowestStatementMs, shareMs) {
  * and per run (a run counter in the database), so a slow integration can never starve another one.
  */
 async function runDispatch({
-  prisma, env = process.env, fetchFn, rounds = 3, budgetMs = 20_000, now = Date.now, expiryLimit = 100, makeHandlers,
+  prisma, env = process.env, fetchFn, rounds = 3, budgetMs = 20_000, now = Date.now, expiryLimit = 100, makeHandlers, cardRecovery,
 } = {}) {
   const startedAt = now();
   const deadline = startedAt + budgetMs; // stays well inside the 30 s Vercel function limit
+  // Card authorization recovery first, with its own bounded share of the budget; isolated so a failure never
+  // stops the expiry sweep or the outbox deliveries.
+  let recover = null;
+  try {
+    recover = cardRecovery !== undefined ? cardRecovery : buildCardRecovery(prisma, env);
+  } catch (err) {
+    recover = () => Promise.reject(err); // reported as a recovery error, deliveries still run
+  }
+  const recoveryBudget = Math.min(CARD_RECOVERY_DEFAULTS.maxShareMs, Math.floor(budgetMs * CARD_RECOVERY_DEFAULTS.shareRatio));
+  const cardRecoveryResult = await runCardRecovery(recover, recoveryBudget);
   const hardStop = deadline - 1_000;
   const rawDb = outbox.fromPrisma(prisma);
   let slowestStatementMs = 0;
@@ -178,7 +220,7 @@ async function runDispatch({
     }
     if (!leased) break;
   }
-  return { topics, totals, expiry };
+  return { topics, totals, expiry, card_recovery: cardRecoveryResult };
 }
 
 /** Bearer secret check (OUTBOX_DISPATCH_SECRET, or Vercel's CRON_SECRET); fails closed when unset. */
@@ -191,4 +233,4 @@ function authorize(header, env = process.env) {
   return crypto.timingSafeEqual(a, b) && given.length > 0 ? { ok: true } : { ok: false, status: 401, error: "Unauthorized." };
 }
 
-module.exports = { BATCH_SIZES, buildHandlers, loadMerchantEndpoints, outcomeReserveMs, nextRunNumber, sweepTxOptions, sweepExpiredIntents, runDispatch, authorize };
+module.exports = { BATCH_SIZES, CARD_RECOVERY_DEFAULTS, buildHandlers, buildCardRecovery, loadMerchantEndpoints, outcomeReserveMs, nextRunNumber, sweepTxOptions, sweepExpiredIntents, runDispatch, authorize };

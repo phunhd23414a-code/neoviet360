@@ -214,7 +214,7 @@ describe("error handler logs and responses are redacted", () => {
       await tick();
     });
     assert.equal(res.status, 400);
-    assert.deepEqual(JSON.parse(res.raw), { message: "Malformed JSON request body" });
+    assert.deepEqual(JSON.parse(res.raw), { message: "Malformed JSON request body", code: "INVALID_REQUEST_BODY" });
     const errorLines = lines.map((l) => JSON.parse(l)).filter((l) => l.type === "error");
     assert.equal(errorLines.length, 1);
     assert.equal(errorLines[0].msg, "Malformed JSON request body");

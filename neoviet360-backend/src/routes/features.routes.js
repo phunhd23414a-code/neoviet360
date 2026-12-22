@@ -1,6 +1,13 @@
 const express = require("express");
 const authGuard = require("../middleware/authGuard");
 const f = require("../controllers/features.controller");
+const cardAuth = require("../controllers/cardAuth.controller");
+const { createDeadlineAuthGuard } = require("../middleware/authGuard");
+const { authLookupBudgetMs } = require("../cards/cardAuth.service");
+
+// Card authorization has a hard request deadline (counted from req.startedAt): its auth
+// lookup is bounded by the time left and fails fast with 503 instead of eating it.
+const cardAuthGuard = createDeadlineAuthGuard({ budgetMs: (req, now) => authLookupBudgetMs(req.startedAt, now) });
 
 const router = express.Router();
 
@@ -19,6 +26,7 @@ router.post("/loans", authGuard, f.createLoan);
 router.get("/cards", authGuard, f.getCards);
 router.post("/cards", authGuard, f.createCard);
 router.put("/cards/:id/freeze", authGuard, f.toggleCardFreeze);
+router.post("/cards/:id/authorize", cardAuthGuard, cardAuth.authorizeCardPayment);
 
 router.get("/bills", authGuard, f.getBills);
 router.post("/bills", authGuard, f.createBill);
