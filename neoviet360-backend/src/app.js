@@ -98,6 +98,7 @@ app.get("/", (req, res) => {
       "/api/savings",
       "/api/loans",
       "/api/cards",
+      "/api/cards/:id/authorize",
       "/api/bills",
       "/api/split-bills",
       "/api/rewards",

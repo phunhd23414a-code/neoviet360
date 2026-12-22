@@ -228,6 +228,60 @@ delayed authorization can land; on `reversed`/`declined`, close the row.
    after a lost response is safe — but after deciding to reverse, never resend the
    authorization.
 
+## NeoViet360 side (card payments)
+
+`POST /api/cards/:id/authorize` in the Express backend (auth required,
+`Idempotency-Key` header required) pays from a user's card through this simulator.
+
+```json
+{"pan":"4111111111111111","expiry":"2912","amount_vnd":150000,"description":"Coffee"}
+```
+
+Code: `neoviet360-backend/src/cards/issuerClient.js` (HTTP client),
+`neoviet360-backend/src/cards/cardAuth.service.js` (flow),
+`neoviet360-backend/src/controllers/cardAuth.controller.js` (route). Table
+`card_authorizations` (migration `20261222020000_card_authorizations`, raw SQL, RLS on
+with no policies, revoked from `anon`/`authenticated`).
+
+Flow:
+
+1. Validate the body (Luhn, `YYMM`, integer VND), check the card belongs to the user
+   (404 otherwise), is not frozen (403), that the PAN's last 4 match the stored
+   `last4` (422), and pre-check local balance / card limit (402, no network call).
+2. Write a `PENDING` row with a fresh RRN (12 chars `[0-9A-Z]`, `UNIQUE`) and STAN
+   (6 digits) **before** calling the network.
+3. `POST /authorize` with a 5 s timeout; `91` is retried once with the same RRN/STAN.
+4. `00` → one DB transaction: conditional debit `balance >= amount` on the card's
+   account, card `spent` update, a `Transaction` row (`PAYMENT`, category
+   `CARD_PAYMENT`), row → `APPROVED`; HTTP 201. If that commit fails (balance drained
+   meanwhile, card limit, DB error) the authorization is **reversed** and nothing is
+   debited (402, or 500 for a DB error).
+5. Any other code → `DECLINED`, HTTP 402 with a user-safe message per code.
+6. Timeout / network error / 5xx → `POST /reverse` (same PAN, amount, RRN, STAN),
+   retried up to 3 times with linear backoff until `00` or `25` → `REVERSED`, else
+   `REVERSAL_PENDING`; HTTP 504 either way. A 4xx from the gateway (input refused,
+   nothing held) → `ERROR`, HTTP 502.
+7. Same `Idempotency-Key` + same body replays the stored status and body
+   (`Idempotency-Replayed: true`); different body → 422; still in flight → 409.
+
+The PAN is only in the request body and the call to the simulator: logs carry
+`first6******last4`, the DB stores `pan_last4` only, responses never echo it, and the
+idempotency hash covers the masked PAN, not the full one. The test suite
+(`tests/cards/card-auth.test.js`, fake simulator + PGlite with the real migrations)
+scans every DB table, every log line and every response for the test PANs.
+
+Environment: `ISO8583_SIM_URL` (unset → endpoint answers 503 `card network
+unavailable`; must be `https` when `NODE_ENV=production`), optional
+`ISO8583_TIMEOUT_MS` (5000), `ISO8583_REVERSAL_ATTEMPTS` (3),
+`ISO8583_REVERSAL_BACKOFF_MS` (250), `ISO8583_AUTH_RETRIES_ON_91` (1),
+`ISO8583_TERMINAL_ID` (`NV000001`), `ISO8583_MERCHANT_ID` (`NEOVIET360`).
+
+Known gaps: reversals that stay `REVERSAL_PENDING` after the in-request retries are
+not retried later (a reversal needs the PAN, which NeoViet does not keep), so they
+need manual reconciliation; worst-case request time is about timeout × (1 + 3) plus
+backoff (~21 s with defaults); a crash between the approval and the local commit
+leaves a `PENDING` row whose simulator hold is never released (no sweeper yet).
+
 ## Running
 
 ```bash
