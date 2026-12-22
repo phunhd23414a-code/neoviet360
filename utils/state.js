@@ -1,3 +1,10 @@
+// API trả về enum viết hoa và số dư Decimal dạng chuỗi; UI dùng type viết thường và số dư là số.
+const ACCOUNT_COLORS = { checking: '#1a56db', savings: '#047857', wallet: '#e02424' };
+const normalizeAccount = (row) => {
+  const type = String(row.type || 'checking').toLowerCase();
+  return { ...row, type, balance: Number(row.balance) || 0, color: row.color || ACCOUNT_COLORS[type] || '#374151' };
+};
+
 // Nơi lưu trữ data in-memory của toàn bộ app
 const state = {
   user: null, // Thông tin user đang login
@@ -14,12 +21,58 @@ const state = {
   isLoading: false,
   theme: 'light',
 
-  // Hàm khởi tạo dữ liệu từ các file JSON mock
+  // Phiên live (đăng nhập bằng DB thật): tài khoản phải lấy từ backend, không dùng file demo
+  isLiveSession() {
+    return Boolean(
+      typeof api !== 'undefined' && api.token && window.auth?.getConnectionMode?.() === 'live'
+    );
+  },
+
+  // Tải lại tài khoản thật từ backend. Trả về false (giữ nguyên dữ liệu cũ) nếu không tải được.
+  async refreshAccounts() {
+    try {
+      const rows = await api.accounts.list();
+      if (!Array.isArray(rows)) return false;
+      this.accounts = rows.map(normalizeAccount);
+      return true;
+    } catch (error) {
+      console.error('Lỗi khi tải tài khoản từ máy chủ:', error);
+      return false;
+    }
+  },
+
+  // Bảo đảm có danh sách tài khoản: phiên live luôn lấy số dư mới nhất, phiên demo dùng file demo.
+  async ensureAccounts() {
+    if (this.isLiveSession()) {
+      await this.refreshAccounts();
+    } else if (!this.accounts.length) {
+      this.accounts = (await api.fetchJSON('./data/accounts.json')) || [];
+    }
+    return this.accounts;
+  },
+
+  // Xóa dữ liệu của người dùng khỏi bộ nhớ và localStorage (đăng xuất)
+  reset() {
+    this.user = null;
+    this.accounts = [];
+    this.transactions = [];
+    this.notifications = [];
+    this.budgets = {};
+    this.chatHistory = [];
+    try {
+      localStorage.removeItem('neoviet_state');
+    } catch (error) {
+      console.error('Lỗi khi xóa state:', error);
+    }
+  },
+
+  // Hàm khởi tạo dữ liệu: file JSON demo, riêng tài khoản của phiên live lấy từ backend
   async initData() {
     try {
+      const live = this.isLiveSession();
       const [transactions, accounts, budgets] = await Promise.all([
         api.fetchJSON('./data/transactions.json'),
-        api.fetchJSON('./data/accounts.json'),
+        live ? null : api.fetchJSON('./data/accounts.json'),
         api.fetchJSON('./data/budgets.json')
       ]);
 
@@ -31,6 +84,12 @@ const state = {
       
       // Load thêm data từ localStorage nếu có để ghi đè/cập nhật
       this.load();
+
+      if (live) {
+        // Không bao giờ hiển thị số dư demo (file hoặc localStorage) cho phiên live
+        this.accounts = [];
+        await this.refreshAccounts();
+      }
 
       // Sau khi load xong data, render lại Header để cập nhật thông báo
       if (window.Header && typeof window.Header.renderNotifications === 'function') {

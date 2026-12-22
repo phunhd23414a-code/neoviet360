@@ -293,8 +293,16 @@ const auth = {
       window.api.user = null;
     }
     if (window.state) {
+      // Dữ liệu của người dùng cũ không được còn lại cho người đăng nhập sau trên cùng trình duyệt
+      window.state.reset?.();
       window.state.user = null;
       window.state.currentPage = 'login';
+    }
+    window.CollectPage?.reset?.();
+    if (typeof AiCopilotPanel !== 'undefined') {
+      AiCopilotPanel._history = [];
+      AiCopilotPanel._entries = [];
+      AiCopilotPanel._pendingAlert = null;
     }
     if (window.router) {
       window.router.navigate('login');

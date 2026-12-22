@@ -325,7 +325,9 @@ const LoginPage = {
               established = true;
             }
           } catch (regErr) {
-            if (regErr?.status === 409) {
+            // Chỉ mở phiên demo khi máy chủ/DB không phản hồi; lỗi 4xx (email trùng, dữ liệu sai,
+            // quá nhiều lần thử) phải hiện cho người dùng.
+            if (!(regErr?.isNetworkError || regErr?.isTimeout || regErr?.status >= 500)) {
               throw regErr;
             }
             console.warn('Backend register fallback to local demo profile:', regErr?.message);

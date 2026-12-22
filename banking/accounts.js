@@ -1,10 +1,20 @@
 // neoviet360/banking/accounts.js
 const AccountsPage = {
   render: async (container) => {
-    if (state.accounts.length === 0) {
-      state.accounts = await api.fetchJSON('./data/accounts.json') || [];
-    }
+    const page = state.currentPage;
+    await state.ensureAccounts();
+    if (state.currentPage !== page) return; // đã chuyển trang (hoặc hết phiên) trong lúc chờ
     const mainAcc = state.accounts.find(a => a.isDefault) || state.accounts[0];
+    if (!mainAcc) {
+      container.innerHTML = `
+        <div class="max-w-4xl mx-auto w-full pt-4">
+          ${BackButton.render()}
+          <p role="alert" class="p-10 text-center text-ai-muted">Chưa tải được tài khoản nào. Vui lòng thử lại sau.</p>
+        </div>
+      `;
+      lucide.createIcons();
+      return;
+    }
 
     container.innerHTML = `
       <div class="max-w-4xl mx-auto w-full pt-4 animate__animated animate__fadeIn">

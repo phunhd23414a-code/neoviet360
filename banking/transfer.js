@@ -1,17 +1,19 @@
 // neoviet360/banking/transfer.js
 const TransferPage = {
+  _esc: (val) =>
+    String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;'),
+
   render: async (container) => {
-    // Load accounts from backend
-    if (state.accounts.length === 0) {
-      try {
-        state.accounts = await api.accounts.list();
-      } catch (e) {
-        console.error('Failed to load accounts:', e);
-        state.accounts = [];
-      }
-    }
+    const page = state.currentPage;
+    await state.ensureAccounts();
+    if (state.currentPage !== page) return; // đã chuyển trang (hoặc hết phiên) trong lúc chờ
     const accounts = state.accounts.filter(a => a.currency === 'VND');
-    const accOptions = accounts.map(a => `<option value="${a.id}">${a.name} - ${formatUtils.currency(a.balance, a.currency)}</option>`).join('');
+    const accOptions = accounts.map(a => `<option value="${TransferPage._esc(a.id)}">${TransferPage._esc(a.name)} - ${formatUtils.currency(a.balance, a.currency)}</option>`).join('');
     const currentUser = window.auth?.getUser?.() || null;
     const isOAuthWithoutPassword = Boolean(
       currentUser &&
@@ -86,7 +88,7 @@ const TransferPage = {
             </div>
             <div>
               <label class="block text-[12px] font-mono text-ai-muted mb-2 uppercase tracking-widest">Nội dung chuyển khoản</label>
-              <input type="text" id="tf-note" value="${window.auth?.getUser()?.fullName || 'Khach hang'} chuyen tien" required
+              <input type="text" id="tf-note" value="${TransferPage._esc(window.auth?.getUser()?.fullName || 'Khach hang')} chuyen tien" required
                      class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-status-highlight/50 transition-colors">
             </div>
             <button type="submit" class="w-full bg-status-highlight/20 hover:bg-status-highlight/30 text-status-highlight border border-status-highlight/50 py-4 rounded-xl font-bold tracking-wide transition-all mt-4">
@@ -154,6 +156,7 @@ const TransferPage = {
 
     let transferData = {};
     let transferIdempotencyKey = null;
+    let transferFingerprint = null;
 
     document.getElementById('transfer-form').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -162,7 +165,11 @@ const TransferPage = {
       const amount = parseFloat(document.getElementById('tf-amount').value);
       
       const sourceAcc = accounts.find(a => a.id === sourceId);
-      if (sourceAcc && sourceAcc.balance < amount) {
+      if (!sourceAcc) {
+        if (window.Toast) Toast.error('Chưa tải được tài khoản nguồn. Vui lòng tải lại trang và thử lại.');
+        return;
+      }
+      if (sourceAcc.balance < amount) {
         Modal.open(`
           <div class="p-6 text-center border-b border-white/5 relative">
             <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">
@@ -196,10 +203,16 @@ const TransferPage = {
         amount: amount,
         note: document.getElementById('tf-note').value.trim()
       };
-      transferIdempotencyKey =
-        typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `tf-${Date.now()}`;
+      // Sửa lại rồi gửi đúng giao dịch cũ (ví dụ sau khi quá thời gian chờ) phải dùng lại khóa cũ,
+      // nếu không máy chủ sẽ chuyển tiền hai lần. Chỉ giao dịch có nội dung khác mới có khóa mới.
+      const fingerprint = JSON.stringify([sourceId, targetStr, amount, transferData.note]);
+      if (fingerprint !== transferFingerprint) {
+        transferFingerprint = fingerprint;
+        transferIdempotencyKey =
+          typeof crypto !== 'undefined' && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `tf-${Date.now()}`;
+      }
 
       document.getElementById('conf-target').textContent = transferData.targetStr;
       document.getElementById('conf-target-name').textContent = transferData.merchantName;
@@ -223,6 +236,7 @@ const TransferPage = {
       const passwordInput = document.getElementById('tf-confirm-password');
       const errorMsg = document.getElementById('confirm-password-error');
       const btnConfirm = document.getElementById('btn-submit-confirm');
+      const btnBack = document.getElementById('btn-back-confirm');
       const password = passwordInput ? passwordInput.value : '';
 
       if (requiresPasswordConfirm && !password) {
@@ -236,6 +250,7 @@ const TransferPage = {
       errorMsg?.classList.add('hidden');
 
       btnConfirm.disabled = true;
+      btnBack.disabled = true;
       btnConfirm.innerHTML = `<i class="animate-spin w-4 h-4" data-lucide="loader"></i> ĐANG XÁC THỰC & CHUYỂN TIỀN...`;
       lucide.createIcons();
 
@@ -250,7 +265,7 @@ const TransferPage = {
         if (transferIdempotencyKey) headers['Idempotency-Key'] = transferIdempotencyKey;
         if (stepUpToken) headers['X-Step-Up-Token'] = stepUpToken;
 
-        await api.transfer.execute(
+        const result = await api.transfer.execute(
           {
             fromAccountId: transferData.sourceId,
             toAccountNumber: transferData.targetStr,
@@ -261,14 +276,26 @@ const TransferPage = {
           { headers }
         );
 
+        if (!result) {
+          // HTTP 401: api-adapter đã đăng xuất và trả về null. Tuyệt đối không báo thành công.
+          if (!auth.isLoggedIn()) {
+            if (window.Toast) Toast.error('Phiên đăng nhập đã hết hạn. Giao dịch chưa được thực hiện.');
+            return;
+          }
+          throw new Error('Máy chủ không xác nhận giao dịch. Vui lòng thử lại.');
+        }
+
         btnConfirm.innerHTML = `<i data-lucide="check-circle" class="w-5 h-5"></i> GIAO DỊCH THÀNH CÔNG`;
         btnConfirm.classList.replace('bg-status-highlight', 'bg-status-success');
         lucide.createIcons();
 
+        // Số dư trên trang chủ phải là số dư sau giao dịch
+        if (state.isLiveSession()) await state.refreshAccounts();
         await mockDelay(1200);
         router.navigate('dashboard');
       } catch (error) {
         btnConfirm.disabled = false;
+        btnBack.disabled = false;
         btnConfirm.innerHTML = `Xác nhận & Chuyển tiền`;
         lucide.createIcons();
 
@@ -288,7 +315,7 @@ const TransferPage = {
               <i data-lucide="alert-circle" class="w-8 h-8 text-status-error"></i>
             </div>
             <h3 class="text-white text-lg font-bold mb-1">Giao dịch thất bại</h3>
-            <p class="text-[14px] text-ai-muted">${error.message || 'Không thể thực hiện chuyển tiền. Vui lòng thử lại.'}</p>
+            <p class="text-[14px] text-ai-muted">${TransferPage._esc(error.message || 'Không thể thực hiện chuyển tiền. Vui lòng thử lại.')}</p>
           </div>
           <div class="p-6 bg-white/5">
             <button onclick="Modal.close()" class="w-full bg-white/10 hover:bg-white/20 text-white py-3 rounded-xl font-bold transition-all">
