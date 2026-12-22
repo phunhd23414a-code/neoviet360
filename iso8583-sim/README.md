@@ -245,42 +245,81 @@ with no policies, revoked from `anon`/`authenticated`).
 
 Flow:
 
-1. Validate the body (Luhn, `YYMM`, integer VND), check the card belongs to the user
-   (404 otherwise), is not frozen (403), that the PAN's last 4 match the stored
-   `last4` (422), and pre-check local balance / card limit (402, no network call).
+1. Validate the `Idempotency-Key` (a UUID, or 16–64 chars of `[A-Za-z0-9_-]` with no
+   run of 12+ digits; 400 otherwise, before any query — only a SHA-256 of the key is
+   stored) and the body (Luhn, `YYMM`, integer VND). Check the card belongs to the
+   user (404 otherwise), is not frozen (403), that the PAN's last 4 match the stored
+   `last4` (422), that the linked account is a **VND** account (422
+   `ACCOUNT_CURRENCY`), and pre-check local balance / card limit (402, no network call).
 2. Write a `PENDING` row with a fresh RRN (12 chars `[0-9A-Z]`, `UNIQUE`) and STAN
    (6 digits) **before** calling the network.
 3. `POST /authorize` with a 5 s timeout; `91` is retried once with the same RRN/STAN.
-4. `00` → one DB transaction: conditional debit `balance >= amount` on the card's
-   account, card `spent` update, a `Transaction` row (`PAYMENT`, category
-   `CARD_PAYMENT`), row → `APPROVED`; HTTP 201. If that commit fails (balance drained
-   meanwhile, card limit, DB error) the authorization is **reversed** and nothing is
-   debited (402, or 500 for a DB error).
+   An answer only counts when it is HTTP 200 with MTI `0110` (`0410` for reversals)
+   and echoes field 37 (RRN) and field 11 (STAN) of the request. Only the gateway's
+   documented input refusal (HTTP 400/413 with exactly `{"error": "..."}`) means
+   "nothing held"; every other status or malformed answer is an **unknown outcome**.
+4. `00` → one DB transaction that first locks the row (`FOR UPDATE`): conditional
+   debit `balance >= amount AND currency = 'VND'`, card `spent` update, a
+   `Transaction` row (`PAYMENT`, category `CARD_PAYMENT`, id derived from the
+   authorization id), row → `APPROVED`; HTTP 201. If that commit fails, the row is
+   re-read under a lock: still `PENDING` with no `Transaction` → claimed
+   `PENDING → REVERSAL_PENDING` and **reversed** (402, or 500 for a DB error);
+   already `APPROVED` (the COMMIT reply was lost) → answered as approved, never
+   reversed; unreadable → left `PENDING` (503 `CARD_AUTH_OUTCOME_UNKNOWN`) for the
+   recovery job. Every status change is conditional on the expected current status,
+   so `APPROVED` is never overwritten.
 5. Any other code → `DECLINED`, HTTP 402 with a user-safe message per code.
-6. Timeout / network error / 5xx → `POST /reverse` (same PAN, amount, RRN, STAN),
-   retried up to 3 times with linear backoff until `00` or `25` → `REVERSED`, else
-   `REVERSAL_PENDING`; HTTP 504 either way. A 4xx from the gateway (input refused,
-   nothing held) → `ERROR`, HTTP 502.
+6. Unknown outcome (timeout / network error / 5xx / unexpected answer) → claim the row
+   (`REVERSAL_PENDING`), `POST /reverse` (same PAN, amount, RRN, STAN), retried up to
+   3 times with linear backoff until `00` or `25` → `REVERSED`; `12` (does not match
+   the original) stops the retries; otherwise `REVERSAL_PENDING`; HTTP 504 either way.
+   A documented input refusal (nothing held) → `ERROR`, HTTP 502.
 7. Same `Idempotency-Key` + same body replays the stored status and body
    (`Idempotency-Replayed: true`); different body → 422; still in flight → 409.
 
+Deadline: one request deadline (`CARD_AUTH_DEADLINE_MS`, default 22 s, capped at
+25 s; Vercel stops the function at 30 s). Network calls must finish
+`CARD_AUTH_DB_RESERVE_MS` (3 s) before it: every call gets min(`ISO8583_TIMEOUT_MS`,
+time left), no reversal attempt or backoff starts when it would not fit (the row is
+then left `REVERSAL_PENDING` for the recovery job), and each Prisma transaction gets
+`timeout` + `maxWait` bounded by the time left (never above `PRISMA_TX_TIMEOUT_MS` /
+`PRISMA_TX_MAX_WAIT_MS`).
+
+Recovery: `recoverCardAuthorizations({ olderThanMs, limit })` leases up to `limit`
+`PENDING` / `REVERSAL_PENDING` rows untouched for `olderThanMs` (`FOR UPDATE SKIP
+LOCKED`), asks `POST /status {rrn, stan}` and settles each one: `held` + local
+`Transaction` → `APPROVED`; `held` without one → **PAN-less** `POST /reverse` (same
+RRN/STAN/amount/currency/terminal/merchant, no `pan`) → `REVERSED` (else stays
+`REVERSAL_PENDING`); `reversed` → `REVERSED`; `declined` → `DECLINED`; `unknown` →
+`ERROR` (after a PAN-less reversal so a late copy of the authorization holds
+nothing). Settled rows carry an HTTP status and response, so a retry with the same
+`Idempotency-Key` replays them instead of 409. Run it with
+`POST /api/internal/cards/recover` (`Authorization: Bearer $CARD_RECOVERY_SECRET`, or
+`OUTBOX_DISPATCH_SECRET`; unset or shorter than 16 chars → 503, wrong bearer → 401;
+optional body `{"older_than_ms": 60000, "limit": 20}`).
+
 The PAN is only in the request body and the call to the simulator: logs carry
 `first6******last4`, the DB stores `pan_last4` only, responses never echo it, and the
-idempotency hash covers the masked PAN, not the full one. The test suite
-(`tests/cards/card-auth.test.js`, fake simulator + PGlite with the real migrations)
-scans every DB table, every log line and every response for the test PANs.
+idempotency hash covers the masked PAN, not the full one. A malformed JSON body gets
+a fixed 400 (`Malformed JSON request body`) and nothing from the raw body or the
+parser's message is logged; the error handler masks 13+ digit runs in whatever it
+logs or returns. The test suite (`tests/cards/card-auth.test.js`, fake simulator +
+PGlite with the real migrations) scans every DB table, every log line and every
+response for the test PANs.
 
 Environment: `ISO8583_SIM_URL` (unset → endpoint answers 503 `card network
 unavailable`; must be `https` when `NODE_ENV=production`), optional
 `ISO8583_TIMEOUT_MS` (5000), `ISO8583_REVERSAL_ATTEMPTS` (3),
 `ISO8583_REVERSAL_BACKOFF_MS` (250), `ISO8583_AUTH_RETRIES_ON_91` (1),
-`ISO8583_TERMINAL_ID` (`NV000001`), `ISO8583_MERCHANT_ID` (`NEOVIET360`).
+`ISO8583_TERMINAL_ID` (`NV000001`), `ISO8583_MERCHANT_ID` (`NEOVIET360`),
+`CARD_AUTH_DEADLINE_MS` (22000), `CARD_AUTH_DB_RESERVE_MS` (3000),
+`CARD_RECOVERY_SECRET` (recovery route).
 
-Known gaps: reversals that stay `REVERSAL_PENDING` after the in-request retries are
-not retried later (a reversal needs the PAN, which NeoViet does not keep), so they
-need manual reconciliation; worst-case request time is about timeout × (1 + 3) plus
-backoff (~21 s with defaults); a crash between the approval and the local commit
-leaves a `PENDING` row whose simulator hold is never released (no sweeper yet).
+Known gaps: nothing schedules the recovery route yet (call it from a cron or the
+outbox dispatcher); rows whose network amount differs from the local row, or that are
+debited locally while the network holds nothing, are only logged for manual
+reconciliation; the queries before the first transaction (idempotency lookup, card
+lookup, `PENDING` insert) have no per-query timeout of their own.
 
 ## Running
 

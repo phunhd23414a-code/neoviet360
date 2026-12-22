@@ -22,6 +22,9 @@ const {
 const {
   createCardAuthService,
   pgliteDbAdapter,
+  prismaDbAdapter,
+  hashIdempotencyKey,
+  txIdFor,
   DECLINE_MESSAGES
 } = require("../../neoviet360-backend/src/cards/cardAuth.service");
 
@@ -68,6 +71,11 @@ function startFakeSim() {
       const idx = sim.calls.filter((c) => c.path === p).length;
       sim.calls.push({ path: p, body });
       const out = await sim.handler(p, body, idx);
+      // Like the real gateway, ISO answers echo STAN (11) and RRN (37) in `fields`
+      // unless the test overrides them (or sets noEcho).
+      if (out.json && typeof out.json.mti === "string" && !out.noEcho) {
+        out.json = { ...out.json, fields: { 11: body.stan, 37: body.rrn, ...(out.json.fields || {}) } };
+      }
       if (out.hang) {
         sim.hanging.push(res);
         return;
@@ -512,6 +520,411 @@ describe("card authorization service", () => {
   });
 });
 
+// ---------------------------------------------------------------- review hardening
+describe("card authorization hardening", () => {
+  const dbError = () => Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
+
+  // Wraps the PGlite adapter: transaction #n can fail before running (rolled back) or
+  // after committing (COMMIT reply lost); alwaysFailTx fails every transaction.
+  function flakyDb({ beforeFail = [], afterCommitFail = [], alwaysFailTx = false, onTx } = {}) {
+    let n = 0;
+    return {
+      query: db.query,
+      transaction: async (fn, opts) => {
+        n++;
+        if (onTx) onTx(opts);
+        if (alwaysFailTx || beforeFail.includes(n)) throw dbError();
+        const r = await db.transaction(fn, opts);
+        if (afterCommitFail.includes(n)) throw dbError();
+        return r;
+      }
+    };
+  }
+
+  function serviceWith(dbImpl, extra = {}) {
+    makeService(extra.issuerConfig || {});
+    return createCardAuthService({ db: dbImpl, issuer, logger, ...(extra.service || {}) });
+  }
+
+  // Close every open row left by earlier tests so recovery sweeps only see this test's rows.
+  async function closeOpenRows() {
+    await pg.query(`UPDATE card_authorizations SET status='ERROR', http_status=COALESCE(http_status,500)
+                     WHERE status IN ('PENDING','REVERSAL_PENDING')`);
+  }
+
+  // Approved on the network, but no DB transaction works: the row is left PENDING.
+  async function strandPending(amount = 4000) {
+    const key = crypto.randomUUID();
+    const body = { pan: PAN_VISA, expiry: "2912", amount_vnd: amount };
+    const svc = serviceWith(flakyDb({ alwaysFailTx: true }));
+    const err = await svc.authorize({ userId: "u1", cardId: "c1", idempotencyKey: key, body }).then(() => null, (e) => e);
+    assert.ok(err && err.statusCode === 503, "expected 503 outcome unknown");
+    responses.push(JSON.stringify({ message: err.message, details: err.details }));
+    assert.equal(err.details.code, "CARD_AUTH_OUTCOME_UNKNOWN");
+    const row = (await pg.query(`SELECT * FROM card_authorizations WHERE id=$1`, [err.details.id])).rows[0];
+    assert.equal(row.status, "PENDING");
+    return { key, body, row };
+  }
+
+  const statusAnswer = (state, rc, amount) => ({
+    status: 200,
+    json: { state, response_code: rc, amount_minor: amount, currency: "704" }
+  });
+
+  describe("finding 1: unknown commit outcome never overwrites APPROVED", () => {
+    it("a committed approval whose COMMIT reply is lost is returned as APPROVED and never reversed", async () => {
+      const before = await balance("a1");
+      const txBefore = await txCount();
+      const svc = serviceWith(flakyDb({ afterCommitFail: [1] }));
+      const key = crypto.randomUUID();
+      const r = await svc.authorize({ userId: "u1", cardId: "c1", idempotencyKey: key, body: { pan: PAN_VISA, expiry: "2912", amount_vnd: 2500 } });
+      responses.push(JSON.stringify(r));
+      assert.equal(r.httpStatus, 201);
+      assert.equal(r.body.status, "APPROVED");
+      assert.equal(sim.calls.filter((c) => c.path === "/reverse").length, 0);
+      assert.equal(await balance("a1"), before - 2500);
+      assert.equal(await txCount(), txBefore + 1);
+      const row = await authRow(r.body.id);
+      assert.equal(row.status, "APPROVED");
+      assert.equal(row.transaction_id, txIdFor(row));
+      // The replay is the approval too.
+      const again = await authorize({ pan: PAN_VISA, expiry: "2912", amount_vnd: 2500 }, { key });
+      assert.equal(again.httpStatus, 201);
+      assert.equal(again.replayed, true);
+    });
+
+    it("a commit that failed before COMMIT (verified: still PENDING, no Transaction) is reversed -> 500 REVERSED", async () => {
+      const before = await balance("a1");
+      const txBefore = await txCount();
+      const svc = serviceWith(flakyDb({ beforeFail: [1] }));
+      const r = await svc.authorize({
+        userId: "u1", cardId: "c1", idempotencyKey: crypto.randomUUID(),
+        body: { pan: PAN_VISA, expiry: "2912", amount_vnd: 2600 }
+      });
+      responses.push(JSON.stringify(r));
+      assert.equal(r.httpStatus, 500);
+      assert.equal(r.body.status, "REVERSED");
+      assert.equal(sim.calls.filter((c) => c.path === "/reverse").length, 1);
+      assert.equal(await balance("a1"), before);
+      assert.equal(await txCount(), txBefore);
+      assert.equal((await authRow(r.body.id)).error, "LOCAL_COMMIT_FAILED");
+    });
+
+    it("when the outcome cannot be read, the row stays PENDING (503) with no reversal; a retry gets 409", async () => {
+      const before = await balance("a1");
+      const { key, body, row } = await strandPending(2700);
+      assert.equal(row.error, "COMMIT_OUTCOME_UNKNOWN");
+      assert.equal(sim.calls.filter((c) => c.path === "/reverse").length, 0);
+      assert.equal(await balance("a1"), before);
+      await expectHttpError(authorize(body, { key }), 409);
+    });
+
+    it("finalize is conditional: a recovery sweep never touches an APPROVED row", async () => {
+      await closeOpenRows();
+      const r = await authorize({ pan: PAN_VISA, expiry: "2912", amount_vnd: 2800 });
+      assert.equal(r.httpStatus, 201);
+      await pg.query(`UPDATE card_authorizations SET updated_at = now() - interval '1 hour' WHERE id=$1`, [r.body.id]);
+      sim.handler = async () => statusAnswer("reversed", "00", 2800);
+      const summary = await service.recoverCardAuthorizations({ olderThanMs: 0 });
+      assert.equal(summary.scanned, 0);
+      assert.equal((await authRow(r.body.id)).status, "APPROVED");
+    });
+  });
+
+  describe("finding 2: VND-only accounts", () => {
+    it("refuses a card linked to a foreign-currency account before any network call", async () => {
+      await pg.query(`UPDATE accounts SET currency='USD' WHERE id='a3'`);
+      try {
+        const err = await expectHttpError(authorize({ pan: PAN_MC, expiry: "2812", amount_vnd: 1000 }, { cardId: "c3" }), 422);
+        assert.equal(err.details.code, "ACCOUNT_CURRENCY");
+        assert.equal(sim.calls.length, 0);
+      } finally {
+        await pg.query(`UPDATE accounts SET currency='VND' WHERE id='a3'`);
+      }
+    });
+
+    it("the debit itself requires currency = 'VND' (account switched mid-flight -> reversed, no debit)", async () => {
+      const before = await balance("a3");
+      sim.handler = async (p) => {
+        if (p === "/authorize") {
+          await pg.query(`UPDATE accounts SET currency='USD' WHERE id='a3'`);
+          return iso("00");
+        }
+        return revIso("00");
+      };
+      try {
+        const r = await authorize({ pan: PAN_MC, expiry: "2812", amount_vnd: 1000 }, { cardId: "c3" });
+        assert.equal(r.httpStatus, 402);
+        assert.equal(r.body.status, "REVERSED");
+        assert.equal((await authRow(r.body.id)).error, "ACCOUNT_CURRENCY");
+        assert.equal(await balance("a3"), before);
+      } finally {
+        await pg.query(`UPDATE accounts SET currency='VND' WHERE id='a3'`);
+      }
+    });
+  });
+
+  describe("finding 3: strict Idempotency-Key, stored hashed", () => {
+    it("rejects PAN-like and malformed keys before any query; stores only a hash", async () => {
+      let queries = 0;
+      const counting = { query: (...a) => { queries++; return db.query(...a); }, transaction: (...a) => { queries++; return db.transaction(...a); } };
+      const svc = serviceWith(counting);
+      const body = { pan: PAN_VISA, expiry: "2912", amount_vnd: 1000 };
+      for (const key of [PAN_VISA, "4111-1111-1111-1111", `ord_${PAN_VISA}`, "short", "has space in it 123", "x".repeat(65), "", null]) {
+        const err = await svc.authorize({ userId: "u1", cardId: "c1", idempotencyKey: key, body }).then(() => null, (e) => e);
+        assert.ok(err && err.statusCode === 400, `key should be rejected`);
+        responses.push(JSON.stringify({ message: err.message }));
+        assert.ok(!String(err.message).includes(PAN_VISA.slice(0, 12)));
+      }
+      assert.equal(queries, 0);
+      assert.equal(sim.calls.length, 0);
+      const key = "order_ABCDEFGH-1234";
+      const r = await svc.authorize({ userId: "u1", cardId: "c1", idempotencyKey: key, body });
+      responses.push(JSON.stringify(r));
+      assert.equal(r.httpStatus, 201);
+      const row = await authRow(r.body.id);
+      assert.equal(row.idempotency_key, hashIdempotencyKey(key));
+      assert.notEqual(row.idempotency_key, key);
+    });
+  });
+
+  describe("finding 5: only well-formed answers to this request decide", () => {
+    const cases = [
+      ["wrong MTI (0210)", () => iso("00", { mti: "0210" })],
+      ["RRN not echoed", () => ({ ...iso("00"), json: { ...iso("00").json, fields: { 37: "ZZZZZZZZZZZZ" } } })],
+      ["STAN not echoed", () => ({ ...iso("00"), json: { ...iso("00").json, fields: { 11: "999999" } } })],
+      ["no fields at all", () => ({ ...iso("00"), noEcho: true })],
+      ["HTTP 404", () => ({ status: 404, json: { error: "not found" } })],
+      ["HTTP 409", () => ({ status: 409, json: { error: "conflict" } })],
+      ["HTTP 429", () => ({ status: 429, json: {} })],
+      ["HTTP 400 not in the simulator's error shape", () => ({ status: 400, json: { message: "bad", detail: 1 } })]
+    ];
+    for (const [name, answer] of cases) {
+      it(`${name} -> unknown outcome -> reversal (504), never approved or plainly declined`, async () => {
+        const before = await balance("a1");
+        sim.handler = async (p) => (p === "/authorize" ? answer() : revIso("00"));
+        const r = await authorize({ pan: PAN_VISA, expiry: "2912", amount_vnd: 3100 });
+        assert.equal(r.httpStatus, 504);
+        assert.equal(r.body.status, "REVERSED");
+        assert.equal(sim.calls.filter((c) => c.path === "/reverse").length, 1);
+        assert.equal(await balance("a1"), before);
+      });
+    }
+
+    it("a reversal answer with the wrong MTI is not an acknowledgement (retried)", async () => {
+      sim.handler = async (p, _b, i) => {
+        if (p === "/authorize") return { hang: true };
+        return i === 0 ? { ...revIso("00"), json: { ...revIso("00").json, mti: "0110" } } : revIso("00");
+      };
+      const r = await authorize({ pan: PAN_VISA, expiry: "2912", amount_vnd: 3200 });
+      assert.equal(r.body.status, "REVERSED");
+      assert.deepEqual(r.body.reversal, { attempts: 2, response_code: "00" });
+    });
+
+    it("reversal answered 12 (does not match the original) stops retrying -> REVERSAL_PENDING", async () => {
+      sim.handler = async (p) => (p === "/authorize" ? { hang: true } : revIso("12"));
+      const r = await authorize({ pan: PAN_VISA, expiry: "2912", amount_vnd: 3300 });
+      assert.equal(r.body.status, "REVERSAL_PENDING");
+      assert.equal(sim.calls.filter((c) => c.path === "/reverse").length, 1);
+    });
+  });
+
+  describe("finding 6: recoverCardAuthorizations", () => {
+    beforeEach(closeOpenRows);
+
+    it("PENDING + held + no local debit -> PAN-less reversal -> REVERSED; the key then replays", async () => {
+      const { key, body, row } = await strandPending(4100);
+      sim.calls.length = 0;
+      sim.handler = async (p) => (p === "/status" ? statusAnswer("held", "00", 4100) : revIso("00"));
+      const summary = await service.recoverCardAuthorizations({ olderThanMs: 0 });
+      assert.deepEqual(summary, { scanned: 1, approved: 0, reversed: 1, declined: 0, error: 0, pending: 0, skipped: 0 });
+      assert.deepEqual(sim.calls[0], { path: "/status", body: { rrn: row.rrn, stan: row.stan } });
+      const rev = sim.calls.find((c) => c.path === "/reverse");
+      assert.deepEqual(rev.body, {
+        amount_minor: 4100, currency: "704", stan: row.stan, rrn: row.rrn,
+        terminal_id: "NV000001", merchant_id: "NEOVIET360", original_stan: row.stan
+      });
+      assert.ok(!("pan" in rev.body));
+      const after = await authRow(row.id);
+      assert.equal(after.status, "REVERSED");
+      assert.equal(after.http_status, 504);
+      const replay = await authorize(body, { key });
+      assert.equal(replay.replayed, true);
+      assert.equal(replay.httpStatus, 504);
+      assert.equal(replay.body.status, "REVERSED");
+    });
+
+    it("status reversed -> REVERSED without sending anything", async () => {
+      const { row } = await strandPending(4200);
+      sim.calls.length = 0;
+      sim.handler = async () => statusAnswer("reversed", "00", 4200);
+      const s = await service.recoverCardAuthorizations({ olderThanMs: 0 });
+      assert.equal(s.reversed, 1);
+      assert.equal(sim.calls.filter((c) => c.path === "/reverse").length, 0);
+      assert.equal((await authRow(row.id)).status, "REVERSED");
+    });
+
+    it("status declined -> DECLINED (402 replay with the decline message)", async () => {
+      const { key, body, row } = await strandPending(4300);
+      sim.handler = async () => statusAnswer("declined", "51", 4300);
+      const s = await service.recoverCardAuthorizations({ olderThanMs: 0 });
+      assert.equal(s.declined, 1);
+      const after = await authRow(row.id);
+      assert.equal(after.status, "DECLINED");
+      assert.equal(after.response_code, "51");
+      const replay = await authorize(body, { key });
+      assert.equal(replay.httpStatus, 402);
+      assert.equal(replay.body.message, DECLINE_MESSAGES["51"]);
+    });
+
+    it("status unknown -> ERROR (a PAN-less reversal poisons the RRN against late copies)", async () => {
+      const { key, body, row } = await strandPending(4400);
+      sim.calls.length = 0;
+      sim.handler = async (p) => (p === "/status" ? statusAnswer("unknown", "", 0) : revIso("25"));
+      const s = await service.recoverCardAuthorizations({ olderThanMs: 0 });
+      assert.equal(s.error, 1);
+      const rev = sim.calls.find((c) => c.path === "/reverse");
+      assert.ok(rev && !("pan" in rev.body));
+      const after = await authRow(row.id);
+      assert.equal(after.status, "ERROR");
+      assert.equal(after.error, "NOT_SEEN_BY_NETWORK");
+      assert.equal((await authorize(body, { key })).httpStatus, 502);
+    });
+
+    it("held + local debit exists -> APPROVED (reconciled), no reversal", async () => {
+      const { key, body, row } = await strandPending(4500);
+      await pg.query(
+        `INSERT INTO transactions (id, user_id, from_account_id, amount, currency, category, type, status, updated_at)
+         VALUES ($1,'u1','a1',4500,'VND','CARD_PAYMENT','PAYMENT','COMPLETED',NOW())`,
+        [txIdFor(row)]
+      );
+      sim.calls.length = 0;
+      sim.handler = async () => statusAnswer("held", "00", 4500);
+      const s = await service.recoverCardAuthorizations({ olderThanMs: 0 });
+      assert.equal(s.approved, 1);
+      assert.equal(sim.calls.filter((c) => c.path === "/reverse").length, 0);
+      const after = await authRow(row.id);
+      assert.equal(after.status, "APPROVED");
+      assert.equal(after.transaction_id, txIdFor(row));
+      const replay = await authorize(body, { key });
+      assert.equal(replay.httpStatus, 201);
+      assert.equal(replay.body.approved, true);
+    });
+
+    it("REVERSAL_PENDING + held -> reversed by the sweeper; the original 504 response is kept", async () => {
+      sim.handler = async (p) => (p === "/authorize" ? { hang: true } : { status: 500, json: {} });
+      const key = crypto.randomUUID();
+      const body = { pan: PAN_VISA, expiry: "2912", amount_vnd: 4600 };
+      const first = await authorize(body, { key });
+      assert.equal(first.body.status, "REVERSAL_PENDING");
+      sim.handler = async (p) => (p === "/status" ? statusAnswer("held", "00", 4600) : revIso("00"));
+      const s = await service.recoverCardAuthorizations({ olderThanMs: 0 });
+      assert.equal(s.reversed, 1);
+      const after = await authRow(first.body.id);
+      assert.equal(after.status, "REVERSED");
+      assert.equal(after.reversal_attempts, 4);
+      const replay = await authorize(body, { key });
+      assert.equal(replay.httpStatus, 504);
+      assert.equal(replay.body.status, "REVERSED");
+    });
+
+    it("held but the reversal is still refused -> stays REVERSAL_PENDING for the next sweep", async () => {
+      const { row } = await strandPending(4700);
+      sim.handler = async (p) => (p === "/status" ? statusAnswer("held", "00", 4700) : revIso("12"));
+      const s = await service.recoverCardAuthorizations({ olderThanMs: 0 });
+      assert.equal(s.pending, 1);
+      assert.equal((await authRow(row.id)).status, "REVERSAL_PENDING");
+    });
+
+    it("status call failing or a mismatching amount leaves the row untouched", async () => {
+      const { row } = await strandPending(4800);
+      sim.handler = async () => ({ status: 500, json: {} });
+      assert.equal((await service.recoverCardAuthorizations({ olderThanMs: 0 })).skipped, 1);
+      sim.handler = async () => statusAnswer("held", "00", 999);
+      assert.equal((await service.recoverCardAuthorizations({ olderThanMs: 0 })).skipped, 1);
+      assert.equal((await authRow(row.id)).status, "PENDING");
+      assert.equal(sim.calls.filter((c) => c.path === "/reverse").length, 0);
+    });
+
+    it("is bounded: honours olderThanMs and limit", async () => {
+      await strandPending(4900);
+      await strandPending(4901);
+      sim.handler = async () => statusAnswer("reversed", "00", 4900);
+      assert.equal((await service.recoverCardAuthorizations({ olderThanMs: 60_000 })).scanned, 0);
+      const s = await service.recoverCardAuthorizations({ olderThanMs: 0, limit: 1 });
+      assert.equal(s.scanned, 1);
+    });
+  });
+
+  describe("finding 7: one request deadline", () => {
+    it("issuer client (fake clock): stops reversals that no longer fit before the deadline", async () => {
+      let nowMs = 1_000_000;
+      let fetches = 0;
+      const client = createIssuerClient({
+        config: { ...issuer.config, timeoutMs: 10_000, reversalAttempts: 3, reversalBackoffMs: 0 },
+        logger,
+        now: () => nowMs,
+        fetchImpl: async () => {
+          fetches++;
+          nowMs += 10_000; // every call uses its whole timeout
+          return { status: 500, json: async () => ({}) };
+        }
+      });
+      const deadline = nowMs + 22_000;
+      const auth = await client.authorize({ pan: PAN_VISA, amountMinor: 1, stan: "000001", rrn: "ABCDEFGHIJKL", deadline });
+      assert.equal(auth.outcome, "SERVER_ERROR");
+      const rev = await client.reverse({ pan: PAN_VISA, amountMinor: 1, stan: "000001", rrn: "ABCDEFGHIJKL", deadline });
+      assert.equal(rev.reversed, false);
+      assert.equal(rev.deadlineExceeded, true);
+      assert.equal(rev.attempts, 2);
+      assert.equal(fetches, 3);
+      // Nothing is sent at all once the deadline has passed.
+      const late = await client.authorize({ pan: PAN_VISA, amountMinor: 1, stan: "000002", rrn: "ABCDEFGHIJKM", deadline });
+      assert.equal(late.outcome, "DEADLINE");
+      assert.equal(late.sent, false);
+      assert.equal(fetches, 3);
+    });
+
+    it("service (real time, short budget): timeouts shrink to the deadline and the row is left REVERSAL_PENDING", async () => {
+      sim.handler = async (p) => (p === "/authorize" ? { hang: true } : { hang: true });
+      const svc = serviceWith(db, {
+        issuerConfig: { timeoutMs: 300, reversalAttempts: 3 },
+        service: { timing: { deadlineMs: 500, dbReserveMs: 50, minDbTxMs: 50 } }
+      });
+      const t0 = Date.now();
+      const r = await svc.authorize({ userId: "u1", cardId: "c1", idempotencyKey: crypto.randomUUID(), body: { pan: PAN_VISA, expiry: "2912", amount_vnd: 5100 } });
+      const elapsed = Date.now() - t0;
+      responses.push(JSON.stringify(r));
+      assert.equal(r.httpStatus, 504);
+      assert.equal(r.body.status, "REVERSAL_PENDING");
+      // Without the deadline: 300 ms authorize + 3 x 300 ms reversals = 1200 ms.
+      assert.ok(sim.calls.filter((c) => c.path === "/reverse").length <= 2);
+      assert.ok(elapsed < 1000, `took ${elapsed} ms`);
+    });
+
+    it("DB transactions get the remaining budget; the Prisma adapter bounds timeout + maxWait by it", async () => {
+      const seen = [];
+      const svc = serviceWith(flakyDb({ onTx: (o) => seen.push(o) }));
+      const r = await svc.authorize({ userId: "u1", cardId: "c1", idempotencyKey: crypto.randomUUID(), body: { pan: PAN_VISA, expiry: "2912", amount_vnd: 5200 } });
+      responses.push(JSON.stringify(r));
+      assert.equal(r.httpStatus, 201);
+      assert.ok(seen.length >= 1);
+      for (const o of seen) assert.ok(o.timeoutMs > 0 && o.timeoutMs <= 22_000);
+
+      const calls = [];
+      const fakePrisma = { $transaction: async (fn, options) => { calls.push(options); return fn({ $queryRawUnsafe: async () => [] }); } };
+      const adapter = prismaDbAdapter(fakePrisma, { timeout: 15_000, maxWait: 10_000 });
+      await adapter.transaction(async () => null, { timeoutMs: 3000 });
+      await adapter.transaction(async () => null, { timeoutMs: 60_000 });
+      await adapter.transaction(async () => null);
+      assert.deepEqual(calls[0], { timeout: 2000, maxWait: 1000 });
+      assert.ok(calls[0].timeout + calls[0].maxWait <= 3000);
+      assert.deepEqual(calls[1], { timeout: 15_000, maxWait: 10_000 });
+      assert.deepEqual(calls[2], { timeout: 15_000, maxWait: 10_000 });
+    });
+  });
+});
+
 // ---------------------------------------------------------------- HTTP route
 describe("POST /api/cards/:id/authorize (Express)", () => {
   let server;
@@ -625,6 +1038,112 @@ describe("POST /api/cards/:id/authorize (Express)", () => {
     });
     assert.equal(r.status, 503);
     assert.equal(sim.calls.length, 0);
+  });
+
+  function postRaw(pathname, raw, headers = {}) {
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: server.address().port,
+          path: pathname,
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(raw), ...headers }
+        },
+        (res) => {
+          let out = "";
+          res.on("data", (c) => (out += c));
+          res.on("end", () => {
+            responses.push(out);
+            resolve({ status: res.statusCode, raw: out, json: out ? JSON.parse(out) : null });
+          });
+        }
+      );
+      req.on("error", reject);
+      req.end(raw);
+    });
+  }
+
+  it("malformed JSON carrying a PAN -> fixed 400; neither the logs nor the response quote the body", async () => {
+    controller._setCardAuthServiceForTests(service);
+    const mark = captured.length;
+    // Node quotes ~10 characters around the error: `"{"x":tru,"pan":"41"...`
+    const raw = `{"x":tru,"pan":"${PAN_VISA}","expiry":"2912","amount_vnd":1000}`;
+    const r = await postRaw("/api/cards/c1/authorize", raw, {
+      Authorization: `Bearer ${token("u1")}`, "Idempotency-Key": crypto.randomUUID()
+    });
+    assert.equal(r.status, 400);
+    assert.deepEqual(r.json, { message: "Malformed JSON request body", code: "INVALID_REQUEST_BODY" });
+    const logs = captured.slice(mark).join("\n");
+    assert.ok(logs.includes("BodyParserError"), "the parse failure is logged (without content)");
+    for (const needle of [PAN_VISA, `"pan":"41`, "tru,", "amount_vnd", "expiry"]) {
+      assert.ok(!logs.includes(needle), `logs leak ${needle}`);
+      assert.ok(!r.raw.includes(needle), `response leaks ${needle}`);
+    }
+    assert.equal(sim.calls.length, 0);
+  });
+
+  it("errorHandler masks card-like digit runs in what it logs and returns", async () => {
+    const { errorHandler, maskCardLikeDigits } = require("../../neoviet360-backend/src/middleware/errorHandler");
+    assert.equal(maskCardLikeDigits(`a ${PAN_VISA} b 4111 1111 1111 1111 c 2026-12-22 d 123456`), "a [REDACTED] b [REDACTED] c 2026-12-22 d 123456");
+    const mark = captured.length;
+    let sent;
+    const res = { status(code) { this.code = code; return this; }, json(b) { sent = { code: this.code, body: b }; return this; } };
+    errorHandler(new Error(`lookup failed for ${PAN_MC}`), { path: `/api/x/${PAN_U2}`, method: "POST" }, res, () => {});
+    const logs = captured.slice(mark).join("\n");
+    responses.push(JSON.stringify(sent));
+    for (const pan of ALL_PANS) {
+      assert.ok(!logs.includes(pan));
+      assert.ok(!JSON.stringify(sent).includes(pan));
+    }
+    assert.equal(sent.code, 500);
+  });
+
+  it("a PAN-like Idempotency-Key is refused with 400 before any work", async () => {
+    controller._setCardAuthServiceForTests(service);
+    const r = await post("/api/cards/c1/authorize", { pan: PAN_VISA, expiry: "2912", amount_vnd: 1000 }, {
+      Authorization: `Bearer ${token("u1")}`, "Idempotency-Key": PAN_U2
+    });
+    assert.equal(r.status, 400);
+    assert.ok(!JSON.stringify(r.json).includes(PAN_U2));
+    assert.equal(sim.calls.length, 0);
+    const stored = await pg.query(`SELECT count(*)::int AS n FROM card_authorizations WHERE idempotency_key=$1`, [PAN_U2]);
+    assert.equal(stored.rows[0].n, 0);
+  });
+
+  it("POST /api/internal/cards/recover: 503 without a secret, 401 on a wrong bearer, 200 with the summary", async () => {
+    controller._setCardAuthServiceForTests(service);
+    const savedEnv = { c: process.env.CARD_RECOVERY_SECRET, o: process.env.OUTBOX_DISPATCH_SECRET };
+    const recoveryToken = crypto.randomBytes(24).toString("hex");
+    const outboxToken = crypto.randomBytes(24).toString("hex");
+    delete process.env.CARD_RECOVERY_SECRET;
+    delete process.env.OUTBOX_DISPATCH_SECRET;
+    try {
+      assert.equal((await post("/api/internal/cards/recover", {})).status, 503);
+      process.env.OUTBOX_DISPATCH_SECRET = "short";
+      assert.equal((await post("/api/internal/cards/recover", {}, { Authorization: "Bearer short" })).status, 503);
+      process.env.CARD_RECOVERY_SECRET = recoveryToken;
+      assert.equal((await post("/api/internal/cards/recover", {})).status, 401);
+      assert.equal((await post("/api/internal/cards/recover", {}, { Authorization: `Bearer ${crypto.randomBytes(24).toString("hex")}` })).status, 401);
+      assert.equal((await post("/api/internal/cards/recover", {}, { Authorization: `Bearer ${token("u1")}` })).status, 401);
+      sim.handler = async () => ({ status: 200, json: { state: "reversed", response_code: "00", amount_minor: 0, currency: "704" } });
+      const ok = await post("/api/internal/cards/recover", { older_than_ms: 60000, limit: 5 }, {
+        Authorization: `Bearer ${recoveryToken}`
+      });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.json.ok, true);
+      assert.equal(typeof ok.json.scanned, "number");
+      // OUTBOX_DISPATCH_SECRET works as the fallback secret.
+      delete process.env.CARD_RECOVERY_SECRET;
+      process.env.OUTBOX_DISPATCH_SECRET = outboxToken;
+      const viaOutbox = await post("/api/internal/cards/recover", {}, { Authorization: `Bearer ${outboxToken}` });
+      assert.equal(viaOutbox.status, 200);
+    } finally {
+      for (const [k, v] of [["CARD_RECOVERY_SECRET", savedEnv.c], ["OUTBOX_DISPATCH_SECRET", savedEnv.o]]) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 });
 

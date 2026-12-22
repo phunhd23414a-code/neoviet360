@@ -7,8 +7,14 @@
 //    authorization APPROVED (conditional UPDATE ... WHERE balance >= amount).
 //  * If an approval cannot be committed locally (insufficient local balance, card
 //    limit, frozen card, DB error) the authorization is reversed on the network.
-//  * Timeout / network error / 5xx on the authorization => unknown outcome =>
-//    reversal with bounded retries; the row ends REVERSED or REVERSAL_PENDING.
+//  * Timeout / network error / 5xx / unexpected answer on the authorization =>
+//    unknown outcome => reversal with bounded retries; REVERSED or REVERSAL_PENDING.
+//  * Status transitions are conditional (WHERE status = expected): APPROVED is never
+//    overwritten, and a reversal is only sent after the row was claimed
+//    PENDING -> REVERSAL_PENDING under a row lock with no local debit. When the real
+//    outcome cannot be read, the row stays PENDING for recoverCardAuthorizations.
+//  * One request deadline (default 22 s < Vercel's 30 s) bounds every network call
+//    and DB transaction; a reversal that does not fit stays REVERSAL_PENDING.
 //  * The PAN lives only in the request body and the call to the network; it is
 //    not logged (first6+last4 only), not persisted (last4 only), not returned.
 //
@@ -110,11 +116,60 @@ function requestHashFor(cardId, v) {
   return crypto.createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
+// Idempotency-Key for card payments: a UUID, or 16-64 chars of [A-Za-z0-9_-] with no
+// card-number-like digit run (>= 12 digits once '-'/'_' are removed). Checked before
+// any query; only a SHA-256 of the key is stored, so even an accepted key never lands
+// in the DB in clear. Messages are fixed strings (the key is never echoed).
+const UUID_KEY_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const OPAQUE_KEY_RE = /^[A-Za-z0-9_-]{16,64}$/;
+
+function validateCardIdempotencyKey(key) {
+  const k = typeof key === "string" ? key : "";
+  if (UUID_KEY_RE.test(k)) return k;
+  if (!OPAQUE_KEY_RE.test(k)) {
+    throw httpError(400, "Idempotency-Key must be a UUID or 16-64 characters of A-Z, a-z, 0-9, '_' or '-'");
+  }
+  if (/[0-9]{12,}/.test(k.replace(/[-_]/g, ""))) {
+    throw httpError(400, "Idempotency-Key must not contain card-number-like digit runs");
+  }
+  return k;
+}
+
+function hashIdempotencyKey(key) {
+  return crypto.createHash("sha256").update(`card-auth-idem:${key}`, "utf8").digest("hex");
+}
+
+// The local Transaction id is derived from the authorization id, so "did this
+// authorization debit the account?" is a primary-key lookup (recovery, reconciliation).
+function txIdFor(row) {
+  return `ctx_${String(row.id).replace(/^cauth_/, "")}`;
+}
+
 function isUniqueViolation(err) {
   if (!err) return false;
   if (err.code === "23505") return true;
   if (err.code === "P2010" && /23505/.test(String(err.meta && err.meta.code))) return true;
   return /23505|unique constraint|duplicate key/i.test(String(err.message || ""));
+}
+
+function parseNonNegInt(raw, fallback) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+
+// Vercel kills the function at 30 s (vercel.json maxDuration). One request deadline
+// (default 22 s) bounds every network call and DB transaction; network work must end
+// dbReserveMs before it so the final status write still fits.
+const TIMING_DEFAULTS = Object.freeze({ deadlineMs: 22_000, dbReserveMs: 3_000, minDbTxMs: 1_000 });
+
+function resolveTiming(env = process.env) {
+  const deadlineMs = Math.min(parseNonNegInt(env.CARD_AUTH_DEADLINE_MS, TIMING_DEFAULTS.deadlineMs) || TIMING_DEFAULTS.deadlineMs, 25_000);
+  return {
+    deadlineMs,
+    dbReserveMs: Math.min(parseNonNegInt(env.CARD_AUTH_DB_RESERVE_MS, TIMING_DEFAULTS.dbReserveMs), deadlineMs),
+    minDbTxMs: TIMING_DEFAULTS.minDbTxMs
+  };
 }
 
 const defaultLogger = {
@@ -123,15 +178,26 @@ const defaultLogger = {
   error: (msg, meta) => console.error(`[card-auth] ${msg}`, JSON.stringify(meta || {}))
 };
 
+const OUTCOME_UNKNOWN_MESSAGE =
+  "Chưa xác nhận được kết quả thanh toán thẻ; hệ thống sẽ tự đối soát. Vui lòng thử lại sau với cùng Idempotency-Key.";
+
 /**
  * @param {object} deps
- * @param {{query: Function, transaction: Function}} deps.db
+ * @param {{query: Function, transaction: Function}} deps.db  transaction(fn, {timeoutMs})
  * @param {object} deps.issuer   result of createIssuerClient()
  * @param {object} [deps.logger]
+ * @param {Function} [deps.now]  clock (default: the issuer's clock, else Date.now)
+ * @param {object} [deps.timing] {deadlineMs, dbReserveMs, minDbTxMs} (default from env)
  */
-function createCardAuthService({ db, issuer, logger } = {}) {
+function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
   const log = logger || defaultLogger;
   const enabled = Boolean(issuer && issuer.enabled);
+  const clock = now || (issuer && issuer.now) || Date.now;
+  const t = { ...resolveTiming(), ...(timing || {}) };
+
+  // DB transaction budget: what is left before the deadline, never below minDbTxMs
+  // (a final status write must be attempted even when the network used its share).
+  const txOpts = (deadline) => ({ timeoutMs: Math.max(t.minDbTxMs, deadline - clock()) });
 
   function publicBody(row, extra = {}) {
     return {
@@ -155,39 +221,53 @@ function createCardAuthService({ db, issuer, logger } = {}) {
     };
   }
 
-  async function findByIdempotencyKey(userId, key) {
+  async function findByIdempotencyKey(userId, keyHash) {
     const rows = await db.query(
       `SELECT * FROM card_authorizations WHERE user_id = $1::text AND idempotency_key = $2::text`,
-      [userId, key]
+      [userId, keyHash]
     );
     return rows[0] || null;
+  }
+
+  // A row with a stored response is replayed; PENDING (or a status without a stored
+  // response yet) means another request or the recovery job still owns it.
+  function settled(row, { replayed }) {
+    if (!row || row.status === "PENDING" || row.http_status == null) {
+      throw httpError(409, "A card payment with this Idempotency-Key is still in progress");
+    }
+    return { httpStatus: Number(row.http_status), body: row.response_body, replayed };
   }
 
   function replayOrConflict(existing, requestHash) {
     if (existing.request_hash !== requestHash) {
       throw httpError(422, "Idempotency-Key already used with a different request payload");
     }
-    if (existing.status === "PENDING" || existing.http_status == null) {
-      throw httpError(409, "A card payment with this Idempotency-Key is still in progress");
-    }
-    return { httpStatus: Number(existing.http_status), body: existing.response_body, replayed: true };
+    return settled(existing, { replayed: true });
   }
 
-  // Status, HTTP status and stored response body are written in one DB transaction
-  // so an idempotent replay never sees a final status without its response.
-  function finalize(id, fields, httpStatus, message) {
-    return db.transaction(async (tx) => {
+  /**
+   * Conditional state transition: the row is only updated while its status is one of
+   * `from`, so a final status (APPROVED above all) can never be overwritten. Status,
+   * HTTP status and stored response body are written in one DB transaction so an
+   * idempotent replay never sees a final status without its response. When the row
+   * already moved on, its stored result is returned instead (409 if it has none).
+   */
+  async function finalize(id, fields, httpStatus, message, from, deadline) {
+    const fromList = Array.isArray(from) ? from : [from];
+    const placeholders = fromList.map((_, i) => `$${10 + i}::text`).join(", ");
+    const out = await db.transaction(async (tx) => {
       const rows = await tx.query(
         `UPDATE card_authorizations
             SET status = $2::text,
                 response_code = COALESCE($3::text, response_code),
                 auth_code = COALESCE($4::text, auth_code),
-                reversal_attempts = COALESCE($5::int, reversal_attempts),
+                reversal_attempts = reversal_attempts + COALESCE($5::int, 0),
                 reversal_response_code = COALESCE($6::text, reversal_response_code),
-                error = $7::text,
-                http_status = $8::int,
+                error = COALESCE($7::text, error),
+                http_status = COALESCE($8::int, http_status),
+                transaction_id = COALESCE($9::text, transaction_id),
                 updated_at = now()
-          WHERE id = $1::text
+          WHERE id = $1::text AND status IN (${placeholders})
           RETURNING *`,
         [
           id,
@@ -197,63 +277,156 @@ function createCardAuthService({ db, issuer, logger } = {}) {
           fields.reversalAttempts ?? null,
           fields.reversalResponseCode ?? null,
           fields.error ?? null,
-          httpStatus
+          httpStatus ?? null,
+          fields.transactionId ?? null,
+          ...fromList
         ]
       );
+      if (rows.length !== 1) {
+        const cur = await tx.query(`SELECT * FROM card_authorizations WHERE id = $1::text`, [id]);
+        return { moved: false, row: cur[0] || null };
+      }
       const row = rows[0];
-      const body = publicBody(row, { message });
+      if (row.http_status == null) return { moved: true, row, result: null };
+      const prevMessage = row.response_body && row.response_body.message;
+      const body = publicBody(row, { message: message ?? prevMessage ?? null });
       await tx.query(
         `UPDATE card_authorizations SET response_body = $2::jsonb WHERE id = $1::text`,
         [id, JSON.stringify(body)]
       );
-      return { httpStatus, body, replayed: false };
-    });
+      return { moved: true, row, result: { httpStatus: Number(row.http_status), body, replayed: false } };
+    }, txOpts(deadline));
+    if (!out.moved) {
+      log.warn("authorization already moved on; returning its stored result", {
+        id,
+        wanted: fields.status,
+        current: out.row && out.row.status
+      });
+      return settled(out.row, { replayed: false });
+    }
+    return out.result;
   }
 
-  async function reverseAndFinalize(row, pan, expiry, { reason, responseCode, authCode, httpStatus, message }) {
+  /**
+   * Under a row lock, move PENDING -> REVERSAL_PENDING so that this caller (and only
+   * this caller) may reverse. The lock waits for an in-flight approval transaction
+   * (commitApproval locks the row first), so a committed approval is seen as APPROVED
+   * and never reversed.
+   * @returns {{claimed: boolean, row: object|null, debitExists?: boolean}}
+   */
+  function claimForReversal(id, reason, deadline) {
+    return db.transaction(async (tx) => {
+      const rows = await tx.query(`SELECT * FROM card_authorizations WHERE id = $1::text FOR UPDATE`, [id]);
+      const cur = rows[0] || null;
+      if (!cur || cur.status !== "PENDING") return { claimed: false, row: cur };
+      const debit = await tx.query(`SELECT id FROM transactions WHERE id = $1::text`, [txIdFor(cur)]);
+      if (debit.length > 0) return { claimed: false, row: cur, debitExists: true };
+      const upd = await tx.query(
+        `UPDATE card_authorizations SET status = 'REVERSAL_PENDING', error = $2::text, updated_at = now()
+          WHERE id = $1::text AND status = 'PENDING'
+          RETURNING *`,
+        [id, reason]
+      );
+      return upd.length === 1 ? { claimed: true, row: upd[0] } : { claimed: false, row: cur };
+    }, txOpts(deadline));
+  }
+
+  // The real outcome cannot be determined right now: leave the row PENDING (with an
+  // error note when the DB still answers) for recoverCardAuthorizations; never reverse.
+  async function outcomeUnknown(row, code) {
+    try {
+      await db.query(
+        `UPDATE card_authorizations SET error = $2::text WHERE id = $1::text AND status = 'PENDING'`,
+        [row.id, code]
+      );
+    } catch {
+      /* the DB is unreachable: the row stays PENDING without the note */
+    }
+    log.error("authorization outcome unknown; left PENDING for recovery", { id: row.id, rrn: row.rrn, code });
+    throw httpError(503, OUTCOME_UNKNOWN_MESSAGE, { code: "CARD_AUTH_OUTCOME_UNKNOWN", id: row.id });
+  }
+
+  // Claim the row for reversal, then reverse; never reverses a row someone else settled.
+  async function claimAndReverse(row, pan, expiry, opts, deadline, networkDeadline) {
+    let claim;
+    try {
+      claim = await claimForReversal(row.id, opts.reason, deadline);
+    } catch {
+      return outcomeUnknown(row, opts.unknownCode || "CLAIM_FAILED");
+    }
+    if (claim.debitExists) return outcomeUnknown(row, "DEBIT_WITHOUT_APPROVAL");
+    if (!claim.claimed) {
+      log.warn("authorization not reversed: no longer pending", { id: row.id, status: claim.row && claim.row.status });
+      return settled(claim.row, { replayed: false });
+    }
+    const claimedRow = claim.row;
     const rev = await issuer.reverse({
       pan,
-      amountMinor: Number(row.amount_vnd),
-      stan: row.stan,
-      rrn: row.rrn,
-      expiry
+      amountMinor: Number(claimedRow.amount_vnd),
+      stan: claimedRow.stan,
+      rrn: claimedRow.rrn,
+      expiry,
+      deadline: networkDeadline
     });
     const status = rev.reversed ? "REVERSED" : "REVERSAL_PENDING";
-    log.warn("authorization reversed", {
-      id: row.id,
-      rrn: row.rrn,
-      reason,
+    log.warn("authorization reversal", {
+      id: claimedRow.id,
+      rrn: claimedRow.rrn,
+      reason: opts.reason,
       status,
       reversal_attempts: rev.attempts,
-      reversal_rc: rev.responseCode || null
+      reversal_rc: rev.responseCode || null,
+      deadline_exceeded: Boolean(rev.deadlineExceeded)
     });
     return finalize(
-      row.id,
+      claimedRow.id,
       {
         status,
-        responseCode,
-        authCode,
+        responseCode: opts.responseCode,
+        authCode: opts.authCode,
         reversalAttempts: rev.attempts,
         reversalResponseCode: rev.responseCode || null,
-        error: reason
+        error: opts.reason
       },
-      httpStatus,
-      message
+      opts.httpStatus,
+      opts.message,
+      "REVERSAL_PENDING",
+      deadline
     );
   }
 
-  // Commit an approved authorization: debit + Transaction + card spent + APPROVED, atomically.
-  async function commitApproval(row, card, description, authCode) {
+  // Commit an approved authorization: debit + Transaction + card spent + APPROVED,
+  // atomically. The authorization row is locked first (FOR UPDATE) so a concurrent
+  // claimForReversal waits for this transaction's real outcome.
+  async function commitApproval(row, card, description, authCode, deadline) {
+    const txId = txIdFor(row);
     return db.transaction(async (tx) => {
+      const locked = await tx.query(
+        `SELECT status FROM card_authorizations WHERE id = $1::text FOR UPDATE`,
+        [row.id]
+      );
+      if (!locked[0] || locked[0].status !== "PENDING") {
+        throw new LocalCommitError("STATE", "Authorization is no longer pending");
+      }
       const amount = String(row.amount_vnd);
+      // The Transaction row is VND-only: never debit a foreign-currency account.
       const debit = await tx.query(
         `UPDATE accounts
             SET balance = balance - $1::numeric, updated_at = CURRENT_TIMESTAMP
-          WHERE id = $2::text AND user_id = $3::text AND balance >= $1::numeric
+          WHERE id = $2::text AND user_id = $3::text AND currency = 'VND' AND balance >= $1::numeric
           RETURNING id, currency`,
         [amount, card.account_id, row.user_id]
       );
-      if (debit.length !== 1) throw new LocalCommitError("INSUFFICIENT_FUNDS", "Insufficient local balance");
+      if (debit.length !== 1) {
+        const acct = await tx.query(`SELECT currency FROM accounts WHERE id = $1::text AND user_id = $2::text`, [
+          card.account_id,
+          row.user_id
+        ]);
+        if (acct[0] && acct[0].currency !== "VND") {
+          throw new LocalCommitError("ACCOUNT_CURRENCY", "Account is not a VND account");
+        }
+        throw new LocalCommitError("INSUFFICIENT_FUNDS", "Insufficient local balance");
+      }
       const spent = await tx.query(
         `UPDATE cards
             SET spent = spent + $1::numeric, updated_at = CURRENT_TIMESTAMP
@@ -263,7 +436,6 @@ function createCardAuthService({ db, issuer, logger } = {}) {
         [amount, card.id, row.user_id]
       );
       if (spent.length !== 1) throw new LocalCommitError("CARD_LIMIT", "Card is frozen or over its spending limit");
-      const txId = `ctx_${crypto.randomUUID()}`;
       await tx.query(
         `INSERT INTO transactions (id, user_id, from_account_id, amount, currency, category, description, type, status, created_at, updated_at)
          VALUES ($1::text, $2::text, $3::text, $4::numeric, 'VND', 'CARD_PAYMENT', $5::text,
@@ -286,24 +458,33 @@ function createCardAuthService({ db, issuer, logger } = {}) {
         JSON.stringify(body)
       ]);
       return { httpStatus: 201, body, replayed: false };
-    });
+    }, txOpts(deadline));
   }
+
+  const LOCAL_FAILURE_MESSAGES = {
+    INSUFFICIENT_FUNDS: "Số dư tài khoản không đủ; giao dịch thẻ đã được hoàn (reversal).",
+    ACCOUNT_CURRENCY: "Tài khoản liên kết không phải tài khoản VND; giao dịch thẻ đã được hoàn (reversal)."
+  };
 
   /**
    * @returns {Promise<{httpStatus:number, body:object, replayed:boolean}>}
    */
   async function authorize({ userId, cardId, idempotencyKey, body }) {
     if (!enabled) throw httpError(503, "card network unavailable");
+    const deadline = clock() + t.deadlineMs;
+    const networkDeadline = deadline - t.dbReserveMs;
+    // Key and body are validated before any query touches the DB.
+    const keyHash = hashIdempotencyKey(validateCardIdempotencyKey(idempotencyKey));
     const v = validateAuthorizeBody(body);
     const requestHash = requestHashFor(cardId, v);
     const panLast4 = v.pan.slice(-4);
 
-    const existing = await findByIdempotencyKey(userId, idempotencyKey);
+    const existing = await findByIdempotencyKey(userId, keyHash);
     if (existing) return replayOrConflict(existing, requestHash);
 
     const cards = await db.query(
       `SELECT c.id, c.user_id, c.account_id, c.last4, c.is_frozen, c.limit_amount::text AS limit_amount,
-              c.spent::text AS spent, a.balance::text AS balance
+              c.spent::text AS spent, a.balance::text AS balance, a.currency AS account_currency
          FROM cards c JOIN accounts a ON a.id = c.account_id AND a.user_id = c.user_id
         WHERE c.id = $1::text AND c.user_id = $2::text`,
       [cardId, userId]
@@ -312,6 +493,10 @@ function createCardAuthService({ db, issuer, logger } = {}) {
     if (!card) throw httpError(404, "Card not found");
     if (card.is_frozen) throw httpError(403, "Card is frozen");
     if (card.last4 && card.last4 !== panLast4) throw httpError(422, "Card number does not match this card");
+    // Amounts are VND and the Transaction row is VND: refuse before any network hold.
+    if (card.account_currency !== "VND") {
+      throw httpError(422, "Card payments are only supported on VND accounts", { code: "ACCOUNT_CURRENCY" });
+    }
     // Pre-checks avoid placing a network hold we already know we cannot settle.
     // They are re-checked atomically after approval (commitApproval).
     if (Number(card.balance) < v.amountVnd) throw httpError(402, "Insufficient balance", { code: "LOCAL_INSUFFICIENT_FUNDS" });
@@ -340,7 +525,7 @@ function createCardAuthService({ db, issuer, logger } = {}) {
             generateStan(),
             String(v.amountVnd),
             panLast4,
-            idempotencyKey,
+            keyHash,
             requestHash
           ]
         );
@@ -353,7 +538,7 @@ function createCardAuthService({ db, issuer, logger } = {}) {
         break;
       }
       // Conflict: a concurrent request with the same key won, or an RRN collision.
-      const raced = await findByIdempotencyKey(userId, idempotencyKey);
+      const raced = await findByIdempotencyKey(userId, keyHash);
       if (raced) return replayOrConflict(raced, requestHash);
     }
     if (!row) throw httpError(503, "Could not allocate a unique RRN; retry");
@@ -373,12 +558,13 @@ function createCardAuthService({ db, issuer, logger } = {}) {
       amountMinor: v.amountVnd,
       stan: row.stan,
       rrn: row.rrn,
-      expiry: v.expiry
+      expiry: v.expiry,
+      deadline: networkDeadline
     });
 
     if (result.outcome === "RESPONSE" && result.approved) {
       try {
-        return await commitApproval(row, card, v.description, result.authCode);
+        return await commitApproval(row, card, v.description, result.authCode, deadline);
       } catch (err) {
         const local = err instanceof LocalCommitError;
         log.error("approved authorization could not be committed locally", {
@@ -386,17 +572,28 @@ function createCardAuthService({ db, issuer, logger } = {}) {
           rrn: row.rrn,
           local_code: local ? err.localCode : "DB_ERROR"
         });
-        return reverseAndFinalize(row, v.pan, v.expiry, {
-          reason: local ? err.localCode : "LOCAL_COMMIT_FAILED",
-          responseCode: "00",
-          authCode: result.authCode,
-          httpStatus: local ? 402 : 500,
-          message: local
-            ? (err.localCode === "INSUFFICIENT_FUNDS"
-              ? "Số dư tài khoản không đủ; giao dịch thẻ đã được hoàn (reversal)."
-              : "Không thể hoàn tất thanh toán thẻ; giao dịch đã được hoàn (reversal).")
-            : "Lỗi hệ thống khi ghi sổ; giao dịch thẻ đã được hoàn (reversal)."
-        });
+        // Whatever the error says, the commit may have happened (lost COMMIT reply):
+        // claimAndReverse re-reads the row under a lock and only reverses a row still
+        // PENDING with no Transaction; an APPROVED row is returned as approved; if the
+        // row cannot be read, it stays PENDING for the recovery job.
+        return claimAndReverse(
+          row,
+          v.pan,
+          v.expiry,
+          {
+            reason: local ? err.localCode : "LOCAL_COMMIT_FAILED",
+            unknownCode: "COMMIT_OUTCOME_UNKNOWN",
+            responseCode: "00",
+            authCode: result.authCode,
+            httpStatus: local ? 402 : 500,
+            message: local
+              ? (LOCAL_FAILURE_MESSAGES[err.localCode] ||
+                "Không thể hoàn tất thanh toán thẻ; giao dịch đã được hoàn (reversal).")
+              : "Lỗi hệ thống khi ghi sổ; giao dịch thẻ đã được hoàn (reversal)."
+          },
+          deadline,
+          networkDeadline
+        );
       }
     }
 
@@ -405,31 +602,199 @@ function createCardAuthService({ db, issuer, logger } = {}) {
         row.id,
         { status: "DECLINED", responseCode: result.responseCode, authCode: null },
         402,
-        declineMessage(result.responseCode)
+        declineMessage(result.responseCode),
+        "PENDING",
+        deadline
       );
     }
 
-    if (result.outcome === "REJECTED") {
-      // The simulator rejected the input before any ISO exchange: nothing is held.
+    if (result.outcome === "REJECTED" || !result.sent) {
+      // The simulator refused the input before any ISO exchange, or nothing was sent
+      // at all (deadline already reached): nothing is held.
+      const sentNothing = !result.sent;
       return finalize(
         row.id,
-        { status: "ERROR", error: `NETWORK_REJECTED_${result.httpStatus}` },
-        502,
-        "Mạng thẻ từ chối yêu cầu."
+        { status: "ERROR", error: sentNothing ? "NOT_SENT_DEADLINE" : `NETWORK_REJECTED_${result.httpStatus}` },
+        sentNothing ? 503 : 502,
+        sentNothing ? "Mạng thẻ tạm thời không khả dụng." : "Mạng thẻ từ chối yêu cầu.",
+        "PENDING",
+        deadline
       );
     }
 
-    // TIMEOUT / NETWORK_ERROR / SERVER_ERROR: outcome unknown -> reverse.
-    return reverseAndFinalize(row, v.pan, v.expiry, {
-      reason: result.outcome,
-      responseCode: null,
-      authCode: null,
-      httpStatus: 504,
-      message: "Mạng thẻ không phản hồi kịp; giao dịch đã được gửi lệnh hoàn (reversal)."
-    });
+    // TIMEOUT / NETWORK_ERROR / SERVER_ERROR / UNEXPECTED_STATUS / INVALID_RESPONSE:
+    // outcome unknown -> reverse.
+    return claimAndReverse(
+      row,
+      v.pan,
+      v.expiry,
+      {
+        reason: result.outcome,
+        unknownCode: "REVERSAL_CLAIM_FAILED",
+        responseCode: null,
+        authCode: null,
+        httpStatus: 504,
+        message: "Mạng thẻ không phản hồi kịp; giao dịch đã được gửi lệnh hoàn (reversal)."
+      },
+      deadline,
+      networkDeadline
+    );
   }
 
-  return { enabled, reason: issuer && issuer.reason, authorize };
+  const RECOVERY_DEFAULT_STATUS = { APPROVED: 201, REVERSED: 504, DECLINED: 402, ERROR: 502 };
+  const RECOVERY_MESSAGES = {
+    APPROVED: "Thanh toán thẻ thành công.",
+    REVERSED: "Giao dịch thẻ không hoàn tất và đã được hoàn (reversal).",
+    ERROR: "Giao dịch thẻ không được mạng thẻ ghi nhận."
+  };
+
+  // Final write for a recovered row: conditional on the status the sweeper leased.
+  function finalizeRecovered(row, fields, deadline) {
+    const keep = row.http_status != null && fields.status !== "APPROVED";
+    const httpStatus = keep ? Number(row.http_status) : RECOVERY_DEFAULT_STATUS[fields.status];
+    const keptMessage = keep && row.response_body && row.response_body.message;
+    const message = fields.status === "DECLINED"
+      ? declineMessage(fields.responseCode)
+      : keptMessage || RECOVERY_MESSAGES[fields.status];
+    return finalize(row.id, fields, httpStatus, message, row.status, deadline);
+  }
+
+  async function recoverOne(row, deadline, networkDeadline) {
+    const st = await issuer.status({ rrn: row.rrn, stan: row.stan, deadline: networkDeadline });
+    if (st.outcome !== "RESPONSE") return "skipped";
+    if (st.state !== "unknown" && st.amountMinor != null && st.amountMinor !== Number(row.amount_vnd)) {
+      log.error("recovery: network amount differs from the local row; manual reconciliation", {
+        id: row.id,
+        rrn: row.rrn,
+        state: st.state
+      });
+      return "skipped";
+    }
+    const debit = await db.query(`SELECT id FROM transactions WHERE id = $1::text`, [txIdFor(row)]);
+    const debited = debit.length > 0;
+
+    if (st.state === "held" && debited) {
+      await finalizeRecovered(
+        row,
+        { status: "APPROVED", responseCode: "00", transactionId: txIdFor(row), error: "RECOVERED_APPROVED" },
+        deadline
+      );
+      return "approved";
+    }
+    if (debited) {
+      // Debited locally but the network holds nothing: never auto-correct money.
+      log.error("recovery: local debit without a network hold; manual reconciliation", {
+        id: row.id,
+        rrn: row.rrn,
+        state: st.state
+      });
+      return "skipped";
+    }
+    if (st.state === "held") {
+      // PAN-less reversal: same RRN/STAN/amount/currency/terminal/merchant.
+      const rev = await issuer.reverse({
+        amountMinor: Number(row.amount_vnd),
+        stan: row.stan,
+        rrn: row.rrn,
+        deadline: networkDeadline
+      });
+      const fields = {
+        status: rev.reversed ? "REVERSED" : "REVERSAL_PENDING",
+        reversalAttempts: rev.attempts,
+        reversalResponseCode: rev.responseCode || null,
+        error: row.error || "RECOVERED"
+      };
+      if (!rev.reversed) {
+        // Still held: REVERSAL_PENDING for the next sweep (response kept as it was).
+        await finalize(row.id, fields, null, null, row.status, deadline).catch((err) => {
+          if (!(err && err.statusCode === 409)) throw err;
+        });
+        return "pending";
+      }
+      await finalizeRecovered(row, fields, deadline);
+      return "reversed";
+    }
+    if (st.state === "reversed") {
+      await finalizeRecovered(row, { status: "REVERSED", error: row.error || "RECOVERED" }, deadline);
+      return "reversed";
+    }
+    if (st.state === "declined") {
+      await finalizeRecovered(
+        row,
+        { status: "DECLINED", responseCode: st.responseCode || "05", error: row.error || "RECOVERED" },
+        deadline
+      );
+      return "declined";
+    }
+    // unknown: the network never saw this RRN. A PAN-less reversal makes the network
+    // remember it (25), so a late-arriving copy of the authorization holds nothing.
+    await issuer
+      .reverse({ amountMinor: Number(row.amount_vnd), stan: row.stan, rrn: row.rrn, deadline: networkDeadline })
+      .catch(() => null);
+    await finalizeRecovered(row, { status: "ERROR", error: "NOT_SEEN_BY_NETWORK" }, deadline);
+    return "error";
+  }
+
+  /**
+   * Bounded sweeper for authorizations a request could not finish (process died after
+   * the hold, commit outcome unknown, reversal not acknowledged before the deadline).
+   * Leases up to `limit` PENDING / REVERSAL_PENDING rows untouched for `olderThanMs`
+   * (FOR UPDATE SKIP LOCKED + updated_at bump, so concurrent sweepers do not share
+   * rows), asks the network POST /status {rrn, stan} and settles each row:
+   *   held + local debit  -> APPROVED (reconcile)
+   *   held, no debit      -> PAN-less reversal -> REVERSED (else stays REVERSAL_PENDING)
+   *   reversed            -> REVERSED;  declined -> DECLINED;  unknown -> ERROR
+   * A settled row carries an HTTP status + stored response, so a retry with the same
+   * Idempotency-Key replays it instead of answering 409.
+   */
+  async function recoverCardAuthorizations({ olderThanMs = 60_000, limit = 20 } = {}) {
+    if (!enabled) throw httpError(503, "card network unavailable");
+    const older = Math.min(parseNonNegInt(olderThanMs, 60_000), 7 * 24 * 3600 * 1000);
+    const max = Math.max(1, Math.min(parseNonNegInt(limit, 20) || 20, 100));
+    const deadline = clock() + t.deadlineMs;
+    const networkDeadline = deadline - t.dbReserveMs;
+    const rows = await db.query(
+      `UPDATE card_authorizations SET updated_at = now()
+        WHERE id IN (
+          SELECT id FROM card_authorizations
+           WHERE status IN ('PENDING', 'REVERSAL_PENDING')
+             AND updated_at <= now() - ($1::int * interval '1 millisecond')
+           ORDER BY updated_at
+           LIMIT $2::int
+           FOR UPDATE SKIP LOCKED)
+        RETURNING *`,
+      [older, max]
+    );
+    const summary = { scanned: rows.length, approved: 0, reversed: 0, declined: 0, error: 0, pending: 0, skipped: 0 };
+    for (const row of rows) {
+      if (clock() >= networkDeadline) {
+        summary.skipped++;
+        continue;
+      }
+      try {
+        summary[await recoverOne(row, deadline, networkDeadline)]++;
+      } catch (err) {
+        log.error("recovery failed for a row", { id: row.id, rrn: row.rrn, code: err && (err.statusCode || err.code || err.name) });
+        summary.skipped++;
+      }
+    }
+    log.info("card authorization recovery", summary);
+    return summary;
+  }
+
+  return { enabled, reason: issuer && issuer.reason, authorize, recoverCardAuthorizations };
+}
+
+/**
+ * Bound Prisma interactive-transaction options by a time budget: maxWait gets at most
+ * a third of it and timeout the rest, each never above the configured values.
+ */
+function boundTxOptions(base = {}, budgetMs) {
+  if (!Number.isFinite(budgetMs)) return base;
+  const budget = Math.max(2, Math.floor(budgetMs));
+  const maxWait = Math.max(1, Math.min(base.maxWait ?? 2000, Math.floor(budget / 3)));
+  const timeout = Math.max(1, Math.min(base.timeout ?? 5000, budget - maxWait));
+  return { ...base, maxWait, timeout };
 }
 
 /** Adapter over a Prisma client (raw parameterised SQL). */
@@ -439,11 +804,11 @@ function prismaDbAdapter(prisma, txOptions) {
   });
   return {
     ...wrap(prisma),
-    transaction: (fn) => prisma.$transaction((tx) => fn(wrap(tx)), txOptions)
+    transaction: (fn, opts = {}) => prisma.$transaction((tx) => fn(wrap(tx)), boundTxOptions(txOptions, opts.timeoutMs))
   };
 }
 
-/** Adapter over a PGlite (or node-postgres-like) database. */
+/** Adapter over a PGlite (or node-postgres-like) database (no transaction timeouts). */
 function pgliteDbAdapter(pg) {
   const wrap = (client) => ({
     query: async (sql, params = []) => (await client.query(sql, params)).rows
@@ -456,9 +821,15 @@ function pgliteDbAdapter(pg) {
 
 module.exports = {
   DECLINE_MESSAGES,
+  TIMING_DEFAULTS,
   declineMessage,
   luhnValid,
   validateAuthorizeBody,
+  validateCardIdempotencyKey,
+  hashIdempotencyKey,
+  txIdFor,
+  boundTxOptions,
+  resolveTiming,
   createCardAuthService,
   prismaDbAdapter,
   pgliteDbAdapter
