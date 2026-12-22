@@ -123,7 +123,7 @@ function acknowledged(body, rowsSent) {
  * acknowledgement; anything else fails the event for a retry with backoff. After a transport error or a
  * retryable status the rest of the lease is failed too, instead of hammering an unavailable service.
  */
-function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 8_000, budgetMs = 18_000, now = Date.now, onResult } = {}) {
+function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 8_000, budgetMs = 18_000, deadline, now = Date.now, onResult } = {}) {
   if (!apiUrl || !apiKey) throw new Error("AML link is not configured (AML_API_URL, AML_API_KEY)");
   async function sendOne(e, limitMs) {
     const idempotencyKey = uuidv5(`event:${e.idempotency_key}`);
@@ -156,12 +156,13 @@ function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 8_000, bu
   // The whole call must fit in the serverless limit (30 s on Vercel): stop starting new requests once the
   // budget is spent and give the rest back untried (deferred, no attempt spent).
   return async function deliver(events) {
-    const deadline = now() + budgetMs;
+    // `deadline()` is the dispatcher's overall limit (shared with the other topics), when given.
+    const until = Math.min(now() + budgetMs, typeof deadline === "function" ? deadline() : Infinity);
     const delivered = [];
     const failed = [];
     const deferred = [];
     for (let i = 0; i < events.length; i += 1) {
-      const remaining = deadline - now();
+      const remaining = until - now();
       if (remaining < 1_000) { deferred.push(...events.slice(i).map((e) => e.id)); break; }
       let out;
       try {

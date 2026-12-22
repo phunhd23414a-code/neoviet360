@@ -42,35 +42,36 @@ test('signatures verify, and tampered or stale ones do not', () => {
 
 const event = (id, merchantId = 'm1') => ({ id, payload: { merchantId, event: { id: `evt_${id}`, type: 'payment_intent.paid', data: { id } } } });
 
-test('each event is POSTed signed, without following redirects; failures stay queued', async () => {
+test('each event is POSTed signed through the checked lookup; failures stay queued', async () => {
   const sent = [];
-  const fetchFn = async (url, init) => {
-    sent.push({ url, init });
-    return new Response('', { status: sent.length === 1 ? 200 : 500 });
+  const transport = async (url, req) => {
+    sent.push({ url, req });
+    return { status: sent.length === 1 ? 200 : 400 };
   };
   const deliver = wh.makeWebhookHandler({
     loadEndpoint: async (m) => (m === 'gone' ? null : { url: 'https://shop.example.com/h', secret: 'whsec_x' }),
-    fetchFn, lookup: async () => [{ address: '93.184.216.34' }], now: () => 1_700_000_000_000,
+    transport, lookup: async () => [{ address: '93.184.216.34' }], now: () => 1_700_000_000_000,
   });
   const out = await deliver([event('a'), event('b'), event('c', 'gone')]);
   assert.deepEqual(out.delivered.sort(), ['a', 'c']); // 'c': endpoint removed, acknowledged without sending
   assert.equal(out.failed[0].id, 'b');
-  assert.match(out.failed[0].error.message, /HTTP 500/);
+  assert.match(out.failed[0].error.message, /HTTP 400/);
   assert.equal(sent.length, 2);
-  assert.equal(sent[0].init.redirect, 'manual');
-  assert.equal(sent[0].init.headers['X-NeoViet-Event-Id'], 'evt_a');
-  assert.equal(wh.verifySignature('whsec_x', sent[0].init.headers['X-NeoViet-Signature'], sent[0].init.body, { nowSeconds: 1_700_000_000 }), true);
+  assert.equal(typeof sent[0].req.lookup, 'function');
+  assert.ok(sent[0].req.timeoutMs <= 10_000);
+  assert.equal(sent[0].req.maxResponseBytes, 64 * 1024);
+  assert.equal(sent[0].req.headers['X-NeoViet-Event-Id'], 'evt_a');
+  assert.equal(wh.verifySignature('whsec_x', sent[0].req.headers['X-NeoViet-Signature'], sent[0].req.body, { nowSeconds: 1_700_000_000 }), true);
 });
 
-test('a stored URL that now resolves privately is never called', async () => {
-  let called = false;
+test('a stored URL that now resolves privately is never connected to', async () => {
   const deliver = wh.makeWebhookHandler({
     loadEndpoint: async () => ({ url: 'https://shop.example.com/h', secret: 's' }),
-    fetchFn: async () => { called = true; return new Response('', { status: 200 }); },
-    lookup: async () => [{ address: '127.0.0.1' }],
+    // The real transport, so the refusal happens in the socket's own DNS lookup.
+    lookup: async () => [{ address: '127.0.0.1', family: 4 }],
   });
   const out = await deliver([event('x')]);
-  assert.equal(called, false);
+  assert.equal(out.failed[0].id, 'x');
   assert.match(out.failed[0].error.message, /private/);
 });
 
@@ -116,7 +117,7 @@ test('the dispatcher delivers webhook events through the same outbox', async () 
   const got = [];
   const deliver = wh.makeWebhookHandler({
     loadEndpoint: async () => ({ url: 'https://shop.example.com/h', secret: 's' }),
-    fetchFn: async (_u, init) => { got.push(JSON.parse(init.body)); return new Response(null, { status: 204 }); },
+    transport: async (_u, req) => { got.push(JSON.parse(req.body)); return { status: 204 }; },
     lookup: async () => [{ address: '93.184.216.34' }],
   });
   const summary = await outbox.dispatch(db, { 'merchant.webhook': deliver });
