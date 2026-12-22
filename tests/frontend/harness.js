@@ -144,7 +144,11 @@ function liveBackend(over = {}) {
     { id: 'acc-live-main', type: 'CHECKING', name: 'Tài khoản chính', balance: '5000000', currency: 'VND', accountNumber: '1234567890', isDefault: true },
     { id: 'acc-live-save', type: 'SAVINGS', name: 'Tiết kiệm', balance: '2000000', currency: 'VND', accountNumber: '0987654321', isDefault: false }
   ];
+  const transactions = [
+    { id: 'tx-old', type: 'EXPENSE', category: 'BILLS', amount: '320000', currency: 'VND', status: 'COMPLETED', description: 'Tiền điện tháng 11', fromAccountId: 'acc-live-main', createdAt: '2026-12-01T03:00:00.000Z' }
+  ];
   const routes = {
+    'GET /api/transactions': () => ({ body: transactions.map((t) => ({ ...t })) }),
     'POST /api/auth/login': ({ body }) => (body.email === LIVE_USER.email && body.password === PASSWORD
       ? { body: { token: 'live-token', user: LIVE_USER, mode: 'live' } }
       : { status: 401, body: { message: 'Email hoặc mật khẩu không chính xác.' } }),
@@ -156,11 +160,12 @@ function liveBackend(over = {}) {
       const from = accounts.find((a) => a.id === body.fromAccountId);
       if (!from) return { status: 404, body: { message: 'Source account not found' } };
       from.balance = String(Number(from.balance) - body.amount);
+      transactions.unshift({ id: 'tx-1', type: 'TRANSFER', category: 'TRANSFER', amount: String(body.amount), currency: 'VND', status: 'COMPLETED', description: body.description, fromAccountId: from.id, createdAt: new Date().toISOString() });
       return { status: 201, body: { id: 'tx-1', status: 'COMPLETED', amount: String(body.amount) } };
     },
     ...over
   };
-  return { accounts, routes };
+  return { accounts, transactions, routes };
 }
 
 async function signIn(app, { email = LIVE_USER.email, password = PASSWORD } = {}) {

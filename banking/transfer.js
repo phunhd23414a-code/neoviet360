@@ -289,8 +289,8 @@ const TransferPage = {
         btnConfirm.classList.replace('bg-status-highlight', 'bg-status-success');
         lucide.createIcons();
 
-        // Số dư trên trang chủ phải là số dư sau giao dịch
-        if (state.isLiveSession()) await state.refreshAccounts();
+        // Trang chủ và lịch sử phải có giao dịch vừa thực hiện
+        if (state.isLiveSession()) await Promise.all([state.refreshAccounts(), state.refreshTransactions()]);
         await mockDelay(1200);
         router.navigate('dashboard');
       } catch (error) {
