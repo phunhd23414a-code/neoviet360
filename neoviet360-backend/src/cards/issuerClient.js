@@ -9,6 +9,7 @@
 // with the request, never kept).
 
 const crypto = require("crypto");
+const { outgoingHeaders } = require("../observability/context");
 
 const DEFAULTS = Object.freeze({
   timeoutMs: 5000,
@@ -170,7 +171,7 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
     try {
       const res = await doFetch(`${cfg.baseUrl}${path}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        headers: outgoingHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
         body: JSON.stringify(payload),
         signal: controller.signal
       });
