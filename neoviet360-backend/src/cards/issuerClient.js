@@ -5,8 +5,8 @@
 // JSON body sent to the simulator and nowhere else: it is never logged (logs carry
 // first6 + last4 via maskPan), never returned to callers and never thrown in errors.
 // Simulator responses are reduced to {mti, response_code, approved, auth_code};
-// request_hex/response_hex/fields are dropped (fields 11/37 are only compared with
-// the request, never kept).
+// request_hex/response_hex/fields are dropped (fields 4/11/37/39/49 are only compared
+// with the request, never kept).
 
 const crypto = require("crypto");
 
@@ -91,6 +91,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // A call is not started when less than this is left before the caller's deadline.
 const MIN_CALL_MS = 25;
 
+// ISO 4217 numeric code sent in field 49.
+const CURRENCY_VND = "704";
+
 const STATUS_STATES = new Set(["held", "reversed", "declined", "unknown"]);
 
 // The simulator's pre-processing refusal (iso8583-sim/internal/gateway errorBody):
@@ -140,7 +143,7 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
     const out = {};
     if (pan) out.pan = pan;
     out.amount_minor = Number(amountMinor);
-    out.currency = "704";
+    out.currency = CURRENCY_VND;
     out.stan = stan;
     out.rrn = rrn;
     out.terminal_id = cfg.terminalId;
@@ -185,6 +188,21 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
     }
   }
 
+  // Every ISO answer must be internally consistent and match THIS request, or it is
+  // INVALID_RESPONSE (= unknown outcome): MTI, response_code == field 39, `approved`
+  // agrees with the code, RRN (37) / STAN (11) / amount (4, n12) / currency (49) echo
+  // the request. A mismatching "approval" is never debited; it goes to the reversal path.
+  function consistencyProblem(json, payload, expectMti, rc) {
+    if (json.mti !== expectMti) return "MTI";
+    if (fieldOf(json, 39) !== rc) return "FIELD_39";
+    if (typeof json.approved !== "boolean" || json.approved !== (rc === "00")) return "APPROVED_FLAG";
+    if (fieldOf(json, 37) !== payload.rrn) return "RRN";
+    if (fieldOf(json, 11) !== payload.stan) return "STAN";
+    if (fieldOf(json, 4) !== String(payload.amount_minor).padStart(12, "0")) return "AMOUNT";
+    if (fieldOf(json, 49) !== payload.currency) return "CURRENCY";
+    return null;
+  }
+
   async function exchange(path, payload, { expectMti, deadline }) {
     const raw = await rawExchange(path, payload, deadline);
     if (raw.outcome) return raw;
@@ -195,11 +213,20 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
         ? { outcome: "REJECTED", httpStatus: status, sent: true }
         : { outcome: "UNEXPECTED_STATUS", httpStatus: status, sent: true };
     }
-    const rc = json && typeof json.response_code === "string" ? json.response_code : null;
+    if (!json || typeof json !== "object" || Array.isArray(json)) {
+      return { outcome: "INVALID_RESPONSE", httpStatus: status, sent: true };
+    }
+    const rc = typeof json.response_code === "string" ? json.response_code : null;
     if (!rc || !/^[0-9A-Z]{2}$/.test(rc)) return { outcome: "INVALID_RESPONSE", httpStatus: status, sent: true };
-    // The answer must be the response MTI for this request and echo its RRN (37) and STAN (11).
-    if (json.mti !== expectMti || fieldOf(json, 37) !== payload.rrn || fieldOf(json, 11) !== payload.stan) {
-      return { outcome: "INVALID_RESPONSE", httpStatus: status, responseCode: rc, sent: true };
+    const problem = consistencyProblem(json, payload, expectMti, rc);
+    if (problem) {
+      log.warn("inconsistent ISO answer treated as unknown outcome", {
+        path,
+        rrn: payload.rrn,
+        stan: payload.stan,
+        problem
+      });
+      return { outcome: "INVALID_RESPONSE", httpStatus: status, responseCode: rc, problem, sent: true };
     }
     const authCode = typeof json.auth_code === "string" && /^[A-Za-z0-9 ]{1,6}$/.test(json.auth_code)
       ? json.auth_code.trim()
@@ -306,28 +333,46 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
 
   /**
    * Read-only POST /status {rrn, stan}. Returns
-   * {outcome: "RESPONSE", state, responseCode, amountMinor, currency} or an unknown outcome.
+   * {outcome: "RESPONSE", state, detail, responseCode, amountMinor, currency} or an
+   * unknown outcome. The answer must echo the requested RRN and STAN; a held /
+   * reversed / declined answer must carry a positive amount, a currency and a response
+   * code consistent with the state (00 for held/reversed, non-00 for declined).
+   * Anything else is INVALID_RESPONSE, so the caller leaves the row alone.
    */
   async function status({ rrn, stan, deadline }) {
     const raw = await rawExchange("/status", { rrn, stan }, deadline);
     if (raw.outcome) return raw;
     const { status: httpStatus, json } = raw;
     if (httpStatus !== 200) return { outcome: httpStatus >= 500 ? "SERVER_ERROR" : "UNEXPECTED_STATUS", httpStatus };
-    if (!json || typeof json !== "object" || !STATUS_STATES.has(json.state)) {
-      return { outcome: "INVALID_RESPONSE", httpStatus };
+    const invalid = (problem) => {
+      log.warn("status answer rejected", { rrn, stan, problem });
+      return { outcome: "INVALID_RESPONSE", httpStatus, problem };
+    };
+    if (!json || typeof json !== "object" || Array.isArray(json) || !STATUS_STATES.has(json.state)) {
+      return invalid("STATE");
     }
+    if (json.rrn !== rrn) return invalid("RRN");
+    if (json.stan !== stan) return invalid("STAN");
     const rc = typeof json.response_code === "string" && /^[0-9A-Z]{2}$/.test(json.response_code)
       ? json.response_code
       : null;
-    const amountMinor = Number.isSafeInteger(json.amount_minor) ? json.amount_minor : null;
+    const amountMinor = Number.isSafeInteger(json.amount_minor) && json.amount_minor > 0 ? json.amount_minor : null;
+    const currency = typeof json.currency === "string" && /^[0-9]{3}$/.test(json.currency) ? json.currency : null;
+    if (json.state !== "unknown") {
+      if (amountMinor == null) return invalid("AMOUNT");
+      if (currency == null) return invalid("CURRENCY");
+      if (!rc) return invalid("RESPONSE_CODE");
+      if ((json.state === "declined") === (rc === "00")) return invalid("RESPONSE_CODE");
+    }
     const out = {
       outcome: "RESPONSE",
       state: json.state,
+      detail: typeof json.detail === "string" ? json.detail : null,
       responseCode: rc,
       amountMinor,
-      currency: typeof json.currency === "string" ? json.currency : null
+      currency
     };
-    log.info("status", { rrn, stan, state: out.state, rc });
+    log.info("status", { rrn, stan, state: out.state, detail: out.detail, rc });
     return out;
   }
 
@@ -340,6 +385,7 @@ module.exports = {
   generateStan,
   generateRrn,
   MIN_CALL_MS,
+  CURRENCY_VND,
   isSimulatorRejection,
   resolveIssuerConfig,
   createIssuerClient

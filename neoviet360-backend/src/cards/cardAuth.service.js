@@ -13,18 +13,24 @@
 //    overwritten, and a reversal is only sent after the row was claimed
 //    PENDING -> REVERSAL_PENDING under a row lock with no local debit. When the real
 //    outcome cannot be read, the row stays PENDING for recoverCardAuthorizations.
-//  * One request deadline (default 22 s < Vercel's 30 s) bounds every network call
-//    and DB transaction; a reversal that does not fit stays REVERSAL_PENDING.
+//  * One request deadline (default 22 s < Vercel's 30 s), counted from request entry
+//    (req.startedAt), bounds every network call and every DB call (each runs with the
+//    time left: Prisma timeout/maxWait + SET LOCAL statement_timeout). Too little time
+//    left before the network call => 503 without contacting the network; a reversal
+//    that does not fit stays REVERSAL_PENDING.
+//  * Recovery claims a row (PENDING/REVERSAL_PENDING -> RECOVERING with a lease token)
+//    under a row lock BEFORE any network call; approvals only commit from PENDING, so
+//    a claimed row can never be debited while a reversal is in flight.
 //  * The PAN lives only in the request body and the call to the network; it is
 //    not logged (first6+last4 only), not persisted (last4 only), not returned.
 //
-// The service talks to Postgres through a tiny adapter {query(sql, params) -> rows,
-// transaction(fn)} so production uses Prisma raw queries and tests use PGlite with
+// The service talks to Postgres through a tiny adapter {query(sql, params, {timeoutMs})
+// -> rows, transaction(fn, {timeoutMs})} so production uses Prisma raw queries and tests use PGlite with
 // the real migrations.
 
 const crypto = require("crypto");
 const { httpError } = require("../utils/httpError");
-const { maskPan, generateRrn, generateStan } = require("./issuerClient");
+const { maskPan, generateRrn, generateStan, CURRENCY_VND } = require("./issuerClient");
 
 const MAX_AMOUNT_VND = 999_999_999_999;
 
@@ -161,14 +167,28 @@ function parseNonNegInt(raw, fallback) {
 // Vercel kills the function at 30 s (vercel.json maxDuration). One request deadline
 // (default 22 s) bounds every network call and DB transaction; network work must end
 // dbReserveMs before it so the final status write still fits.
-const TIMING_DEFAULTS = Object.freeze({ deadlineMs: 22_000, dbReserveMs: 3_000, minDbTxMs: 1_000 });
+const TIMING_DEFAULTS = Object.freeze({ deadlineMs: 22_000, dbReserveMs: 3_000, minDbTxMs: 1_000, minNetworkMs: 1_000 });
+
+// Recovery never touches a row younger than this, whatever the caller asks: it must be
+// well past any request that could still be working on it (deadline <= 25 s).
+const MIN_RECOVERY_AGE_MS = 60_000;
+// A sweeper's claim expires after this; the next sweep may then take the row over.
+const RECOVERY_LEASE_MS = 120_000;
+
+function isDbTimeout(err) {
+  if (!err) return false;
+  if (err.code === "P2028" || err.code === "P1008" || err.code === "57014") return true;
+  if (err.meta && /57014/.test(String(err.meta.code))) return true;
+  return /time(d)? ?out|statement timeout|canceling statement/i.test(String(err.message || ""));
+}
 
 function resolveTiming(env = process.env) {
   const deadlineMs = Math.min(parseNonNegInt(env.CARD_AUTH_DEADLINE_MS, TIMING_DEFAULTS.deadlineMs) || TIMING_DEFAULTS.deadlineMs, 25_000);
   return {
     deadlineMs,
     dbReserveMs: Math.min(parseNonNegInt(env.CARD_AUTH_DB_RESERVE_MS, TIMING_DEFAULTS.dbReserveMs), deadlineMs),
-    minDbTxMs: TIMING_DEFAULTS.minDbTxMs
+    minDbTxMs: TIMING_DEFAULTS.minDbTxMs,
+    minNetworkMs: TIMING_DEFAULTS.minNetworkMs
   };
 }
 
@@ -177,6 +197,9 @@ const defaultLogger = {
   warn: (msg, meta) => console.warn(`[card-auth] ${msg}`, JSON.stringify(meta || {})),
   error: (msg, meta) => console.error(`[card-auth] ${msg}`, JSON.stringify(meta || {}))
 };
+
+const DEADLINE_MESSAGE =
+  "Không đủ thời gian xử lý thanh toán thẻ; chưa gửi tới mạng thẻ. Vui lòng thử lại với cùng Idempotency-Key.";
 
 const OUTCOME_UNKNOWN_MESSAGE =
   "Chưa xác nhận được kết quả thanh toán thẻ; hệ thống sẽ tự đối soát. Vui lòng thử lại sau với cùng Idempotency-Key.";
@@ -195,9 +218,31 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
   const clock = now || (issuer && issuer.now) || Date.now;
   const t = { ...resolveTiming(), ...(timing || {}) };
 
-  // DB transaction budget: what is left before the deadline, never below minDbTxMs
-  // (a final status write must be attempted even when the network used its share).
+  // DB budget: what is left before the deadline, never below minDbTxMs (a final
+  // status write must be attempted even when the network used its share).
   const txOpts = (deadline) => ({ timeoutMs: Math.max(t.minDbTxMs, deadline - clock()) });
+
+  const deadlineError = () => httpError(503, DEADLINE_MESSAGE, { code: "CARD_AUTH_DEADLINE" });
+
+  // A single statement bounded by the time left (the adapter turns timeoutMs into a
+  // connection wait + statement timeout).
+  const q = (sql, params, deadline) => db.query(sql, params, txOpts(deadline));
+
+  // Before anything reached the network: no time left, or a DB call that timed out,
+  // is a clean 503 (nothing was sent; the client may retry with the same key).
+  async function preNetwork(deadline, fn) {
+    if (deadline - clock() < t.minDbTxMs) throw deadlineError();
+    try {
+      return await fn();
+    } catch (err) {
+      if (err && err.statusCode) throw err;
+      if (isDbTimeout(err) || clock() >= deadline) {
+        log.warn("card authorization DB call exceeded the request budget", { code: err && (err.code || err.name) });
+        throw deadlineError();
+      }
+      throw err;
+    }
+  }
 
   function publicBody(row, extra = {}) {
     return {
@@ -221,16 +266,17 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
     };
   }
 
-  async function findByIdempotencyKey(userId, keyHash) {
-    const rows = await db.query(
+  async function findByIdempotencyKey(userId, keyHash, deadline) {
+    const rows = await q(
       `SELECT * FROM card_authorizations WHERE user_id = $1::text AND idempotency_key = $2::text`,
-      [userId, keyHash]
+      [userId, keyHash],
+      deadline
     );
     return rows[0] || null;
   }
 
   // A row with a stored response is replayed; PENDING (or a status without a stored
-  // response yet) means another request or the recovery job still owns it.
+  // response yet, e.g. RECOVERING) means another request or the recovery job owns it.
   function settled(row, { replayed }) {
     if (!row || row.status === "PENDING" || row.http_status == null) {
       throw httpError(409, "A card payment with this Idempotency-Key is still in progress");
@@ -252,9 +298,9 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
    * idempotent replay never sees a final status without its response. When the row
    * already moved on, its stored result is returned instead (409 if it has none).
    */
-  async function finalize(id, fields, httpStatus, message, from, deadline) {
+  async function finalize(id, fields, httpStatus, message, from, deadline, leaseToken = null) {
     const fromList = Array.isArray(from) ? from : [from];
-    const placeholders = fromList.map((_, i) => `$${10 + i}::text`).join(", ");
+    const placeholders = fromList.map((_, i) => `$${11 + i}::text`).join(", ");
     const out = await db.transaction(async (tx) => {
       const rows = await tx.query(
         `UPDATE card_authorizations
@@ -266,8 +312,10 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
                 error = COALESCE($7::text, error),
                 http_status = COALESCE($8::int, http_status),
                 transaction_id = COALESCE($9::text, transaction_id),
+                recovery_token = NULL, recovery_lease_until = NULL, recovery_prev_status = NULL,
                 updated_at = now()
           WHERE id = $1::text AND status IN (${placeholders})
+            AND ($10::text IS NULL OR recovery_token = $10::text)
           RETURNING *`,
         [
           id,
@@ -279,6 +327,7 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
           fields.error ?? null,
           httpStatus ?? null,
           fields.transactionId ?? null,
+          leaseToken,
           ...fromList
         ]
       );
@@ -302,7 +351,8 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
         wanted: fields.status,
         current: out.row && out.row.status
       });
-      return settled(out.row, { replayed: false });
+      // `stale` lets recovery tell "someone else settled it" from its own write.
+      return { ...settled(out.row, { replayed: false }), stale: true };
     }
     return out.result;
   }
@@ -333,11 +383,12 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
 
   // The real outcome cannot be determined right now: leave the row PENDING (with an
   // error note when the DB still answers) for recoverCardAuthorizations; never reverse.
-  async function outcomeUnknown(row, code) {
+  async function outcomeUnknown(row, code, deadline) {
     try {
-      await db.query(
+      await q(
         `UPDATE card_authorizations SET error = $2::text WHERE id = $1::text AND status = 'PENDING'`,
-        [row.id, code]
+        [row.id, code],
+        deadline
       );
     } catch {
       /* the DB is unreachable: the row stays PENDING without the note */
@@ -352,9 +403,9 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
     try {
       claim = await claimForReversal(row.id, opts.reason, deadline);
     } catch {
-      return outcomeUnknown(row, opts.unknownCode || "CLAIM_FAILED");
+      return outcomeUnknown(row, opts.unknownCode || "CLAIM_FAILED", deadline);
     }
-    if (claim.debitExists) return outcomeUnknown(row, "DEBIT_WITHOUT_APPROVAL");
+    if (claim.debitExists) return outcomeUnknown(row, "DEBIT_WITHOUT_APPROVAL", deadline);
     if (!claim.claimed) {
       log.warn("authorization not reversed: no longer pending", { id: row.id, status: claim.row && claim.row.status });
       return settled(claim.row, { replayed: false });
@@ -469,9 +520,11 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
   /**
    * @returns {Promise<{httpStatus:number, body:object, replayed:boolean}>}
    */
-  async function authorize({ userId, cardId, idempotencyKey, body }) {
+  async function authorize({ userId, cardId, idempotencyKey, body, startedAt }) {
     if (!enabled) throw httpError(503, "card network unavailable");
-    const deadline = clock() + t.deadlineMs;
+    // The budget starts at request entry (auth middleware, body parsing included).
+    const start = Number.isFinite(startedAt) ? Math.min(startedAt, clock()) : clock();
+    const deadline = start + t.deadlineMs;
     const networkDeadline = deadline - t.dbReserveMs;
     // Key and body are validated before any query touches the DB.
     const keyHash = hashIdempotencyKey(validateCardIdempotencyKey(idempotencyKey));
@@ -479,16 +532,17 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
     const requestHash = requestHashFor(cardId, v);
     const panLast4 = v.pan.slice(-4);
 
-    const existing = await findByIdempotencyKey(userId, keyHash);
+    const existing = await preNetwork(deadline, () => findByIdempotencyKey(userId, keyHash, deadline));
     if (existing) return replayOrConflict(existing, requestHash);
 
-    const cards = await db.query(
+    const cards = await preNetwork(deadline, () => q(
       `SELECT c.id, c.user_id, c.account_id, c.last4, c.is_frozen, c.limit_amount::text AS limit_amount,
               c.spent::text AS spent, a.balance::text AS balance, a.currency AS account_currency
          FROM cards c JOIN accounts a ON a.id = c.account_id AND a.user_id = c.user_id
         WHERE c.id = $1::text AND c.user_id = $2::text`,
-      [cardId, userId]
-    );
+      [cardId, userId],
+      deadline
+    ));
     const card = cards[0];
     if (!card) throw httpError(404, "Card not found");
     if (card.is_frozen) throw httpError(403, "Card is frozen");
@@ -505,12 +559,16 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
       throw httpError(402, "Card spending limit exceeded", { code: "CARD_LIMIT" });
     }
 
+    // Not enough time left to write the PENDING row, call the network and still write
+    // the result: refuse now, before anything is held.
+    if (networkDeadline - clock() < t.minNetworkMs + t.minDbTxMs) throw deadlineError();
+
     // Write-ahead record (PENDING) before contacting the network.
     let row = null;
     for (let attempt = 0; attempt < 3 && !row; attempt++) {
       let inserted;
       try {
-        inserted = await db.query(
+        inserted = await preNetwork(deadline, () => q(
           `INSERT INTO card_authorizations
              (id, user_id, card_id, account_id, rrn, stan, amount_vnd, currency, status, pan_last4, idempotency_key, request_hash)
            VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::bigint, 'VND', 'PENDING', $8::text, $9::text, $10::text)
@@ -527,8 +585,9 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
             panLast4,
             keyHash,
             requestHash
-          ]
-        );
+          ],
+          deadline
+        ));
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
         inserted = [];
@@ -538,7 +597,7 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
         break;
       }
       // Conflict: a concurrent request with the same key won, or an RRN collision.
-      const raced = await findByIdempotencyKey(userId, keyHash);
+      const raced = await preNetwork(deadline, () => findByIdempotencyKey(userId, keyHash, deadline));
       if (raced) return replayOrConflict(raced, requestHash);
     }
     if (!row) throw httpError(503, "Could not allocate a unique RRN; retry");
@@ -553,14 +612,18 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
       amount_vnd: v.amountVnd
     });
 
-    const result = await issuer.authorize({
-      pan: v.pan,
-      amountMinor: v.amountVnd,
-      stan: row.stan,
-      rrn: row.rrn,
-      expiry: v.expiry,
-      deadline: networkDeadline
-    });
+    // The DB calls above may have eaten the network's share: never start an
+    // authorization that could not get an answer in time (nothing is sent).
+    const result = networkDeadline - clock() < t.minNetworkMs
+      ? { outcome: "DEADLINE", sent: false }
+      : await issuer.authorize({
+        pan: v.pan,
+        amountMinor: v.amountVnd,
+        stan: row.stan,
+        rrn: row.rrn,
+        expiry: v.expiry,
+        deadline: networkDeadline
+      });
 
     if (result.outcome === "RESPONSE" && result.approved) {
       try {
@@ -648,134 +711,203 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
     ERROR: "Giao dịch thẻ không được mạng thẻ ghi nhận."
   };
 
-  // Final write for a recovered row: conditional on the status the sweeper leased.
-  function finalizeRecovered(row, fields, deadline) {
+  // Final write for a claimed row: only while it is still RECOVERING under our lease
+  // (a lost lease is an error, so the sweep counts the row as skipped).
+  async function finalizeRecovered(row, token, fields, deadline) {
     const keep = row.http_status != null && fields.status !== "APPROVED";
     const httpStatus = keep ? Number(row.http_status) : RECOVERY_DEFAULT_STATUS[fields.status];
     const keptMessage = keep && row.response_body && row.response_body.message;
     const message = fields.status === "DECLINED"
       ? declineMessage(fields.responseCode)
       : keptMessage || RECOVERY_MESSAGES[fields.status];
-    return finalize(row.id, fields, httpStatus, message, row.status, deadline);
+    const res = await finalize(row.id, fields, httpStatus, message, "RECOVERING", deadline, token);
+    if (res && res.stale) throw httpError(409, "recovery lease lost");
+    return res;
   }
 
-  async function recoverOne(row, deadline, networkDeadline) {
+  // Not confirmed yet: REVERSAL_PENDING (stored response kept as it was) so the next
+  // sweep tries again. Swallows "already moved on" (lease lost to another sweeper).
+  async function keepReversalPending(row, token, rev, deadline) {
+    await finalize(
+      row.id,
+      {
+        status: "REVERSAL_PENDING",
+        reversalAttempts: rev.attempts,
+        reversalResponseCode: rev.responseCode || null,
+        error: row.error || "RECOVERY_REVERSAL_UNCONFIRMED"
+      },
+      null,
+      null,
+      "RECOVERING",
+      deadline,
+      token
+    ).catch((err) => {
+      if (!(err && err.statusCode === 409)) throw err;
+    });
+    return "pending";
+  }
+
+  function manual(row, what, st) {
+    log.error(`recovery: ${what}; left for manual reconciliation`, {
+      id: row.id,
+      rrn: row.rrn,
+      state: st && st.state,
+      detail: (st && st.detail) || null
+    });
+    return "skipped";
+  }
+
+  // `row` is RECOVERING under `token` (claimed under a row lock before this runs), so no
+  // request can approve/debit it meanwhile (commitApproval requires PENDING). A row
+  // this function does not finalize stays claimed and is released (status restored)
+  // by the sweep's final release.
+  async function recoverOne(row, token, deadline, networkDeadline) {
     const st = await issuer.status({ rrn: row.rrn, stan: row.stan, deadline: networkDeadline });
     if (st.outcome !== "RESPONSE") return "skipped";
-    if (st.state !== "unknown" && st.amountMinor != null && st.amountMinor !== Number(row.amount_vnd)) {
-      log.error("recovery: network amount differs from the local row; manual reconciliation", {
-        id: row.id,
-        rrn: row.rrn,
-        state: st.state
-      });
-      return "skipped";
+    const amount = Number(row.amount_vnd);
+    if (st.state !== "unknown" && (st.amountMinor !== amount || st.currency !== CURRENCY_VND)) {
+      return manual(row, "network amount/currency differs from the local row", st);
     }
-    const debit = await db.query(`SELECT id FROM transactions WHERE id = $1::text`, [txIdFor(row)]);
+    if (st.state === "unknown" && st.detail === "stan_mismatch") {
+      return manual(row, "the network knows this RRN with another STAN", st);
+    }
+    const debit = await q(`SELECT id FROM transactions WHERE id = $1::text`, [txIdFor(row)], deadline);
     const debited = debit.length > 0;
 
     if (st.state === "held" && debited) {
       await finalizeRecovered(
         row,
+        token,
         { status: "APPROVED", responseCode: "00", transactionId: txIdFor(row), error: "RECOVERED_APPROVED" },
         deadline
       );
       return "approved";
     }
-    if (debited) {
-      // Debited locally but the network holds nothing: never auto-correct money.
-      log.error("recovery: local debit without a network hold; manual reconciliation", {
-        id: row.id,
-        rrn: row.rrn,
-        state: st.state
-      });
-      return "skipped";
-    }
-    if (st.state === "held") {
-      // PAN-less reversal: same RRN/STAN/amount/currency/terminal/merchant.
-      const rev = await issuer.reverse({
-        amountMinor: Number(row.amount_vnd),
-        stan: row.stan,
-        rrn: row.rrn,
-        deadline: networkDeadline
-      });
-      const fields = {
-        status: rev.reversed ? "REVERSED" : "REVERSAL_PENDING",
-        reversalAttempts: rev.attempts,
-        reversalResponseCode: rev.responseCode || null,
-        error: row.error || "RECOVERED"
-      };
-      if (!rev.reversed) {
-        // Still held: REVERSAL_PENDING for the next sweep (response kept as it was).
-        await finalize(row.id, fields, null, null, row.status, deadline).catch((err) => {
-          if (!(err && err.statusCode === 409)) throw err;
-        });
-        return "pending";
-      }
-      await finalizeRecovered(row, fields, deadline);
-      return "reversed";
-    }
+    // Debited locally but the network holds nothing: never auto-correct money.
+    if (debited) return manual(row, "local debit without a network hold", st);
+
     if (st.state === "reversed") {
-      await finalizeRecovered(row, { status: "REVERSED", error: row.error || "RECOVERED" }, deadline);
+      await finalizeRecovered(row, token, { status: "REVERSED", error: row.error || "RECOVERED" }, deadline);
       return "reversed";
     }
     if (st.state === "declined") {
       await finalizeRecovered(
         row,
-        { status: "DECLINED", responseCode: st.responseCode || "05", error: row.error || "RECOVERED" },
+        token,
+        { status: "DECLINED", responseCode: st.responseCode, error: row.error || "RECOVERED" },
         deadline
       );
       return "declined";
     }
-    // unknown: the network never saw this RRN. A PAN-less reversal makes the network
-    // remember it (25), so a late-arriving copy of the authorization holds nothing.
-    await issuer
-      .reverse({ amountMinor: Number(row.amount_vnd), stan: row.stan, rrn: row.rrn, deadline: networkDeadline })
-      .catch(() => null);
-    await finalizeRecovered(row, { status: "ERROR", error: "NOT_SEEN_BY_NETWORK" }, deadline);
-    return "error";
+
+    // held (release the hold) or unknown (the network never saw this RRN: a PAN-less
+    // reversal makes it remember the RRN, 25, so a late copy of the authorization is
+    // refused). PAN-less: same RRN/STAN/amount/currency/terminal/merchant.
+    const rev = await issuer.reverse({ amountMinor: amount, stan: row.stan, rrn: row.rrn, deadline: networkDeadline });
+    const fields = {
+      reversalAttempts: rev.attempts,
+      reversalResponseCode: rev.responseCode || null,
+      error: row.error || "RECOVERED"
+    };
+    // Only a confirmed outcome (00 = released, 25 = RRN recorded, nothing held) settles
+    // the row; anything else (no time to send, retries exhausted, 12) keeps it open.
+    if (!rev.reversed) return keepReversalPending(row, token, rev, deadline);
+    if (st.state === "unknown" && rev.responseCode === "25") {
+      await finalizeRecovered(row, token, { ...fields, status: "ERROR", error: "NOT_SEEN_BY_NETWORK" }, deadline);
+      return "error";
+    }
+    await finalizeRecovered(row, token, { ...fields, status: "REVERSED" }, deadline);
+    return "reversed";
   }
 
   /**
    * Bounded sweeper for authorizations a request could not finish (process died after
    * the hold, commit outcome unknown, reversal not acknowledged before the deadline).
-   * Leases up to `limit` PENDING / REVERSAL_PENDING rows untouched for `olderThanMs`
-   * (FOR UPDATE SKIP LOCKED + updated_at bump, so concurrent sweepers do not share
-   * rows), asks the network POST /status {rrn, stan} and settles each row:
-   *   held + local debit  -> APPROVED (reconcile)
-   *   held, no debit      -> PAN-less reversal -> REVERSED (else stays REVERSAL_PENDING)
-   *   reversed            -> REVERSED;  declined -> DECLINED;  unknown -> ERROR
+   * Runs from the outbox dispatcher (scheduled) and from POST /api/internal/cards/recover.
+   *
+   * 1. Claims up to `limit` rows in ONE locked statement: PENDING / REVERSAL_PENDING
+   *    rows untouched for max(olderThanMs, 60 s), plus RECOVERING rows whose lease
+   *    expired -> RECOVERING with this sweep's token (FOR UPDATE SKIP LOCKED, so a row
+   *    whose approval is committing right now is skipped, and an approval that comes
+   *    later finds the row no longer PENDING and cannot debit).
+   * 2. Per row: POST /status {rrn, stan} (answer checked: RRN/STAN echo, amount,
+   *    currency, state/code consistency) and
+   *      held + local debit  -> APPROVED (reconcile)
+   *      held, no debit      -> PAN-less reversal: 00/25 -> REVERSED, else REVERSAL_PENDING
+   *      unknown             -> PAN-less reversal: 25 -> ERROR, 00 -> REVERSED, else REVERSAL_PENDING
+   *      reversed -> REVERSED;  declined -> DECLINED
+   *      unreadable / mismatching answer -> untouched (manual reconciliation logged)
+   * 3. Rows it did not settle get their previous status back.
    * A settled row carries an HTTP status + stored response, so a retry with the same
    * Idempotency-Key replays it instead of answering 409.
+   *
+   * @param {object} [opts]
+   * @param {number} [opts.olderThanMs]  minimum row age (never below 60 s)
+   * @param {number} [opts.limit]        rows per sweep (1..100)
+   * @param {number} [opts.budgetMs]     total time for this sweep (<= the request deadline)
    */
-  async function recoverCardAuthorizations({ olderThanMs = 60_000, limit = 20 } = {}) {
+  async function recoverCardAuthorizations({ olderThanMs = MIN_RECOVERY_AGE_MS, limit = 20, budgetMs } = {}) {
     if (!enabled) throw httpError(503, "card network unavailable");
-    const older = Math.min(parseNonNegInt(olderThanMs, 60_000), 7 * 24 * 3600 * 1000);
+    const minAge = Math.max(MIN_RECOVERY_AGE_MS, 2 * t.deadlineMs);
+    const older = Math.max(minAge, Math.min(parseNonNegInt(olderThanMs, minAge), 7 * 24 * 3600 * 1000));
     const max = Math.max(1, Math.min(parseNonNegInt(limit, 20) || 20, 100));
-    const deadline = clock() + t.deadlineMs;
-    const networkDeadline = deadline - t.dbReserveMs;
-    const rows = await db.query(
-      `UPDATE card_authorizations SET updated_at = now()
+    const budget = Math.max(1, Math.min(t.deadlineMs, Number.isFinite(budgetMs) ? budgetMs : t.deadlineMs));
+    const deadline = clock() + budget;
+    const networkDeadline = deadline - Math.min(t.dbReserveMs, Math.floor(budget / 3));
+    const token = `rcv_${crypto.randomUUID()}`;
+    const rows = await q(
+      `UPDATE card_authorizations
+          SET recovery_prev_status = CASE WHEN status = 'RECOVERING' THEN recovery_prev_status ELSE status END,
+              status = 'RECOVERING',
+              recovery_token = $3::text,
+              recovery_lease_until = now() + ($4::int * interval '1 millisecond'),
+              updated_at = now()
         WHERE id IN (
           SELECT id FROM card_authorizations
-           WHERE status IN ('PENDING', 'REVERSAL_PENDING')
-             AND updated_at <= now() - ($1::int * interval '1 millisecond')
+           WHERE (status IN ('PENDING', 'REVERSAL_PENDING')
+                  AND updated_at <= now() - ($1::int * interval '1 millisecond'))
+              OR (status = 'RECOVERING' AND recovery_lease_until <= now())
            ORDER BY updated_at
            LIMIT $2::int
            FOR UPDATE SKIP LOCKED)
+          AND (status IN ('PENDING', 'REVERSAL_PENDING')
+               OR (status = 'RECOVERING' AND recovery_lease_until <= now()))
         RETURNING *`,
-      [older, max]
+      [older, max, token, RECOVERY_LEASE_MS],
+      deadline
     );
     const summary = { scanned: rows.length, approved: 0, reversed: 0, declined: 0, error: 0, pending: 0, skipped: 0 };
-    for (const row of rows) {
-      if (clock() >= networkDeadline) {
-        summary.skipped++;
-        continue;
+    try {
+      for (const row of rows) {
+        if (networkDeadline - clock() < t.minNetworkMs) {
+          summary.skipped++;
+          continue;
+        }
+        try {
+          summary[await recoverOne(row, token, deadline, networkDeadline)]++;
+        } catch (err) {
+          log.error("recovery failed for a row", { id: row.id, rrn: row.rrn, code: err && (err.statusCode || err.code || err.name) });
+          summary.skipped++;
+        }
       }
-      try {
-        summary[await recoverOne(row, deadline, networkDeadline)]++;
-      } catch (err) {
-        log.error("recovery failed for a row", { id: row.id, rrn: row.rrn, code: err && (err.statusCode || err.code || err.name) });
-        summary.skipped++;
+    } finally {
+      // Give every row this sweep did not settle its previous status back (a failure
+      // here only delays it until the lease expires).
+      if (rows.length > 0) {
+        try {
+          await q(
+            `UPDATE card_authorizations
+                SET status = recovery_prev_status, recovery_token = NULL, recovery_lease_until = NULL,
+                    recovery_prev_status = NULL, updated_at = now()
+              WHERE recovery_token = $1::text AND status = 'RECOVERING'`,
+            [token],
+            deadline
+          );
+        } catch (err) {
+          log.error("recovery: releasing unsettled rows failed; they wait for the lease to expire", {
+            code: err && (err.code || err.name)
+          });
+        }
       }
     }
     log.info("card authorization recovery", summary);
@@ -797,18 +929,37 @@ function boundTxOptions(base = {}, budgetMs) {
   return { ...base, maxWait, timeout };
 }
 
-/** Adapter over a Prisma client (raw parameterised SQL). */
+// Inside a transaction, cap every statement (and so a slow or locked query) at the
+// transaction's own timeout on the server side too.
+async function setStatementTimeout(tx, timeoutMs) {
+  await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${Math.max(1, Math.floor(timeoutMs))}`);
+}
+
+/**
+ * Adapter over a Prisma client (raw parameterised SQL). With {timeoutMs}, a query or a
+ * transaction gets a connection wait (maxWait) + timeout bounded by it, and
+ * SET LOCAL statement_timeout so the database itself stops a slow statement.
+ */
 function prismaDbAdapter(prisma, txOptions) {
   const wrap = (client) => ({
     query: (sql, params = []) => client.$queryRawUnsafe(sql, ...params)
   });
+  const run = (fn, opts = {}) => {
+    const bounded = boundTxOptions(txOptions, opts.timeoutMs);
+    return prisma.$transaction(async (tx) => {
+      if (Number.isFinite(opts.timeoutMs)) await setStatementTimeout(tx, bounded.timeout);
+      return fn(tx);
+    }, bounded);
+  };
   return {
-    ...wrap(prisma),
-    transaction: (fn, opts = {}) => prisma.$transaction((tx) => fn(wrap(tx)), boundTxOptions(txOptions, opts.timeoutMs))
+    query: (sql, params = [], opts = {}) => (Number.isFinite(opts.timeoutMs)
+      ? run((tx) => tx.$queryRawUnsafe(sql, ...params), opts)
+      : prisma.$queryRawUnsafe(sql, ...params)),
+    transaction: (fn, opts = {}) => run((tx) => fn(wrap(tx)), opts)
   };
 }
 
-/** Adapter over a PGlite (or node-postgres-like) database (no transaction timeouts). */
+/** Adapter over a PGlite (or node-postgres-like) database (timeouts are ignored). */
 function pgliteDbAdapter(pg) {
   const wrap = (client) => ({
     query: async (sql, params = []) => (await client.query(sql, params)).rows
@@ -822,6 +973,9 @@ function pgliteDbAdapter(pg) {
 module.exports = {
   DECLINE_MESSAGES,
   TIMING_DEFAULTS,
+  MIN_RECOVERY_AGE_MS,
+  RECOVERY_LEASE_MS,
+  isDbTimeout,
   declineMessage,
   luhnValid,
   validateAuthorizeBody,

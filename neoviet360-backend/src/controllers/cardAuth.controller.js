@@ -7,7 +7,7 @@ const { extractIdempotencyKey } = require("../utils/idempotency");
 const { getPrismaTransactionOptions } = require("../utils/prismaTx");
 const { shouldUseDemoFallback } = require("../utils/dbHealth");
 const { createIssuerClient } = require("../cards/issuerClient");
-const { createCardAuthService, prismaDbAdapter } = require("../cards/cardAuth.service");
+const { createCardAuthService, prismaDbAdapter, MIN_RECOVERY_AGE_MS } = require("../cards/cardAuth.service");
 
 let overrideService = null;
 
@@ -39,7 +39,9 @@ const authorizeCardPayment = asyncHandler(async (req, res) => {
     userId: req.userId,
     cardId: String(req.params.id),
     idempotencyKey,
-    body: req.body
+    body: req.body,
+    // Stamped by the first middleware in app.js: the deadline covers auth + parsing.
+    startedAt: req.startedAt
   });
   if (result.replayed) res.set("Idempotency-Replayed", "true");
   res.status(result.httpStatus).json(result.body);
@@ -69,7 +71,9 @@ function boundedInt(raw, fallback, min, max) {
 }
 
 // POST /api/internal/cards/recover  (Authorization: Bearer <secret>)
-// Body (optional): {"older_than_ms": 60000, "limit": 20}
+// Body (optional): {"older_than_ms": 60000, "limit": 20}. Manual / ops trigger: the
+// scheduled path is the outbox dispatcher (runDispatch). older_than_ms is clamped to
+// >= 60 s here and again in the service.
 const recoverCardAuthorizations = asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
   const secret = recoverySecret();
@@ -79,7 +83,7 @@ const recoverCardAuthorizations = asyncHandler(async (req, res) => {
   if (!service.enabled) throw httpError(503, "card network unavailable");
   const body = req.body && typeof req.body === "object" ? req.body : {};
   const summary = await service.recoverCardAuthorizations({
-    olderThanMs: boundedInt(body.older_than_ms, 60_000, 0, 7 * 24 * 3600 * 1000),
+    olderThanMs: boundedInt(body.older_than_ms, MIN_RECOVERY_AGE_MS, MIN_RECOVERY_AGE_MS, 7 * 24 * 3600 * 1000),
     limit: boundedInt(body.limit, 20, 1, 50)
   });
   res.status(200).json({ ok: true, ...summary });

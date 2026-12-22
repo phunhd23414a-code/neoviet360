@@ -254,8 +254,10 @@ Flow:
 2. Write a `PENDING` row with a fresh RRN (12 chars `[0-9A-Z]`, `UNIQUE`) and STAN
    (6 digits) **before** calling the network.
 3. `POST /authorize` with a 5 s timeout; `91` is retried once with the same RRN/STAN.
-   An answer only counts when it is HTTP 200 with MTI `0110` (`0410` for reversals)
-   and echoes field 37 (RRN) and field 11 (STAN) of the request. Only the gateway's
+   An answer only counts when it is HTTP 200 with MTI `0110` (`0410` for reversals),
+   `response_code` equal to field 39, `approved` equal to (code == `00`), and echoes
+   field 37 (RRN), field 11 (STAN), field 4 (amount, n12) and field 49 (currency
+   `704`) of the request; any inconsistency is an unknown outcome (reversal path). Only the gateway's
    documented input refusal (HTTP 400/413 with exactly `{"error": "..."}`) means
    "nothing held"; every other status or malformed answer is an **unknown outcome**.
 4. `00` → one DB transaction that first locks the row (`FOR UPDATE`): conditional
@@ -278,22 +280,44 @@ Flow:
    (`Idempotency-Replayed: true`); different body → 422; still in flight → 409.
 
 Deadline: one request deadline (`CARD_AUTH_DEADLINE_MS`, default 22 s, capped at
-25 s; Vercel stops the function at 30 s). Network calls must finish
+25 s; Vercel stops the function at 30 s), counted from request entry (`req.startedAt`,
+stamped by the first middleware, so auth middleware time counts). Every DB call —
+idempotency lookup, card lookup, `PENDING` insert, error note, recovery queries —
+runs with the time left (Prisma `timeout`/`maxWait` + `SET LOCAL statement_timeout`);
+a DB timeout or too little time left before the network call → 503
+`CARD_AUTH_DEADLINE`, nothing sent. Network calls must finish
 `CARD_AUTH_DB_RESERVE_MS` (3 s) before it: every call gets min(`ISO8583_TIMEOUT_MS`,
 time left), no reversal attempt or backoff starts when it would not fit (the row is
 then left `REVERSAL_PENDING` for the recovery job), and each Prisma transaction gets
 `timeout` + `maxWait` bounded by the time left (never above `PRISMA_TX_TIMEOUT_MS` /
 `PRISMA_TX_MAX_WAIT_MS`).
 
-Recovery: `recoverCardAuthorizations({ olderThanMs, limit })` leases up to `limit`
-`PENDING` / `REVERSAL_PENDING` rows untouched for `olderThanMs` (`FOR UPDATE SKIP
-LOCKED`), asks `POST /status {rrn, stan}` and settles each one: `held` + local
-`Transaction` → `APPROVED`; `held` without one → **PAN-less** `POST /reverse` (same
-RRN/STAN/amount/currency/terminal/merchant, no `pan`) → `REVERSED` (else stays
-`REVERSAL_PENDING`); `reversed` → `REVERSED`; `declined` → `DECLINED`; `unknown` →
-`ERROR` (after a PAN-less reversal so a late copy of the authorization holds
-nothing). Settled rows carry an HTTP status and response, so a retry with the same
-`Idempotency-Key` replays them instead of 409. Run it with
+Recovery: `recoverCardAuthorizations({ olderThanMs, limit, budgetMs })` first
+**claims** up to `limit` rows in one locked statement (`FOR UPDATE SKIP LOCKED`):
+`PENDING` / `REVERSAL_PENDING` rows untouched for max(`olderThanMs`, 60 s) — the
+60 s floor is enforced by the service and the route, whatever the caller asks — and
+`RECOVERING` rows whose lease expired, all → `RECOVERING` with this sweep's lease
+token (2 min lease). Approvals only commit from `PENDING`, so a claimed row can never
+be debited while recovery talks to the network. Then, per row, `POST /status
+{rrn, stan}` — the answer must echo the RRN and STAN and, for held/reversed/declined,
+carry the row's amount, currency `704` and a code consistent with the state, or the
+row is left alone (logged for manual reconciliation) — and:
+`held` + local `Transaction` → `APPROVED`; `held` without one → **PAN-less**
+`POST /reverse` (same RRN/STAN/amount/currency/terminal/merchant, no `pan`):
+`00`/`25` → `REVERSED`, otherwise `REVERSAL_PENDING`; `reversed` → `REVERSED`;
+`declined` → `DECLINED`; `unknown` → PAN-less reversal: `25` (the network now
+records the RRN, a late authorization is refused) → `ERROR`, `00` → `REVERSED`,
+anything else (not sent in time, retries exhausted, `12`) → `REVERSAL_PENDING` for
+the next sweep; `unknown` with `stan_mismatch` → manual. Final writes are
+conditional on still holding the lease; rows the sweep did not settle get their
+previous status back. Settled rows carry an HTTP status and response, so a retry
+with the same `Idempotency-Key` replays them instead of 409.
+
+Schedule: the outbox dispatcher (`runDispatch`, run every 10 min by
+`.github/workflows/outbox-dispatch.yml` → `POST /api/internal/outbox/dispatch`)
+runs a recovery sweep first when `ISO8583_SIM_URL` is configured (limit 10, at most
+8 s / 40 % of the dispatch budget, errors isolated so outbox delivery always runs)
+and reports it as `card_recovery` in its result. Manual trigger:
 `POST /api/internal/cards/recover` (`Authorization: Bearer $CARD_RECOVERY_SECRET`, or
 `OUTBOX_DISPATCH_SECRET`; unset or shorter than 16 chars → 503, wrong bearer → 401;
 optional body `{"older_than_ms": 60000, "limit": 20}`).
@@ -315,11 +339,11 @@ unavailable`; must be `https` when `NODE_ENV=production`), optional
 `CARD_AUTH_DEADLINE_MS` (22000), `CARD_AUTH_DB_RESERVE_MS` (3000),
 `CARD_RECOVERY_SECRET` (recovery route).
 
-Known gaps: nothing schedules the recovery route yet (call it from a cron or the
-outbox dispatcher); rows whose network amount differs from the local row, or that are
-debited locally while the network holds nothing, are only logged for manual
-reconciliation; the queries before the first transaction (idempotency lookup, card
-lookup, `PENDING` insert) have no per-query timeout of their own.
+Known gaps: rows whose network answer differs from the local row (amount, currency,
+STAN), or that are debited locally while the network holds nothing, are only logged
+for manual reconciliation; the recovery race tests run on PGlite (one connection), so
+the claim/approval interleavings are tested in both orders but not with two real
+concurrent PostgreSQL sessions.
 
 ## Running
 

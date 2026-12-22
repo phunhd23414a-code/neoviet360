@@ -27,6 +27,13 @@ const app = express();
 // Vercel terminates TLS one hop in front of the function; req.ip must be the real client for rate limits.
 app.set("trust proxy", 1);
 
+// Request entry time: time-boxed handlers (card authorization) count their deadline
+// from here, so auth middleware and body parsing are inside the serverless budget.
+app.use((req, _res, next) => {
+  req.startedAt = Date.now();
+  next();
+});
+
 // Parse allowed origins from env var - support multiple origins for different deployments
 const allowedOrigins = (process.env.FRONTEND_ORIGIN || "http://localhost:5500,http://127.0.0.1:5500")
   .split(",")
