@@ -1,6 +1,8 @@
 // neoviet360/components/Header.js
 const Header = {
   render: (container, currentRoute) => {
+    if (window.HomeShell?.has(currentRoute)) return HomeShell.renderHeader(container, currentRoute);
+
     // 1. Menu điều hướng
     const menuItems = [
       { id: 'dashboard', label: 'Trang chủ' },

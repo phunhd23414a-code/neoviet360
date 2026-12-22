@@ -2,6 +2,7 @@
 const BottomNav = {
   render: (container, currentRoute) => {
     if (!container) return;
+    if (window.HomeShell?.has(currentRoute)) return HomeShell.renderBottomNav(container, currentRoute);
     
     const navItems = [
       { id: 'dashboard', icon: 'home', label: 'Trang chủ' },

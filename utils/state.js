@@ -44,6 +44,7 @@ const state = {
   goals: [],
   currentPage: 'login',
   isLoading: false,
+  loadError: { accounts: false, transactions: false }, // lần tải gần nhất bị lỗi (khác với danh sách rỗng)
   theme: 'light',
 
   // Phiên live (đăng nhập bằng DB thật): tài khoản phải lấy từ backend, không dùng file demo
@@ -56,9 +57,11 @@ const state = {
   // Tải lại tài khoản thật từ backend. Trả về false (giữ nguyên dữ liệu cũ) nếu không tải được.
   async refreshAccounts() {
     try {
+      this.loadError.accounts = true;
       const rows = await api.accounts.list();
       if (!Array.isArray(rows)) return false;
       this.accounts = rows.map(normalizeAccount);
+      this.loadError.accounts = false;
       return true;
     } catch (error) {
       console.error('Lỗi khi tải tài khoản từ máy chủ:', error);
@@ -69,9 +72,11 @@ const state = {
   // Tải lại lịch sử giao dịch thật (mới nhất trước). Trả về false và giữ dữ liệu cũ nếu không tải được.
   async refreshTransactions() {
     try {
+      this.loadError.transactions = true;
       const rows = await api.transactions.list({ limit: 100 });
       if (!Array.isArray(rows)) return false;
       this.transactions = rows.map(normalizeTransaction);
+      this.loadError.transactions = false;
       return true;
     } catch (error) {
       console.error('Lỗi khi tải giao dịch từ máy chủ:', error);
@@ -97,6 +102,7 @@ const state = {
     this.notifications = [];
     this.budgets = {};
     this.chatHistory = [];
+    this.loadError = { accounts: false, transactions: false };
     try {
       localStorage.removeItem('neoviet_state');
     } catch (error) {
@@ -122,6 +128,7 @@ const state = {
       
       // Load thêm data từ localStorage nếu có để ghi đè/cập nhật
       this.load();
+      this.loadError = { accounts: !accounts && !this.accounts.length, transactions: !transactions && !this.transactions.length };
 
       if (live) {
         // Không bao giờ hiển thị số dư hay giao dịch demo (file hoặc localStorage) cho phiên live

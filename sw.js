@@ -1,15 +1,24 @@
-const CACHE_NAME = 'neoviet360-v3';
+const CACHE_NAME = 'neoviet360-v4';
 const ASSETS = [
   './',
   './index.html',
   './styles/globals.css',
   './styles/theme.css',
   './styles/components.css',
+  './styles/shell.css',
   './config.js',
   './utils/state.js',
   './utils/router.js',
+  './components/Icons.js',
+  './components/HomeShell.js',
+  './pages/DashboardPage.js',
   './public/logo.svg',
-  './public/favicon.svg'
+  './public/favicon.svg',
+  './public/logo-mark.svg',
+  './public/home-wave.svg',
+  './public/home-wave-small.svg',
+  './public/fonts/reddit-sans-vietnamese.woff2',
+  './public/fonts/reddit-sans-latin.woff2'
 ];
 
 // API endpoints to NEVER cache - always fetch fresh

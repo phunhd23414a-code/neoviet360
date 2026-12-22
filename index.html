@@ -8,6 +8,11 @@
             if (savedTheme === 'light') {
                 document.documentElement.classList.add('light-mode');
             }
+            // Đang đăng nhập và mở trang chủ: bật nền mới ngay (xem components/HomeShell.js)
+            const signedIn = [sessionStorage, localStorage].some((s) => s.getItem('neoviet_token') && Number(s.getItem('neoviet_session_expires_at')) > Date.now());
+            if (signedIn && ['', '#/', '#/dashboard'].includes(location.hash)) {
+                document.documentElement.dataset.shell = 'dashboard';
+            }
         })();
     </script>
     <meta charset="UTF-8">
@@ -75,6 +80,7 @@
     <link rel="stylesheet" href="./styles/globals.css">
     <link rel="stylesheet" href="./styles/theme.css">
     <link rel="stylesheet" href="./styles/components.css">
+    <link rel="stylesheet" href="./styles/shell.css">
 </head>
 <body class="bg-ai-bg text-ai-text font-sans antialiased selection:bg-status-highlight/30 selection:text-white min-h-screen relative native-scrollbar">
     
@@ -154,6 +160,8 @@
 
 <script src="./components/Chart.js"></script>
 <script src="./components/BackButton.js"></script>
+<script src="./components/Icons.js"></script>
+<script src="./components/HomeShell.js"></script>
 <script src="./components/Header.js"></script>
 <script src="./components/BottomNav.js"></script>
 <script src="./components/UserMenu.js"></script>
@@ -366,7 +374,7 @@
             function animate(now = performance.now()) {
                 animationId = requestAnimationFrame(animate);
 
-                if (document.hidden) return;
+                if (document.hidden || document.documentElement.dataset.shell) return;
 
                 const delta = Math.min(32, now - lastFrameTime);
                 lastFrameTime = now;

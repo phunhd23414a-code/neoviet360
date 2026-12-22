@@ -58,6 +58,8 @@ const router = {
       }
     }
 
+    window.HomeShell?.apply(page);
+
     const appContainer = document.getElementById('app');
     const authContainer = document.getElementById('auth-layout');
 
@@ -152,6 +154,17 @@ const router = {
     }
   },
 
+  /** Khung trang chủ trong lúc chờ dữ liệu lần đầu, thay cho màn hình trống. Chưa bấm được gì cho tới khi có dữ liệu. */
+  _showLoading(page) {
+    const app = document.getElementById('app');
+    app.classList.remove('hidden');
+    document.getElementById('auth-layout').classList.add('hidden');
+    Header.render(document.getElementById('header-container'), page);
+    BottomNav.render(document.getElementById('bottom-nav-container'), page);
+    DashboardPage.renderLoading(document.getElementById('main-content'));
+    app.inert = true;
+  },
+
   init: async () => {
     try {
       if (window.auth && typeof auth.initSession === 'function') {
@@ -159,10 +172,10 @@ const router = {
       }
 
       if (auth.isLoggedIn()) {
-        await state.initData();
-
         const hash = window.location.hash.replace('#/', '');
         const page = hash ? hash : 'dashboard';
+        if (window.HomeShell?.has(page)) router._showLoading(page);
+        await state.initData();
         router.navigate(page);
       } else {
         router.navigate('login');
@@ -171,6 +184,8 @@ const router = {
       console.error('Router init error:', err);
       router.navigate('login');
     }
+
+    document.getElementById('app').inert = false;
 
     // Lắng nghe hashchange (Back/Forward của trình duyệt)
     window.addEventListener('hashchange', () => {
