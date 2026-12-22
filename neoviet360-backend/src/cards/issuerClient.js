@@ -83,7 +83,9 @@ function resolveIssuerConfig(env = process.env) {
     reversalBackoffMs: parsePositiveInt(env.ISO8583_REVERSAL_BACKOFF_MS, DEFAULTS.reversalBackoffMs, { allowZero: true }),
     authRetriesOn91: parsePositiveInt(env.ISO8583_AUTH_RETRIES_ON_91, DEFAULTS.authRetriesOn91, { allowZero: true }),
     terminalId: String(env.ISO8583_TERMINAL_ID || DEFAULTS.terminalId).slice(0, 8),
-    merchantId: String(env.ISO8583_MERCHANT_ID || DEFAULTS.merchantId).slice(0, 15)
+    merchantId: String(env.ISO8583_MERCHANT_ID || DEFAULTS.merchantId).slice(0, 15),
+    // Shared secret the simulator checks when its ISO_SIM_TOKEN is set (sent as a bearer token).
+    token: String(env.ISO8583_SIM_TOKEN || "").trim() || null
   };
 }
 
@@ -175,7 +177,11 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
     try {
       const res = await doFetch(`${cfg.baseUrl}${path}`, {
         method: "POST",
-        headers: outgoingHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        headers: outgoingHeaders({
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          ...(cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {})
+        }),
         body: JSON.stringify(payload),
         signal: controller.signal
       });
