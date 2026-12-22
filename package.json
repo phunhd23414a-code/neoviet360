@@ -32,6 +32,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^26.6.11",
+    "jsdom": "^27.4.0",
     "typescript": "^7.0.2"
   }
 }
