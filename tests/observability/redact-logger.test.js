@@ -85,7 +85,7 @@ describe("logger", () => {
     assert.equal(lines[0].level, "info");
     assert.match(event.ts, /^\d{4}-\d{2}-\d{2}T/);
     assert.equal(event.msg, "paid with 411111******1111");
-    assert.equal(event.request_id, "req-00042", "reserved envelope fields cannot be overwritten");
+    assert.equal(event.request_id, ctx.requestId, "reserved envelope fields cannot be overwritten");
     assert.equal(event.trace_id, ctx.traceId);
     assert.equal(event.span_id, ctx.spanId);
     assert.equal(event.userEmail, "c***@example.com");

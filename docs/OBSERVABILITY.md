@@ -45,11 +45,16 @@ Every line is a single JSON object on stdout (`warn`/`error` on stderr):
   The raw request path is **never** logged, exported or used as a metric label: path segments are
   client-controlled (account ids, card numbers, phone numbers, tokens, including on 404s), so telemetry only
   carries the route template. Spans carry `http.route`, not `url.path`.
-* Error line (`type: "error"`, from `middleware/errorHandler.js`): `error_name`, `error_code` (only short
-  code-like values), `error_type` (body-parser type), `error_message` (redacted, long tokens masked, 300 chars max),
-  `route`, `method`. Malformed JSON bodies log only a fixed message and return
-  `400 {"message":"Malformed JSON request body"}`; other body-parser errors return a fixed message per type.
-* Blocked CORS origin (`type: "cors"`): `origin`, redacted and cut to 200 characters; the response never echoes it.
+* Error line (`type: "error"`, from `middleware/errorHandler.js`): `error_name`, `error_code`, `error_type`
+  (each only if identifier-like and unchanged by strict redaction), `status`, `route`, `method`.
+  `error_message` is logged **only for 5xx**, after `redactStrict()` (300 chars max). 4xx messages describe the
+  client's own input (validation errors interpolate body/query values) and are never logged; the response
+  still carries them, passed through `redactStrict()`. Malformed JSON bodies return
+  `400 {"message":"Malformed JSON request body"}`, undecodable path parameters (Express `URIError`)
+  `400 {"message":"Malformed URL parameter"}`; other body-parser errors return a fixed message per type.
+* Blocked CORS origin (`type: "cors"`): the Origin value is **never** logged, only `reason: "origin_not_allowed"`,
+  `origin_length` and `origin_fingerprint` (first 12 hex of an HMAC-SHA256 with a per-process random key, so
+  repeats can be correlated within an instance but the value cannot be recovered by hashing a dictionary).
 * Application code: `const { logger } = require("./observability"); logger.info("msg", { ...fields })`.
   Inside a request the correlation ids are added automatically.
 
@@ -71,8 +76,14 @@ Card masking is intentionally aggressive (no Luhn check): a 13-digit millisecond
 inside a message will also be masked. Numbers stored as JSON numbers are never touched.
 UUIDs and hex trace ids are not masked.
 
-Untrusted free text (error messages, rejected CORS origins) additionally goes through `redactUntrusted()`:
-runs of 32+ token characters mixing letters and digits become `[REDACTED]`, and the result is length-limited.
+`redactUntrusted()` adds: runs of 32+ token characters mixing letters and digits become `[REDACTED]`, and the
+result is length-limited.
+
+Error messages (logged 5xx messages, all error-handler responses) go through `redactStrict()`, which on top of
+the secret rules replaces with `[REDACTED]`: any run of 6+ digits (single space/dot/dash/slash separators and a
+leading `+` allowed; covers VN phones `0xx…`/`+84…`/`84…`, 10-digit account numbers, PANs), `acc-…` account ids,
+Prisma `cuid()` ids, UUIDs, and long letter+digit tokens. It is lossy on purpose: a 6+ digit amount written
+without separators is masked too.
 
 ## Trace context
 
@@ -80,9 +91,9 @@ runs of 32+ token characters mixing letters and digits become `[REDACTED]`, and 
   version `00` exactly 55 chars). Valid → same `trace_id`, caller's span becomes `parent_span_id`, flags kept.
   Absent/invalid → new random trace id, flags `01` (sampled).
 * Each request gets a new server `span_id`. Response header: `traceparent: 00-<trace_id>-<server span_id>-<flags>`.
-* `X-Request-Id`: honoured only if it is a UUID, or matches `^[A-Za-z0-9-]{8,64}$` with no run of 9+ digits
-  (dashes ignored), so it cannot carry a card number, phone number or token; otherwise a UUID v4 is generated.
-  The sanitized id is what is echoed back, logged, exported and forwarded by `outgoingHeaders()`.
+* `X-Request-Id`: the client value is **ignored**. No syntax filter can tell an opaque id from an account id,
+  token or phone number, so every request gets an internal UUID v4, which is returned in the response header,
+  logged, exported and forwarded by `outgoingHeaders()`. Clients correlate via the response header.
 * CORS allows `traceparent` and `X-Request-Id` request headers and exposes both response headers to the browser.
 
 ### Outbound propagation

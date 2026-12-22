@@ -21,7 +21,7 @@ const { checkDbAvailability, triggerSupabaseRestore } = require("./utils/dbHealt
 const { isProductionRuntime } = require("./config/jwt");
 const { isPaymentsCryptoConfigured } = require("./payments/crypto");
 const { requestObservability, metricsHandler, logger } = require("./observability");
-const { redactUntrusted } = require("./observability/redact");
+const { fingerprint } = require("./observability/redact");
 
 const app = express();
 
@@ -62,9 +62,15 @@ app.use(cors({
       return callback(null, true);
     }
 
-    // Log blocked origins for debugging; the Origin header is client-controlled, so redact and
-    // length-limit it, and keep it out of the error message (which reaches the error handler).
-    logger.warn("CORS origin blocked", { type: "cors", origin: redactUntrusted(origin, 200) });
+    // The Origin header is client-controlled and can carry phone numbers, account ids or tokens
+    // (even in the host name), so it is never logged: only a fixed reason code, its length and a
+    // keyed fingerprint for correlating repeats. It is also kept out of the error message.
+    logger.warn("CORS origin blocked", {
+      type: "cors",
+      reason: "origin_not_allowed",
+      origin_length: String(origin).length,
+      origin_fingerprint: fingerprint(origin)
+    });
     const corsError = new Error("CORS origin not allowed");
     corsError.code = "CORS_ORIGIN_NOT_ALLOWED";
     return callback(corsError);

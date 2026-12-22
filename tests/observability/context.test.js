@@ -69,15 +69,16 @@ describe("request context", () => {
     }
   });
 
-  it("honours a valid X-Request-Id and replaces an invalid one", () => {
-    assert.equal(createRequestContext({ "x-request-id": "abc-123-XyZ" }).requestId, "abc-123-XyZ");
+  it("never uses the client X-Request-Id, even a well-formed one", () => {
     const uuid = "550e8400-e29b-41d4-a716-446655440000";
-    assert.equal(createRequestContext({ "x-request-id": uuid }).requestId, uuid);
-    for (const bad of ["has space", "x".repeat(65), "<script>", "", "short", "abc-123_X.y:z", undefined, ["a-b-c-d-e-f"]]) {
-      const id = createRequestContext({ "x-request-id": bad }).requestId;
-      assert.notEqual(id, bad);
-      assert.match(id, /^[0-9a-f-]{36}$/);
+    for (const client of ["abc-123-XyZ", uuid, "has space", "", undefined, ["a-b-c-d-e-f"]]) {
+      const id = createRequestContext({ "x-request-id": client }).requestId;
+      assert.notEqual(id, client);
+      assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     }
+    const a1 = createRequestContext({ "x-request-id": uuid }).requestId;
+    const a2 = createRequestContext({ "x-request-id": uuid }).requestId;
+    assert.notEqual(a1, a2, "a fresh id per request");
   });
 
   it("rejects request ids that could carry card numbers, phone numbers or tokens", () => {
@@ -91,7 +92,10 @@ describe("request context", () => {
       "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig", // JWT (dots)
       "Bearer abcdefghijklmnop",
       ["sk", "live", "x".repeat(24)].join("_"), // underscore
-      "t".repeat(65)
+      "t".repeat(65),
+      "acc-77aa1b2c", // account id
+      "acc-main-001",
+      "+84912345678"
     ];
     for (const bad of leaky) {
       const id = createRequestContext({ "x-request-id": bad }).requestId;
@@ -115,13 +119,14 @@ describe("outgoingHeaders()", () => {
 
   it("propagates the current trace across async boundaries", async () => {
     const ctx = createRequestContext({ traceparent: VALID, "x-request-id": "req-00001" });
+    assert.notEqual(ctx.requestId, "req-00001");
     const headers = await runWithContext(ctx, async () => {
       await new Promise((r) => setTimeout(r, 5));
       await Promise.resolve();
       return outgoingHeaders({ "Content-Type": "application/json" });
     });
     assert.equal(headers.traceparent, `00-${TRACE}-${ctx.spanId}-01`);
-    assert.equal(headers["x-request-id"], "req-00001");
+    assert.equal(headers["x-request-id"], ctx.requestId);
     assert.equal(headers["Content-Type"], "application/json");
     assert.ok(parseTraceparent(headers.traceparent));
   });

@@ -13,12 +13,9 @@ const HEX_16 = /^[0-9a-f]{16}$/;
 const HEX_2 = /^[0-9a-f]{2}$/;
 const ZERO_TRACE = "0".repeat(32);
 const ZERO_SPAN = "0".repeat(16);
-// Incoming X-Request-Id is client-controlled and ends up in every log line, span and outbound
-// header, so it must not be able to carry a card number, phone number or token. Accept only a
-// canonical UUID or a short opaque id with no long digit run (dashes ignored when counting).
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const REQUEST_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
-const LONG_DIGIT_RUN_RE = /[0-9]{9,}/;
+// Incoming X-Request-Id is client-controlled. Any value we accepted would end up in every log
+// line, span and outbound header, and no syntax filter can tell an opaque id from an account id,
+// token or phone number, so the client value is never used: every request gets an internal UUID.
 
 function randomHex(bytes) {
   let hex;
@@ -57,19 +54,12 @@ function formatTraceparent(traceId, spanId, flags = "01") {
   return `00-${traceId}-${spanId}-${flags}`;
 }
 
-function isValidRequestId(value) {
-  if (typeof value !== "string") return false;
-  if (UUID_RE.test(value)) return true;
-  return REQUEST_ID_RE.test(value) && !LONG_DIGIT_RUN_RE.test(value.replace(/-/g, ""));
-}
-
 /** Build the context for an incoming request from its headers. */
 function createRequestContext(headers = {}) {
   const incoming = parseTraceparent(headers.traceparent);
-  const rawRequestId = headers["x-request-id"];
-  const requestId = isValidRequestId(rawRequestId) ? rawRequestId : crypto.randomUUID();
   return {
-    requestId,
+    // Always internal: the client's X-Request-Id header is ignored (see above).
+    requestId: crypto.randomUUID(),
     traceId: incoming ? incoming.traceId : newTraceId(),
     spanId: newSpanId(),
     parentSpanId: incoming ? incoming.parentSpanId : undefined,
@@ -110,7 +100,6 @@ module.exports = {
   runWithContext,
   currentTraceparent,
   outgoingHeaders,
-  isValidRequestId,
   isSampled,
   newTraceId,
   newSpanId

@@ -1,5 +1,7 @@
 "use strict";
 
+const crypto = require("node:crypto");
+
 // Secret / PII redaction applied to every structured log event before it is serialised.
 
 const REDACTED = "[REDACTED]";
@@ -77,6 +79,50 @@ function redactUntrusted(input, maxLen = 512) {
   return s;
 }
 
+// Strict mode (error messages that may interpolate client input). Any run of 6+ digits, allowing
+// single space/dot/dash/slash separators and a leading "+", covers VN phone numbers (0xx / +84 /
+// 84 prefixes, 9-11 digits), 10-digit account numbers and PANs; account ids cover the seed/demo
+// "acc-..." ids and Prisma cuid() ids; UUIDs cover any other entity id.
+const DIGIT_RUN_RE = /\+?[0-9](?:[ ./-]?[0-9]){5,}/g;
+const ACCOUNT_ID_RE = /\bacc[-_][A-Za-z0-9_-]+/gi;
+const CUID_RE = /\bc[a-z0-9]{20,31}\b/g;
+const UUID_ANY_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+/**
+ * Strict redaction for free-text error messages: secrets first (so tokens are matched whole),
+ * then every identifier-like value (digit runs >= 6, account ids, cuids, UUIDs), emails and long
+ * opaque tokens. Lossy on purpose: amounts of 6+ digits written without separators are masked too.
+ */
+function redactStrict(input, maxLen = 512) {
+  let s = String(input == null ? "" : input);
+  if (s.length > MAX_STRING) s = s.slice(0, MAX_STRING);
+  s = s
+    .replace(BEARER_RE, (_m, scheme) => `${scheme} ${REDACTED}`)
+    .replace(JWT_RE, REDACTED)
+    .replace(KV_SECRET_RE, (_m, key, sep) => `${key}${sep}${REDACTED}`)
+    .replace(UUID_ANY_RE, REDACTED)
+    .replace(ACCOUNT_ID_RE, REDACTED)
+    .replace(CUID_RE, (m) => (/[0-9]/.test(m) ? REDACTED : m))
+    .replace(DIGIT_RUN_RE, REDACTED)
+    .replace(EMAIL_RE, (_m, first, _rest, domain) => `${first}***@${domain}`)
+    .replace(LONG_TOKEN_RE, (m) => (/[0-9]/.test(m) && /[A-Za-z]/.test(m) ? REDACTED : m));
+  if (s.length > maxLen) s = `${s.slice(0, maxLen)}...[truncated]`;
+  return s;
+}
+
+// Per-process key: fingerprints let operators correlate repeated values within one instance, but
+// cannot be reversed by hashing a dictionary of phone numbers / account numbers offline.
+const FINGERPRINT_KEY = crypto.randomBytes(32);
+
+/** Keyed SHA-256 (HMAC) fingerprint of an untrusted value: first 12 hex chars only. */
+function fingerprint(value) {
+  return crypto
+    .createHmac("sha256", FINGERPRINT_KEY)
+    .update(String(value == null ? "" : value))
+    .digest("hex")
+    .slice(0, 12);
+}
+
 function serializeError(err, depth, seen) {
   const out = {
     name: err.name,
@@ -121,4 +167,4 @@ function redactValue(value, depth = 0, seen = new WeakSet()) {
   return out;
 }
 
-module.exports = { redactValue, redactString, redactUntrusted, isSensitiveKey, maskCard, REDACTED };
+module.exports = { redactValue, redactString, redactUntrusted, redactStrict, fingerprint, isSensitiveKey, maskCard, REDACTED };

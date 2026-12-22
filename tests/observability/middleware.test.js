@@ -47,20 +47,21 @@ describe("request observability middleware", () => {
     });
     after(() => close(server));
 
-    it("continues an incoming traceparent and echoes request id", async () => {
+    it("continues an incoming traceparent and replaces the client request id", async () => {
       const res = await request(server, {
         path: "/api/accounts/acc-1",
         headers: { traceparent: `00-${TRACE}-${PARENT}-01`, "X-Request-Id": "client-req-7" }
       });
       assert.equal(res.status, 200);
-      assert.equal(res.headers["x-request-id"], "client-req-7");
+      assert.notEqual(res.headers["x-request-id"], "client-req-7");
+      assert.match(res.headers["x-request-id"], /^[0-9a-f-]{36}$/);
       const tp = parseTraceparent(res.headers.traceparent);
       assert.equal(tp.traceId, TRACE);
       assert.notEqual(tp.parentSpanId, PARENT, "response carries the server span id");
       // outgoingHeaders() inside the handler (after an await) carries the same context
       const body = JSON.parse(res.raw);
       assert.equal(body.outgoing.traceparent, res.headers.traceparent);
-      assert.equal(body.outgoing["x-request-id"], "client-req-7");
+      assert.equal(body.outgoing["x-request-id"], res.headers["x-request-id"]);
     });
 
     it("creates a new trace when traceparent is invalid", async () => {
