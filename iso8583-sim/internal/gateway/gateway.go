@@ -116,7 +116,7 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, mti string) {
 	// Decode the wire bytes again so the issuer only ever sees what was on the wire.
 	wireReq, err := iso8583.Unpack(reqBytes)
 	if err != nil {
-		g.logger().Error("gateway: request round-trip failed", "err", err)
+		g.logger().Error("gateway: request round-trip failed", "err_code", codecErr(err))
 		writeJSON(w, http.StatusInternalServerError, errorBody{"internal codec error"})
 		return
 	}
@@ -127,13 +127,13 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, mti string) {
 	}
 	respBytes, err := resp.Pack()
 	if err != nil {
-		g.logger().Error("gateway: response pack failed", "err", err)
+		g.logger().Error("gateway: response pack failed", "err_code", codecErr(err))
 		writeJSON(w, http.StatusInternalServerError, errorBody{"internal codec error"})
 		return
 	}
 	wireResp, err := iso8583.Unpack(respBytes)
 	if err != nil {
-		g.logger().Error("gateway: response round-trip failed", "err", err)
+		g.logger().Error("gateway: response round-trip failed", "err_code", codecErr(err))
 		writeJSON(w, http.StatusInternalServerError, errorBody{"internal codec error"})
 		return
 	}
@@ -160,6 +160,16 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, mti string) {
 		"request_hex", out.RequestHex,
 	)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// codecErr renders a codec error as content-free "code" or "code:field N",
+// so internal-error logs never quote message bytes.
+func codecErr(err error) string {
+	code, field := iso8583.ErrorCode(err)
+	if field > 0 {
+		return fmt.Sprintf("%s:field %d", code, field)
+	}
+	return code
 }
 
 // MaskedFields renders a message's fields as strings keyed by field number,

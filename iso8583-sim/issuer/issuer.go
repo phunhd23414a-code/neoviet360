@@ -5,9 +5,13 @@
 package issuer
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"fmt"
-	"math/rand/v2"
+	mrand "math/rand/v2"
 	"strconv"
 	"sync"
 	"time"
@@ -86,11 +90,22 @@ type cardState struct {
 
 func (c *cardState) available() int64 { return c.Balance - c.held }
 
+// authRecord is what the issuer remembers about an authorization, keyed by
+// RRN. It deliberately does not keep the PAN: it keeps a keyed hash of it
+// (HMAC-SHA256 with a per-process random key, so the stored value cannot be
+// brute-forced back to a PAN without that key) plus the identifying fields a
+// reversal must repeat, and a pointer to the card whose hold it placed.
 type authRecord struct {
-	fingerprint string
-	stan        string
-	pan         string
-	amount      int64
+	fingerprint [32]byte // keyed hash of the idempotency-relevant fields
+	panHash     [32]byte
+	stan        string // DE11
+	procCode    string // DE3
+	amountField string // DE4 exactly as received (n12)
+	currency    string // DE49
+	terminal    string // DE41
+	merchant    string // DE42
+	amount      int64  // parsed DE4; held amount when approved
+	card        *cardState
 	approved    bool
 	reversed    bool
 	response    *iso8583.Message
@@ -102,7 +117,8 @@ type Issuer struct {
 	cards      map[string]*cardState
 	auths      map[string]*authRecord // by RRN (field 37)
 	tombstones map[string]bool        // RRNs reversed before the authorization arrived
-	rng        *rand.Rand
+	rng        *mrand.Rand
+	hashKey    []byte // per-process key for PAN / fingerprint hashing
 	chaos      float64
 	now        func() time.Time
 	authSeq    uint64
@@ -125,11 +141,16 @@ func New(cfg Config) *Issuer {
 	if chaos > 1 {
 		chaos = 1
 	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		panic("issuer: crypto/rand unavailable: " + err.Error())
+	}
 	is := &Issuer{
 		cards:      make(map[string]*cardState, len(cards)),
 		auths:      make(map[string]*authRecord),
 		tombstones: make(map[string]bool),
-		rng:        rand.New(rand.NewPCG(cfg.Seed, cfg.Seed^0x9E3779B97F4A7C15)),
+		rng:        mrand.New(mrand.NewPCG(cfg.Seed, cfg.Seed^0x9E3779B97F4A7C15)),
+		hashKey:    key,
 		chaos:      chaos,
 		now:        now,
 	}
@@ -202,10 +223,30 @@ func missing(req *iso8583.Message, fields ...int) bool {
 	return false
 }
 
-func fingerprint(req *iso8583.Message) string {
-	f := req.Fields
-	return f[2] + "|" + f[3] + "|" + f[4] + "|" + f[11] + "|" + f[41] + "|" + f[42] + "|" + f[49]
+// keyedHash is HMAC-SHA256(hashKey, parts joined with 0x00 separators).
+// ISO 8583 field values never contain 0x00, so the encoding is unambiguous.
+func (is *Issuer) keyedHash(parts ...string) [32]byte {
+	mac := hmac.New(sha256.New, is.hashKey)
+	for i, p := range parts {
+		if i > 0 {
+			mac.Write([]byte{0})
+		}
+		mac.Write([]byte(p))
+	}
+	var out [32]byte
+	copy(out[:], mac.Sum(nil))
+	return out
 }
+
+func (is *Issuer) panHash(pan string) [32]byte { return is.keyedHash("pan", pan) }
+
+// fingerprint identifies "the same authorization" for idempotent resends.
+func (is *Issuer) fingerprint(req *iso8583.Message) [32]byte {
+	f := req.Fields
+	return is.keyedHash("auth", f[2], f[3], f[4], f[11], f[41], f[42], f[49])
+}
+
+func sameHash(a, b [32]byte) bool { return subtle.ConstantTimeCompare(a[:], b[:]) == 1 }
 
 func (is *Issuer) chaosHit() bool {
 	return is.chaos > 0 && is.rng.Float64() < is.chaos
@@ -222,8 +263,8 @@ func (is *Issuer) authorize(req *iso8583.Message) *iso8583.Message {
 
 	rrn := req.Fields[37]
 	if rec, ok := is.auths[rrn]; ok {
-		if rec.fingerprint == fingerprint(req) {
-			return rec.response.Clone() // idempotent resend: same answer, no new hold
+		if sameHash(rec.fingerprint, is.fingerprint(req)) {
+			return rec.replay(req) // idempotent resend: same answer, no new hold
 		}
 		return respond(req, RCDuplicate, "") // same RRN, different content
 	}
@@ -238,21 +279,39 @@ func (is *Issuer) authorize(req *iso8583.Message) *iso8583.Message {
 
 	rc, amount, card := is.decide(req)
 	rec := &authRecord{
-		fingerprint: fingerprint(req),
+		fingerprint: is.fingerprint(req),
+		panHash:     is.panHash(req.Fields[2]),
 		stan:        req.Fields[11],
-		pan:         req.Fields[2],
+		procCode:    req.Fields[3],
+		amountField: req.Fields[4],
+		currency:    req.Fields[49],
+		terminal:    req.Fields[41],
+		merchant:    req.Fields[42],
 		amount:      amount,
 	}
 	authCode := ""
 	if rc == RCApproved {
 		card.held += amount
+		rec.card = card
 		is.authSeq++
 		authCode = fmt.Sprintf("A%05d", is.authSeq%100000)
 		rec.approved = true
 	}
-	rec.response = respond(req, rc, authCode)
+	resp := respond(req, rc, authCode)
+	rec.response = resp.Clone()
+	delete(rec.response.Fields, 2) // keep no PAN at rest; replay re-adds it from the resend
 	is.auths[rrn] = rec
-	return rec.response.Clone()
+	return resp
+}
+
+// replay returns the stored response for an identical resend. The stored copy
+// has no field 2; the resend's fingerprint matched, so its PAN is the original.
+func (rec *authRecord) replay(req *iso8583.Message) *iso8583.Message {
+	resp := rec.response.Clone()
+	if pan, ok := req.Fields[2]; ok {
+		resp.Fields[2] = pan
+	}
+	return resp
 }
 
 // decide applies the business rules in order. The card is non-nil only for 00.
@@ -307,25 +366,45 @@ func (is *Issuer) reverse(req *iso8583.Message) *iso8583.Message {
 		is.tombstones[rrn] = true
 		return respond(req, RCNoOriginal, "")
 	}
-	amount, err := strconv.ParseInt(req.Fields[4], 10, 64)
-	if err != nil || rec.pan != req.Fields[2] || rec.amount != amount {
-		return respond(req, RCNoOriginal, "")
-	}
-	if orig, ok := req.Fields[90]; ok {
-		// Original data elements: MTI(4) STAN(6) date/time(10) acquirer(11) forwarder(11).
-		if orig[:4] != "0100" || orig[4:10] != rec.stan {
-			return respond(req, RCNoOriginal, "")
-		}
+	if !rec.matchesReversal(is, req) {
+		// The RRN exists but the reversal does not describe that authorization
+		// (different PAN, amount, currency, processing code, terminal, merchant
+		// or original STAN). Answer 12 and leave the hold untouched: releasing
+		// it would let a reversal in another currency/amount free a VND hold,
+		// and 25 would wrongly tell the acquirer the issuer never saw the RRN.
+		return respond(req, RCInvalidTxn, "")
 	}
 	if rec.approved && !rec.reversed {
-		if card, ok := is.cards[rec.pan]; ok {
-			card.held -= rec.amount
+		if rec.card != nil {
+			rec.card.held -= rec.amount
 		}
 		rec.reversed = true
 	}
 	// Already reversed, or the original was declined: nothing (more) to
 	// release, acknowledge so the acquirer stops retrying.
 	return respond(req, RCApproved, "")
+}
+
+// matchesReversal reports whether a reversal repeats the identifying data of
+// the stored authorization. Field lengths are fixed by the codec (DE4 n12,
+// DE49 n3, DE41 ans8, DE42 ans15, DE90 n42), so exact string comparison is
+// the right test; DE4 is compared as received, not as a parsed integer.
+func (rec *authRecord) matchesReversal(is *Issuer, req *iso8583.Message) bool {
+	f := req.Fields
+	if !sameHash(rec.panHash, is.panHash(f[2])) {
+		return false
+	}
+	if f[4] != rec.amountField || f[49] != rec.currency || f[3] != rec.procCode ||
+		f[41] != rec.terminal || f[42] != rec.merchant {
+		return false
+	}
+	if orig, ok := f[90]; ok {
+		// Original data elements: MTI(4) STAN(6) date/time(10) acquirer(11) forwarder(11).
+		if len(orig) < 10 || orig[:4] != "0100" || orig[4:10] != rec.stan {
+			return false
+		}
+	}
+	return true
 }
 
 func (is *Issuer) network(req *iso8583.Message) *iso8583.Message {

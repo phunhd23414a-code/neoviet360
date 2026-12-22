@@ -2,6 +2,7 @@ package iso8583
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -56,15 +57,23 @@ func MaskPAN(pan string) string {
 }
 
 // MaskPANBytes returns a copy of a raw message with the middle digits of field 2
-// replaced by '*' (0x2A), so the result is safe to log or return. If the
-// message cannot be parsed, the PAN cannot be located, so everything after the
-// MTI and primary bitmap is replaced by '*' as well.
+// replaced by '*' (0x2A), so the result is safe to log or return.
+//
+// If the message cannot be parsed, the PAN cannot be located and nothing in
+// the message has been validated, so every byte is replaced by '*' except the
+// first four, and those only when they are four ASCII digits (a valid MTI).
+// The bitmap is masked too: eight attacker-chosen bytes after a numeric MTI
+// would otherwise be enough to carry a 12-digit PAN.
 func MaskPANBytes(raw []byte) []byte {
 	out := make([]byte, len(raw))
 	copy(out, raw)
 	_, spans, err := unpack(raw)
 	if err != nil {
-		for i := 12; i < len(out); i++ {
+		keep := 0
+		if len(raw) >= 4 && validateMTI(string(raw[:4])) == nil {
+			keep = 4
+		}
+		for i := keep; i < len(out); i++ {
 			out[i] = '*'
 		}
 		return out
@@ -103,4 +112,49 @@ func Luhn(pan string) bool {
 		double = !double
 	}
 	return sum%10 == 0
+}
+
+// SafeMTI returns the first four bytes of raw when they are four ASCII digits,
+// and "" otherwise. It is the only part of an unvalidated message that may be
+// logged verbatim.
+func SafeMTI(raw []byte) string {
+	if len(raw) < 4 || validateMTI(string(raw[:4])) != nil {
+		return ""
+	}
+	return string(raw[:4])
+}
+
+// ErrorCode maps a codec error to a short, stable code that never contains
+// message content (unlike err.Error(), which may quote a few input bytes).
+// The second result is the field number for field-level errors, else 0.
+func ErrorCode(err error) (code string, field int) {
+	var fe *FieldError
+	if errors.As(err, &fe) {
+		field = fe.Field
+	}
+	switch {
+	case err == nil:
+		return "", 0
+	case errors.Is(err, ErrShortMessage):
+		code = "short_message"
+	case errors.Is(err, ErrInvalidMTI):
+		code = "invalid_mti"
+	case errors.Is(err, ErrUnknownField):
+		code = "unknown_field"
+	case errors.Is(err, ErrLength):
+		code = "invalid_length"
+	case errors.Is(err, ErrCharset):
+		code = "invalid_charset"
+	case errors.Is(err, ErrTruncated):
+		code = "truncated"
+	case errors.Is(err, ErrTrailingBytes):
+		code = "trailing_bytes"
+	case errors.Is(err, ErrEmptySecondary):
+		code = "empty_secondary_bitmap"
+	case errors.Is(err, ErrNoFields):
+		code = "no_fields"
+	default:
+		code = "decode_error"
+	}
+	return code, field
 }

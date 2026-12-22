@@ -93,14 +93,26 @@ Checks run in this order for an authorization:
 | 51 | Amount above available balance (balance − holds) |
 | 00 | Approved: funds are held, field 38 carries the auth code |
 
-Reversal (`0400`), matched by RRN:
+Reversal (`0400`), located by RRN and then checked against the original
+authorization: PAN (2), processing code (3), amount (4, exact n12 value),
+terminal (41), merchant (42), currency (49) and, when present, field 90
+(original MTI `0100` + original STAN) must all match.
 
 | Code | When |
 |---|---|
 | 00 | Hold released; repeated reversals also answer 00 without releasing twice; reversing a declined authorization answers 00 (nothing held) |
-| 25 | No authorization with that RRN, or PAN/amount/original STAN (field 90) do not match. The RRN is remembered, so a late-arriving authorization with it gets 94 and holds nothing |
+| 12 | An authorization with that RRN exists but the reversal does not match it (different PAN, amount, currency, processing code, terminal, merchant or original STAN). The hold is left unchanged and no tombstone is written; fix the data and resend. This stops, for example, a USD reversal from releasing a VND hold |
+| 25 | No authorization with that RRN. The RRN is remembered, so a late-arriving authorization with it gets 94 and holds nothing |
 | 91 | Chaos (retry) |
 | 30 | Required field missing |
+
+12 rather than 25 is used for a mismatch on purpose: 25 tells the acquirer
+"the issuer never saw this RRN, nothing is held", which would be false.
+
+The issuer does not keep PANs in its authorization records: it stores an
+HMAC-SHA256 of the PAN (and of the idempotency fingerprint) under a random
+per-process key, and the cached response it replays for identical resends has
+field 2 removed (re-added from the resend itself).
 
 All state is protected by one mutex; a concurrency test checks that exactly
 `balance / amount` authorizations are approved under contention.
@@ -132,8 +144,17 @@ For `/reverse`, `approved: true` means the reversal was acknowledged.
 
 PAN handling: the PAN is masked (first 6 + last 4) in every log line and in
 `fields`. `request_hex`/`response_hex` are the real wire bytes except that the
-PAN's middle digits are replaced by `*` (0x2A); unparseable messages are logged
-with everything after the bitmap redacted.
+PAN's middle digits are replaced by `*` (0x2A). Invalid HTTP input is answered
+400 with an error that names the field and the problem but never echoes the
+value.
+
+Messages that fail to decode (TCP) are never logged as bytes, masked or not:
+the log line carries only `len`, `mti` (only when the first four bytes are
+digits), `err_code` (a fixed code such as `invalid_length`, `trailing_bytes`,
+`short_message`) and `field`. `iso8583.MaskPANBytes` on an undecodable message
+keeps at most a 4-digit MTI and replaces everything else, bitmap included, with
+`*` — a 12-digit PAN fits exactly in MTI + primary bitmap. Messages rejected for
+an unsupported MTI are logged the same way (no hex).
 
 `GET /health` → `{"status":"ok"}`.
 
@@ -147,7 +168,10 @@ with everything after the bitmap redacted.
    with the same PAN, amount, RRN and STAN, and retry the reversal until it answers
    `00` or `25`.** `00` means any hold was released; `25` means the issuer never saw
    the authorization, and the issuer then refuses a late-arriving authorization
-   with that RRN (94), so no orphan hold can appear.
+   with that RRN (94), so no orphan hold can appear. `12` means the reversal's
+   data differs from the authorization's (PAN, amount, currency, terminal,
+   merchant, STAN): nothing was released — this is a bug on the caller's side,
+   not a terminal state; resend the reversal with the original data.
 5. Resending an identical authorization returns the original answer, so a retry
    after a lost response is safe — but after deciding to reverse, never resend the
    authorization.
@@ -169,7 +193,7 @@ go run ./cmd/iso8583-sim            # HTTP :8080, TCP :8583
 
 HTTP server timeouts: read-header 5 s, read 10 s, write 10 s, idle 60 s. TCP: 60 s
 idle deadline per connection, 4096-byte max frame; malformed frames close the
-connection.
+connection without an answer.
 
 ## Deploying
 

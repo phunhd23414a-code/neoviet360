@@ -3,6 +3,7 @@ package issuer
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -199,12 +200,12 @@ func TestReversalUnknownAndMismatch(t *testing.T) {
 	}
 	wrongAmt := reversal(a)
 	wrongAmt.Fields[4] = "000000000999"
-	if rc := roundTrip(t, is, wrongAmt).Fields[39]; rc != RCNoOriginal {
+	if rc := roundTrip(t, is, wrongAmt).Fields[39]; rc != RCInvalidTxn {
 		t.Fatalf("amount mismatch: %s", rc)
 	}
 	wrongStan := reversal(a)
 	wrongStan.Fields[90] = "0100" + "999999" + "1222093000" + "0000000000000000000000"
-	if rc := roundTrip(t, is, wrongStan).Fields[39]; rc != RCNoOriginal {
+	if rc := roundTrip(t, is, wrongStan).Fields[39]; rc != RCInvalidTxn {
 		t.Fatalf("orig STAN mismatch: %s", rc)
 	}
 	if _, held, _ := is.CardSnapshot(pan); held != 1000 {
@@ -315,6 +316,97 @@ func TestResponseMTI(t *testing.T) {
 	for in, want := range map[string]string{"0100": "0110", "0400": "0410", "0800": "0810", "0401": "0411"} {
 		if got := ResponseMTI(in); got != want {
 			t.Errorf("%s -> %s want %s", in, got, want)
+		}
+	}
+}
+
+// TestReversalMustMatchOriginal: a reversal whose RRN exists but whose
+// identifying data differs from the authorization is answered 12 and leaves
+// the hold untouched; the correct reversal still releases it exactly once.
+func TestReversalMustMatchOriginal(t *testing.T) {
+	is := newTestIssuer()
+	pan := "4111111111111111"
+	a := auth(pan, "2912", 2_500_000, "000060", "RRN000000060")
+	if rc := roundTrip(t, is, a).Fields[39]; rc != RCApproved {
+		t.Fatalf("auth rc %s", rc)
+	}
+	orig90 := "0100" + "000060" + "1222093000" + "0000000000000000000000"
+	mutations := map[string]func(m *iso8583.Message){
+		"currency USD":       func(m *iso8583.Message) { m.Fields[49] = "840" },
+		"currency EUR":       func(m *iso8583.Message) { m.Fields[49] = "978" },
+		"amount lower":       func(m *iso8583.Message) { m.Fields[4] = "000002400000" },
+		"amount higher":      func(m *iso8583.Message) { m.Fields[4] = "000002500001" },
+		"other test PAN":     func(m *iso8583.Message) { m.Fields[2] = "5555555555554444" },
+		"unknown PAN":        func(m *iso8583.Message) { m.Fields[2] = "4242424242424242" },
+		"processing code":    func(m *iso8583.Message) { m.Fields[3] = "200000" },
+		"terminal":           func(m *iso8583.Message) { m.Fields[41] = "TERM0002" },
+		"merchant":           func(m *iso8583.Message) { m.Fields[42] = "OTHER-MERCHANT1" },
+		"original STAN":      func(m *iso8583.Message) { m.Fields[90] = "0100" + "000061" + orig90[10:] },
+		"original MTI":       func(m *iso8583.Message) { m.Fields[90] = "0200" + orig90[4:] },
+		"currency+amount ok": func(m *iso8583.Message) { m.Fields[49] = "840"; m.Fields[4] = "000000000100" },
+	}
+	for name, mutate := range mutations {
+		r := reversal(a)
+		r.Fields[90] = orig90
+		mutate(r)
+		for i := 0; i < 2; i++ { // retries of a bad reversal stay rejected
+			resp := roundTrip(t, is, r)
+			if resp.MTI != "0410" || resp.Fields[39] != RCInvalidTxn {
+				t.Fatalf("%s: %s rc %s, want %s", name, resp.MTI, resp.Fields[39], RCInvalidTxn)
+			}
+		}
+		if _, held, _ := is.CardSnapshot(pan); held != 2_500_000 {
+			t.Fatalf("%s: hold changed to %d", name, held)
+		}
+		if _, held, _ := is.CardSnapshot("5555555555554444"); held != 0 {
+			t.Fatalf("%s: other card hold changed to %d", name, held)
+		}
+	}
+	// A mismatching reversal must not tombstone the RRN or poison the record:
+	// the identical authorization resend still replays the original answer.
+	if resp := roundTrip(t, is, a); resp.Fields[39] != RCApproved || resp.Fields[2] != pan {
+		t.Fatalf("resend after bad reversals: %v", resp.Fields)
+	}
+	// The correct reversal (with and without field 90) releases exactly once.
+	good := reversal(a)
+	good.Fields[90] = orig90
+	noOrig := reversal(a)
+	for i, r := range []*iso8583.Message{good, good, noOrig} {
+		if rc := roundTrip(t, is, r).Fields[39]; rc != RCApproved {
+			t.Fatalf("good reversal %d: rc %s", i, rc)
+		}
+		if _, held, _ := is.CardSnapshot(pan); held != 0 {
+			t.Fatalf("good reversal %d: held %d", i, held)
+		}
+	}
+	// After release, a mismatching reversal is still rejected and nothing goes negative.
+	bad := reversal(a)
+	bad.Fields[49] = "840"
+	if rc := roundTrip(t, is, bad).Fields[39]; rc != RCInvalidTxn {
+		t.Fatalf("bad after release: %s", rc)
+	}
+	if _, held, _ := is.CardSnapshot(pan); held != 0 {
+		t.Fatalf("held %d after release", held)
+	}
+}
+
+// TestAuthRecordKeepsNoPAN: the stored authorization record carries a keyed
+// hash of the PAN, never the PAN itself.
+func TestAuthRecordKeepsNoPAN(t *testing.T) {
+	is := newTestIssuer()
+	pan := "4111111111111111"
+	a := auth(pan, "2912", 1000, "000070", "RRN000000070")
+	roundTrip(t, is, a)
+	d := auth("4242424242424242", "2912", 1000, "000071", "RRN000000071") // declined, unknown card
+	roundTrip(t, is, d)
+	is.mu.Lock()
+	defer is.mu.Unlock()
+	for rrn, rec := range is.auths {
+		dump := fmt.Sprintf("%+v %+v", *rec, rec.response.Fields)
+		for _, p := range []string{pan, "4242424242424242"} {
+			if strings.Contains(dump, p) {
+				t.Fatalf("record %s stores PAN: %s", rrn, dump)
+			}
 		}
 	}
 }

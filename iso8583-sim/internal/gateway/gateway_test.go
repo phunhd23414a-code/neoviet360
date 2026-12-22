@@ -181,3 +181,97 @@ func TestHealthAndMethods(t *testing.T) {
 		t.Fatalf("GET /authorize: %d", resp.StatusCode)
 	}
 }
+
+func panRuns(pan string) []string {
+	var out []string
+	for l := 12; l <= len(pan); l++ {
+		for i := 0; i+l <= len(pan); i++ {
+			sub := pan[i : i+l]
+			out = append(out, sub, iso8583.Hex([]byte(sub)))
+		}
+	}
+	return out
+}
+
+// TestInvalidInputNeverEchoesPAN: rejected requests that carry a PAN (in the
+// pan field or smuggled into other fields) must not return or log any run of
+// >= 12 consecutive PAN digits, in clear or hex.
+func TestInvalidInputNeverEchoesPAN(t *testing.T) {
+	srv, logs, _ := newServer(t)
+	const pan12 = "123456789012"
+	withField := func(mut func(*TxnRequest)) string {
+		r := TxnRequest{PAN: testPAN, AmountMinor: 100, Currency: "704", STAN: "1", RRN: "1",
+			TerminalID: "NV000001", MerchantID: "NEOVIET360", Expiry: "2912"}
+		mut(&r)
+		b, _ := json.Marshal(r)
+		return string(b)
+	}
+	cases := map[string]string{
+		"pan too long":        withField(func(r *TxnRequest) { r.PAN = testPAN + "0000" }),
+		"pan with letter":     withField(func(r *TxnRequest) { r.PAN = testPAN[:15] + "x" + pan12 }),
+		"pan in currency":     withField(func(r *TxnRequest) { r.Currency = testPAN }),
+		"pan in terminal":     withField(func(r *TxnRequest) { r.TerminalID = testPAN }),
+		"pan in merchant":     withField(func(r *TxnRequest) { r.MerchantID = testPAN }),
+		"pan in stan":         withField(func(r *TxnRequest) { r.STAN = testPAN }),
+		"pan in rrn":          withField(func(r *TxnRequest) { r.RRN = testPAN }),
+		"pan in expiry":       withField(func(r *TxnRequest) { r.Expiry = testPAN }),
+		"pan in orig stan":    withField(func(r *TxnRequest) { r.OriginalSTAN = testPAN }),
+		"12-digit pan, alpha": withField(func(r *TxnRequest) { r.PAN = pan12 + "A" }),
+		"unknown key":         `{"pan":"` + testPAN + `","x":"` + pan12 + `"}`,
+		"bad json":            `{"pan":"` + testPAN + `"`,
+	}
+	for name, b := range cases {
+		for _, path := range []string{"/authorize", "/reverse"} {
+			if name == "pan in orig stan" && path == "/authorize" {
+				continue // original_stan is only read by /reverse
+			}
+			code, raw := post(t, srv, path, b)
+			if code != http.StatusBadRequest {
+				t.Fatalf("%s %s: status %d %s", name, path, code, raw)
+			}
+			for _, p := range []string{testPAN, pan12} {
+				for _, r := range panRuns(p) {
+					if strings.Contains(string(raw), r) {
+						t.Fatalf("%s %s: response leaks %q: %s", name, path, r, raw)
+					}
+				}
+			}
+		}
+	}
+	for _, p := range []string{testPAN, pan12} {
+		for _, r := range panRuns(p) {
+			if strings.Contains(logs.String(), r) {
+				t.Fatalf("logs leak %q: %s", r, logs.String())
+			}
+		}
+	}
+}
+
+// TestReverseCurrencyMismatchKeepsHold: over HTTP, a reversal in another
+// currency is answered 12 and does not release the VND hold.
+func TestReverseCurrencyMismatchKeepsHold(t *testing.T) {
+	srv, _, iss := newServer(t)
+	_, raw := post(t, srv, "/authorize", body(testPAN, 1_000_000, "5", "R5"))
+	var out TxnResponse
+	_ = json.Unmarshal(raw, &out)
+	if out.ResponseCode != "00" {
+		t.Fatalf("auth %+v", out)
+	}
+	usd := strings.Replace(body(testPAN, 1_000_000, "5", "R5"), `"currency":"704"`, `"currency":"840"`, 1)
+	_, raw = post(t, srv, "/reverse", usd)
+	_ = json.Unmarshal(raw, &out)
+	if out.ResponseCode != "12" || out.Approved {
+		t.Fatalf("USD reversal: %+v", out)
+	}
+	if _, held, _ := iss.CardSnapshot(testPAN); held != 1_000_000 {
+		t.Fatalf("held %d after mismatching reversal", held)
+	}
+	_, raw = post(t, srv, "/reverse", body(testPAN, 1_000_000, "5", "R5"))
+	_ = json.Unmarshal(raw, &out)
+	if out.ResponseCode != "00" {
+		t.Fatalf("VND reversal: %+v", out)
+	}
+	if _, held, _ := iss.CardSnapshot(testPAN); held != 0 {
+		t.Fatalf("held %d after reversal", held)
+	}
+}

@@ -16,8 +16,23 @@ func FuzzUnpack(f *testing.F) {
 	f.Add(append([]byte("0100"), 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		m, err := Unpack(data)
-		_ = MaskPANBytes(data)
+		masked := MaskPANBytes(data)
+		if len(masked) != len(data) {
+			t.Fatalf("mask changed length %d -> %d", len(data), len(masked))
+		}
 		if err != nil {
+			// Nothing beyond a 4-digit MTI of an unparseable message may survive.
+			for i, c := range masked {
+				if i < 4 && SafeMTI(data) != "" {
+					continue
+				}
+				if c != '*' {
+					t.Fatalf("unmasked byte %d in malformed message: %q", i, masked)
+				}
+			}
+			if code, _ := ErrorCode(err); code == "" {
+				t.Fatalf("no error code for %v", err)
+			}
 			return
 		}
 		// Anything we accept must re-encode to exactly the same bytes.

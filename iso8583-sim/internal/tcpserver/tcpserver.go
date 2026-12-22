@@ -124,10 +124,22 @@ func (s *Server) serveConn(c net.Conn) {
 			}
 			return
 		}
-		resp, err := s.process(raw, log)
+		req, err := iso8583.Unpack(raw)
 		if err != nil {
-			// Malformed or unsupported: we cannot build a trustworthy response, so drop the link.
-			log.Warn("rejecting message", "err", err.Error(), "request_hex", iso8583.MaskedHex(raw))
+			// Malformed: nothing in it is validated, so log only its length, the
+			// MTI when it is four digits, and a content-free error code. Never
+			// raw or partially masked bytes, never err.Error().
+			code, field := iso8583.ErrorCode(err)
+			log.Warn("rejecting malformed message",
+				"len", len(raw), "mti", iso8583.SafeMTI(raw), "err_code", code, "field", field)
+			return
+		}
+		resp, err := s.process(req, raw, log)
+		if err != nil {
+			// Unsupported MTI (or an internal packing failure): we cannot build a
+			// trustworthy response, so drop the link. The message itself parsed,
+			// but its content is still not logged.
+			log.Warn("rejecting message", "len", len(raw), "mti", req.MTI, "err_code", rejectCode(err))
 			return
 		}
 		_ = c.SetWriteDeadline(time.Now().Add(idle))
@@ -138,11 +150,14 @@ func (s *Server) serveConn(c net.Conn) {
 	}
 }
 
-func (s *Server) process(raw []byte, log *slog.Logger) ([]byte, error) {
-	req, err := iso8583.Unpack(raw)
-	if err != nil {
-		return nil, err
+func rejectCode(err error) string {
+	if errors.Is(err, issuer.ErrUnsupportedMTI) {
+		return "unsupported_mti"
 	}
+	return "internal_error"
+}
+
+func (s *Server) process(req *iso8583.Message, raw []byte, log *slog.Logger) ([]byte, error) {
 	resp, err := s.Issuer.Handle(req)
 	if err != nil {
 		return nil, err
