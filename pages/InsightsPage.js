@@ -1,43 +1,90 @@
 // neoviet360/pages/InsightsPage.js
-// Executive BI, Data Analytics & Engineering Hub
-// Data: GET /api/analytics/dashboard  →  fallback ./data/analytics_snapshot.json
+// Phân tích has two views on one route:
+//   the customer's own money (first), from state.transactions, and
+//   "Góc nhìn nhân viên": simulated data of 200 users, forecasts, alerts and models.
+// The staff view is kept in history.state, so Back, Forward and reload work without a second route.
+// Staff data: GET /api/analytics/dashboard → fallback ./data/analytics_snapshot.json
 const InsightsPage = {
   _charts: [],
   _data: null,
   _source: null,
+  _view: 'mine', // 'mine' | 'staff'
   _tab: 'overview',
+  _container: null,
+  _listening: false,
   _anomalyFilter: { severity: 'ALL', query: '' },
+  _anomalyAll: false,
 
   TABS: [
-    { id: 'overview', icon: 'layout-dashboard', label: 'Tổng quan & Dòng tiền', tag: 'BA / DA' },
-    { id: 'ml', icon: 'brain-circuit', label: 'Dự báo & Bất thường', tag: 'ML / DS' },
-    { id: 'ai_copilot', icon: 'sparkles', label: 'AI Copilot · NL2SQL · RAG', tag: 'GenAI' },
-    { id: 'segments', icon: 'users', label: 'Phân khúc & Retention', tag: 'BA' },
-    { id: 'engineering', icon: 'database', label: 'Data Engineering & Quality', tag: 'DE' },
-    { id: 'markets', icon: 'globe', label: 'Thị trường & AI Coach', tag: 'Classic' }
+    ['overview', 'Tổng quan'],
+    ['ml', 'Dự báo và bất thường'],
+    ['segments', 'Nhóm khách hàng'],
+    ['engineering', 'Chất lượng dữ liệu'],
+    ['ai_copilot', 'Trợ lý AI']
   ],
 
   SQL_SUITE: [
-    { file: '00_data_quality_checks.sql', q: 'Dữ liệu có đủ tin cậy để ra quyết định? (null, trùng lặp, FK mồ côi, độ tươi)' },
-    { file: '01_monthly_cashflow.sql', q: 'Thu – chi – dòng tiền ròng của toàn hệ thống biến động thế nào theo tháng?' },
-    { file: '02_category_spending.sql', q: 'Danh mục nào chiếm tỷ trọng chi tiêu lớn nhất và đang tăng nhanh?' },
-    { file: '03_budget_variance.sql', q: 'Danh mục / người dùng nào vượt ngân sách và vượt bao nhiêu %?' },
-    { file: '04_saving_rate.sql', q: 'Tỷ lệ tiết kiệm của từng người dùng theo tháng, ai đang âm?' },
-    { file: '05_recurring_transactions.sql', q: 'Khoản chi định kỳ (thuê nhà, subscription) chiếm bao nhiêu % chi tiêu?' },
-    { file: '06_user_lifetime_value.sql', q: 'Giá trị vòng đời (LTV) & khối lượng giao dịch của từng khách hàng?' },
-    { file: '07_user_retention.sql', q: 'Retention theo cohort đăng ký M0..M5 ra sao?' },
-    { file: '08_anomaly_candidates.sql', q: 'Giao dịch nào có Z-score / giờ giấc bất thường cần rà soát?' },
-    { file: '09_income_expense_ratio.sql', q: 'Tỷ lệ chi/thu theo người dùng – ai có rủi ro thanh khoản?' },
-    { file: '10_customer_segments.sql', q: 'Feature set RFM + FX + budget cho phân khúc K-Means?' },
-    { file: '99_refresh_analytics.sql', q: 'Refresh toàn bộ star schema & materialized views theo thứ tự phụ thuộc.' }
+    ['00_data_quality_checks.sql', 'Dữ liệu có đủ tin cậy để ra quyết định không?', 'Thiếu, trùng, mất liên kết, độ mới'],
+    ['01_monthly_cashflow.sql', 'Thu, chi và phần còn lại của toàn hệ thống thay đổi thế nào theo tháng?'],
+    ['02_category_spending.sql', 'Danh mục nào chiếm nhiều chi tiêu nhất và đang tăng nhanh?'],
+    ['03_budget_variance.sql', 'Danh mục, người dùng nào vượt ngân sách và vượt bao nhiêu phần trăm?'],
+    ['04_saving_rate.sql', 'Tỷ lệ tiết kiệm của từng người dùng theo tháng, ai đang âm?'],
+    ['05_recurring_transactions.sql', 'Khoản chi định kỳ như thuê nhà, gói đăng ký chiếm bao nhiêu phần trăm chi tiêu?'],
+    ['06_user_lifetime_value.sql', 'Giá trị vòng đời và khối lượng giao dịch của từng khách hàng?'],
+    ['07_user_retention.sql', 'Bao nhiêu người còn hoạt động sau 0 đến 5 tháng kể từ khi đăng ký?'],
+    ['08_anomaly_candidates.sql', 'Giao dịch nào lệch xa mức thường hoặc phát sinh giờ lạ, cần rà soát?'],
+    ['09_income_expense_ratio.sql', 'Tỷ lệ chi trên thu theo người dùng, ai có rủi ro thiếu tiền?'],
+    ['10_customer_segments.sql', 'Bộ đặc trưng nào dùng để chia nhóm khách hàng?'],
+    ['99_refresh_analytics.sql', 'Làm mới toàn bộ bảng phân tích theo đúng thứ tự phụ thuộc.']
   ],
+
+  // The snapshot is written by the data pipeline, partly in English. These are its fixed terms in Vietnamese.
+  TERMS: {
+    model: {
+      'Last-Month Naive': 'Lấy số tháng trước', '3-Month Moving Average': 'Trung bình 3 tháng',
+      'Rule-Based (Z>3 / Late-Night)': 'Luật cố định (Z > 3, giao dịch đêm)',
+      'Amount Z-Score Rule (Past-Only)': 'Luật Z-score theo số tiền (chỉ dùng quá khứ)',
+      'Isolation Forest (Train-Fit)': 'Isolation Forest (học trên tập huấn luyện)'
+    },
+    feature: {
+      lag_1m_expense: 'Chi tiêu tháng trước', lag_2m_expense: 'Chi tiêu 2 tháng trước', lag_3m_expense: 'Chi tiêu 3 tháng trước',
+      rolling_3m_mean_expense: 'Chi tiêu trung bình 3 tháng', rolling_3m_std_expense: 'Độ dao động chi tiêu 3 tháng',
+      user_income_monthly: 'Thu nhập hằng tháng', lag_1m_income: 'Thu nhập tháng trước', is_holiday_month: 'Tháng có lễ, Tết',
+      month_sin: 'Mùa trong năm (sin)', month_cos: 'Mùa trong năm (cos)'
+    },
+    topic: {
+      'insight-category-concentration': 'Chi tiêu và ngân sách', 'insight-seasonality-weekend': 'Hành vi', 'insight-fx-neobank': 'Đa tiền tệ',
+      'insight-segment-risk': 'Nhóm khách hàng', 'insight-forecast-outlook': 'Dự báo', 'insight-anomaly-risk': 'Rủi ro và gian lận'
+    },
+    check: {
+      dq_volume_threshold: 'Đủ số lượng dữ liệu tối thiểu', dq_null_critical_fields: 'Không thiếu giá trị ở cột quan trọng',
+      dq_duplicate_tx_id: 'Mã giao dịch không trùng', dq_duplicate_fingerprint: 'Không có giao dịch giống hệt nhau',
+      dq_positive_amounts: 'Số tiền luôn lớn hơn 0', dq_no_future_timestamps: 'Không có thời gian trong tương lai',
+      dq_valid_category_enum: 'Danh mục nằm trong danh sách cho phép', dq_fx_normalization: 'Loại tiền và quy đổi sang đồng đúng',
+      dq_ref_integrity_users: 'Mọi dòng đều gắn với một người dùng có thật', dq_ref_integrity_accounts: 'Tài khoản tồn tại và đúng chủ',
+      dq_date_freshness: 'Khoảng thời gian và độ mới'
+    },
+    dimension: { Completeness: 'Đầy đủ', Uniqueness: 'Không trùng', Validity: 'Hợp lệ', Integrity: 'Toàn vẹn', Timeliness: 'Kịp thời', Accuracy: 'Chính xác', Consistency: 'Nhất quán' },
+    level: { CRITICAL: 'bắt buộc', WARNING: 'cảnh báo' },
+    job: {
+      student: 'Sinh viên', retired: 'Đã nghỉ hưu', unemployed: 'Chưa có việc', 'admin.': 'Hành chính', management: 'Quản lý', technician: 'Kỹ thuật viên',
+      services: 'Dịch vụ', 'blue-collar': 'Lao động tay chân', entrepreneur: 'Chủ doanh nghiệp', 'self-employed': 'Tự kinh doanh', housemaid: 'Giúp việc nhà', unknown: 'Không rõ'
+    },
+    words: [
+      [/ \(FOOD_DINING\)/g, ''], [/ \(step-up 2FA\)/g, ''], [/Tet\/Holiday Smart Pocket/g, 'quỹ dành cho Tết và lễ'],
+      [/Premier Multi-Currency/g, 'Premier đa tiền tệ'], [/Multi-Currency/g, 'đa tiền tệ'], [/AI Cashflow Coach/g, 'trợ lý dòng tiền AI'],
+      [/Last-Month Naive/g, 'cách lấy số tháng trước'], [/vượt trội baseline/g, 'tốt hơn mốc so sánh'], [/Auto-Invest/g, 'đầu tư tự động'],
+      [/Dining\/Shopping/g, 'ăn uống, mua sắm'], [/ gamified/g, ' theo kiểu thử thách'], [/\bRisk Score\b/g, 'điểm rủi ro'], [/\bP@50\b/g, 'Precision@50'],
+      [/\bFX\b/g, 'ngoại tệ'], [/\buser\b/g, 'người dùng'], [/ VND/g, ' ₫'], [/ \| /g, ' · ']
+    ]
+  },
+
+  SEVERITY: { HIGH: ['Cao', 'bad'], MEDIUM: ['Vừa', 'warn'], LOW: ['Thấp', 'ok'] },
 
   // ---------------------------------------------------------------------------
   // Utilities
   // ---------------------------------------------------------------------------
-  _esc: (v) => String(v === undefined || v === null ? '' : v)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
+  _esc: (v) => UI.esc(v),
 
   _num: (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; },
 
@@ -56,18 +103,34 @@ const InsightsPage = {
     const a = Math.abs(n);
     if (a >= 1e9) return `${(n / 1e9).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} tỷ ₫`;
     if (a >= 1e6) return `${(n / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tr ₫`;
-    if (typeof formatUtils !== 'undefined' && formatUtils.currency) {
-      try { return formatUtils.currency(n, 'VND'); } catch (e) { /* fall through */ }
-    }
-    return `${Math.round(n).toLocaleString('vi-VN')} ₫`;
+    return UI.money(Math.round(n));
   },
 
-  _pct: (v, digits = 1) => `${InsightsPage._num(v).toFixed(digits)}%`,
+  _int: (v) => InsightsPage._num(v).toLocaleString('vi-VN'),
+
+  _dec: (v, digits) => InsightsPage._num(v).toLocaleString('vi-VN', { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace('-', '−'),
+
+  _pct: (v, digits = 1) => `${InsightsPage._dec(v, digits)}%`,
 
   // Ratios may come as 0..1 or 0..100
   _ratioPct: (v) => { const n = InsightsPage._num(v); return n <= 1 ? n * 100 : n; },
 
-  _icons: () => { if (window.lucide) lucide.createIcons(); },
+  _signedPct: (v) => `${InsightsPage._num(v) > 0 ? '+' : ''}${InsightsPage._pct(v)}`,
+
+  /** '2026-06' → 'T6/26', short enough for a chart axis on a phone. */
+  _month: (m) => { const [y, n] = String(m).split('-'); return n ? `T${Number(n)}/${y.slice(2)}` : String(m); },
+
+  /** '2025-09-10T02:18:48' → '10/9/2025 02:18', in the time zone of the data. */
+  _when: (v) => {
+    const [, y, m, d, time] = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(String(v || '')) || [];
+    return y ? `${Number(d)}/${Number(m)}/${y}${time ? ` ${time}` : ''}` : '—';
+  },
+
+  _term: (kind, key) => InsightsPage.TERMS[kind][key] || String(key ?? ''),
+
+  /** A sentence from the snapshot: fixed terms in Vietnamese, 18.49% → 18,49% and 1,438 → 1.438. */
+  _vi: (text) => InsightsPage.TERMS.words.reduce((t, [from, to]) => t.replace(from, to), String(text ?? ''))
+    .replace(/\d[\d.,]*\d/g, (n) => n.replace(/[.,]/g, (c) => (c === '.' ? ',' : '.'))),
 
   _destroyCharts: () => {
     InsightsPage._charts.forEach((c) => { try { c.destroy(); } catch (e) { /* ignore */ } });
@@ -77,8 +140,6 @@ const InsightsPage = {
   _chart: (id, config) => {
     const el = document.getElementById(id);
     if (!el || typeof Chart === 'undefined') return null;
-    const existing = typeof Chart.getChart === 'function' ? Chart.getChart(el) : null;
-    if (existing) existing.destroy();
     try {
       const c = new Chart(el.getContext('2d'), config);
       InsightsPage._charts.push(c);
@@ -89,26 +150,33 @@ const InsightsPage = {
     }
   },
 
-  _axis: (extra = {}) => ({
-    ticks: { color: '#94a3b8', font: { size: 11 } },
-    grid: { color: 'rgba(255,255,255,0.05)' },
-    border: { display: false },
-    ...extra
-  }),
+  /** Same options, for a share or a rate instead of money. */
+  _percentOptions: (options, axis = 'y') => {
+    if (options.scales) options.scales[axis].ticks.callback = (v) => `${v}%`;
+    options.plugins.tooltip.callbacks.label = (item) => ` ${item.dataset.label || item.label}: ${InsightsPage._pct(typeof item.parsed === 'object' ? item.parsed[axis] : item.parsed, 2)}`;
+    return options;
+  },
 
-  _legend: () => ({ labels: { color: '#cbd5e1', boxWidth: 10, boxHeight: 10, font: { size: 11 } } }),
+  _canvas: (id, label, className = '') => `<div class="nv-chart ${className}"><canvas id="${id}" role="img" aria-label="${UI.esc(label)}"></canvas></div>`,
 
-  _empty: (msg = 'Chưa có dữ liệu') => `<div class="text-[12px] text-ai-muted italic py-6 text-center">${InsightsPage._esc(msg)}</div>`,
+  /** heads: [text, isNumber]. rows: cells as HTML; the first cell names the row. best: index of the row to mark. stack: blocks on phones. */
+  _table: (label, heads, rows, { best = -1, stack = false } = {}) => `
+    <div class="nv-table-box ${stack ? 'nvi-stack' : 'nvi-wide'}" tabindex="0" role="region" aria-label="${UI.esc(label)}"><table class="nv-table">
+      <thead><tr>${heads.map(([text, right]) => `<th scope="col" class="${right ? 'nv-r' : ''}">${UI.esc(text)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((cells, r) => `<tr class="${r === best ? 'nvi-best' : ''}">${cells.map((cell, i) => `<td class="${heads[i][1] ? 'nv-r' : ''}" ${stack && heads[i][0] ? `data-label="${UI.esc(heads[i][0])}"` : ''}>${cell}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>`,
 
-  _card: (inner, extra = '') => `<div class="layer-primary rounded-3xl p-6 border border-white/5 ${extra}">${inner}</div>`,
+  _details: (summary, html) => `<details class="nv-details"><summary>${UI.esc(summary)}</summary>${html}</details>`,
 
-  _sectionTitle: (icon, title, sub = '', color = 'text-status-highlight') => `
-    <div class="flex items-start justify-between mb-5 gap-3">
-      <div>
-        <h3 class="font-bold text-white text-[16px] flex items-center gap-2"><i data-lucide="${icon}" class="w-4 h-4 ${color}" aria-hidden="true"></i>${title}</h3>
-        ${sub ? `<p class="text-[12px] text-ai-muted mt-1">${sub}</p>` : ''}
-      </div>
-    </div>`,
+  /** [[label, value, note]]: a few figures side by side. */
+  _stats: (items) => `<dl class="nvi-stats">${items.filter(Boolean).map(([label, value, note]) => `<div><dt>${UI.esc(label)}</dt><dd>${UI.esc(value)}${note ? `<small>${UI.esc(note)}</small>` : ''}</dd></div>`).join('')}</dl>`,
+
+  /** Rows with a bar whose length compares them with each other: [[name, note, value, size]]. */
+  _bars: (items) => {
+    const max = Math.max(...items.map((i) => i[3]), 0) || 1;
+    return UI.rows(items.map(([name, note, value, size]) => `<div class="nv-row"><span class="nv-row-text"><b>${UI.esc(name)}</b>${note ? `<small>${UI.esc(note)}</small>` : ''}
+      <span class="nvi-row-bar" aria-hidden="true"><span style="width:${(size / max) * 100}%"></span></span></span><span class="nv-row-value"><b>${UI.esc(value)}</b></span></div>`));
+  },
 
   // ---------------------------------------------------------------------------
   // Data loading + client-side normalization (raw snapshot or API payload)
@@ -250,474 +318,581 @@ const InsightsPage = {
   },
 
   // ---------------------------------------------------------------------------
-  // Shell
+  // The two views
   // ---------------------------------------------------------------------------
-  render: async (container) => {
-    InsightsPage._destroyCharts();
-    container.innerHTML = `<div class="flex justify-center py-40"><svg class="animate-spin h-6 w-6 text-ai-muted" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg></div>`;
-
-    let d;
-    try {
-      d = await InsightsPage.loadData();
-    } catch (e) {
-      console.warn('[InsightsPage] load failed:', e);
-      d = InsightsPage._normalize({});
-    }
-    InsightsPage._data = d;
-
-    const E = InsightsPage._esc;
-    const rc = d.row_counts;
-    const users = InsightsPage._num(rc.users);
-    const txns = InsightsPage._num(rc.transactions || d.summary.total_transactions);
-    const scale = `${users ? users.toLocaleString('vi-VN') + '+ users' : '— users'} • ${txns >= 1000 ? Math.floor(txns / 1000) + 'K+' : txns} txns • Star Schema + ML Pipeline`;
-    const dqScore = InsightsPage._num(d.data_quality.score_pct);
-    const sourceLabel = {
-      postgres_analytics_plus_snapshot: 'Postgres analytics.* + Snapshot',
-      star_schema_snapshot: 'API • Star Schema Snapshot',
-      static_snapshot: 'Static Snapshot',
-      unavailable: 'Offline'
-    }[InsightsPage._source] || InsightsPage._source || 'Snapshot';
-    const sourceDot = InsightsPage._source === 'unavailable' ? 'bg-status-alert' : 'bg-status-success';
-    const dqColor = dqScore >= 95 ? 'text-status-success border-status-success/30 bg-status-success/10' : dqScore >= 80 ? 'text-yellow-400 border-yellow-400/30 bg-yellow-400/10' : 'text-status-alert border-status-alert/30 bg-status-alert/10';
-
-    const tabsHtml = InsightsPage.TABS.map((t) => `
-      <button type="button" role="tab" data-insights-tab="${t.id}" onclick="InsightsPage.switchTab('${t.id}')"
-        class="insights-tab shrink-0 px-4 py-2 rounded-full text-[12px] font-semibold border transition-all flex items-center gap-2">
-        <i data-lucide="${t.icon}" class="w-3.5 h-3.5" aria-hidden="true"></i>${t.label}
-        <span class="text-[10px] font-mono opacity-70">${t.tag}</span>
-      </button>`).join('');
-
-    container.innerHTML = `
-      <div class="max-w-6xl mx-auto w-full animate__animated animate__fadeIn space-y-6">
-        <div class="flex flex-col md:flex-row md:justify-between md:items-start gap-4 border-b border-white/5 pb-6">
-          <div>
-            <h2 class="text-xl font-bold text-white tracking-wide">NeoViet 360 • Data Analytics &amp; BI Hub</h2>
-            <p class="text-[13px] text-ai-muted mt-1">${E(scale)}</p>
-            <div class="flex flex-wrap gap-2 mt-3">
-              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono border border-white/10 bg-white/5 text-white">
-                <span class="w-1.5 h-1.5 rounded-full ${sourceDot} animate-pulse"></span>Data Source: ${E(sourceLabel)}
-              </span>
-              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono border ${dqColor}">
-                <i data-lucide="shield-check" class="w-3 h-3" aria-hidden="true"></i>DQ Score: ${dqScore.toFixed(1)}%
-              </span>
-              ${d.dataset_version ? `<span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-mono border border-white/10 bg-white/5 text-ai-muted">${E(d.dataset_version)}</span>` : ''}
-              ${d.generated_at ? `<span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-mono border border-white/10 bg-white/5 text-ai-muted">Cập nhật: ${E(String(d.generated_at).slice(0, 16).replace('T', ' '))}</span>` : ''}
-            </div>
-          </div>
-          <div class="flex gap-3 shrink-0">
-            <button onclick="InsightsPage.exportData()" class="bg-white/5 hover:bg-white/10 text-white border border-white/10 px-4 py-2 rounded-xl text-[13px] font-semibold transition-all flex items-center gap-2">
-              <i data-lucide="download" class="w-4 h-4" aria-hidden="true"></i> Xuất báo cáo JSON/CSV
-            </button>
-            <button onclick="router.navigate('spending')" class="bg-status-highlight/10 hover:bg-status-highlight/20 text-status-highlight border border-status-highlight/30 px-4 py-2 rounded-xl text-[13px] font-semibold transition-all flex items-center gap-2" aria-label="Xem phân tích chi tiêu chi tiết">
-              <i data-lucide="pie-chart" class="w-4 h-4" aria-hidden="true"></i> Phân tích chi tiêu
-            </button>
-          </div>
-        </div>
-
-        <div class="flex flex-wrap gap-2 pb-1" role="tablist" aria-label="BI Hub tabs">${tabsHtml}</div>
-
-        <div id="insights-tab-content" class="space-y-6"></div>
-      </div>`;
-
-    InsightsPage.switchTab(InsightsPage._tab || 'overview');
+  render: (container) => {
+    const P = InsightsPage;
+    P._container = container;
+    P._listen();
+    P._readHistory();
+    P._draw();
   },
 
-  switchTab: (tab) => {
-    const valid = InsightsPage.TABS.some((t) => t.id === tab) ? tab : 'overview';
-    InsightsPage._tab = valid;
-    InsightsPage._destroyCharts();
+  _readHistory: () => {
+    const tab = window.history.state?.insights;
+    InsightsPage._view = tab ? 'staff' : 'mine';
+    if (tab) InsightsPage._tab = tab;
+  },
 
-    document.querySelectorAll('[data-insights-tab]').forEach((btn) => {
-      const active = btn.getAttribute('data-insights-tab') === valid;
-      btn.setAttribute('aria-selected', active ? 'true' : 'false');
-      btn.classList.toggle('bg-status-highlight/15', active);
-      btn.classList.toggle('text-status-highlight', active);
-      btn.classList.toggle('border-status-highlight/40', active);
-      btn.classList.toggle('bg-white/5', !active);
-      btn.classList.toggle('text-ai-muted', !active);
-      btn.classList.toggle('border-white/10', !active);
+  _listen: () => {
+    if (InsightsPage._listening) return;
+    InsightsPage._listening = true;
+    const active = () => state.currentPage === 'insights' && /^#\/insights$/.test(window.location.hash);
+    window.addEventListener('popstate', () => {
+      if (!active()) return;
+      const before = `${InsightsPage._view}/${InsightsPage._tab}`;
+      InsightsPage._readHistory();
+      if (`${InsightsPage._view}/${InsightsPage._tab}` !== before) InsightsPage._draw({ moved: true });
+    });
+    // "Phân tích" in the menu leads to the customer's own view, also from the staff view (the route is the same, so the router stays put).
+    document.addEventListener('click', (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || !e.target.closest?.('[data-go="insights"]')) return;
+      if (active() && InsightsPage._view === 'staff') InsightsPage.showMine();
+    });
+  },
+
+  showStaff: (tab = 'overview') => {
+    InsightsPage._view = 'staff';
+    InsightsPage._tab = tab;
+    window.history.pushState({ insights: tab }, '', window.location.href);
+    InsightsPage._draw({ moved: true });
+  },
+
+  showMine: () => {
+    if (InsightsPage._view === 'mine') return;
+    InsightsPage._view = 'mine';
+    window.history.pushState({ insights: null }, '', window.location.href);
+    InsightsPage._draw({ moved: true });
+  },
+
+  _draw: ({ moved = false } = {}) => {
+    InsightsPage._destroyCharts();
+    if (InsightsPage._view === 'staff') InsightsPage.renderStaff(InsightsPage._container);
+    else InsightsPage.renderMine(InsightsPage._container);
+    if (!moved) return;
+    window.scrollTo(0, 0);
+    InsightsPage._focusTitle();
+  },
+
+  _focusTitle: () => {
+    const title = InsightsPage._container.querySelector('h1');
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true });
+  },
+
+  // ---------------------------------------------------------------------------
+  // View 1: the customer's own money
+  // ---------------------------------------------------------------------------
+  /**
+   * The newest month against the same days of the month before. Only when that is fair: the month before must be the calendar month
+   * before, and the history must reach back to its first day. Otherwise .reason says why not.
+   */
+  compare: (transactions = []) => {
+    const now = Monthly.latest(transactions);
+    if (!now) return null;
+    const [y, m] = now.month.split('-').map(Number);
+    const key = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+    const name = Monthly.name(key);
+    const first = transactions.map((tx) => Monthly.day(tx)).filter(Boolean).sort()[0];
+    if (first > `${key}-01`) return { now, reason: `Chưa so được với ${name} vì lịch sử giao dịch bắt đầu từ ${Monthly.dayName(first)}.` };
+    if (now.previous?.month !== key) return { now, reason: `Không có giao dịch nào trong ${name} để so sánh.` };
+    const whole = now.days === new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const same = now.previous.transactions.filter((tx) => whole || Number(Monthly.day(tx).slice(8)) <= now.days);
+    const before = same.filter((tx) => Monthly.isSpending(tx)).reduce((sum, tx) => sum + tx.amount, 0);
+    return { now, name, same, before, diff: now.spent - before, period: whole ? `Cả ${name}` : `${now.days} ngày đầu ${name}` };
+  },
+
+  _compareText: (c) => {
+    if (c.reason) return UI.esc(c.reason);
+    const change = c.diff === 0 ? 'Tháng này bằng đúng mức đó.' : `Tháng này <b>${c.diff > 0 ? 'nhiều hơn' : 'ít hơn'} <span class="nv-num">${UI.money(Math.abs(c.diff))}</span></b>.`;
+    return `${c.period} bạn chi <span class="nv-num">${UI.money(c.before)}</span>. ${change}`;
+  },
+
+  renderMine: (container) => {
+    const P = InsightsPage;
+    const transactions = state.transactions || [];
+    const c = P.compare(transactions);
+    const head = UI.pageHead({
+      title: 'Phân tích',
+      actions: `
+        ${UI.button('Góc nhìn nhân viên', { kind: 'quiet', icon: 'users', attrs: 'data-insights-open="staff"' })}
+        ${UI.button('Ngân sách', { icon: 'target', go: 'spending', attrs: 'aria-label="Ngân sách: xem phân tích chi tiêu chi tiết"' })}`
     });
 
-    const el = document.getElementById('insights-tab-content');
-    if (!el) return;
-    el.classList.remove('animate__animated', 'animate__fadeIn');
-    void el.offsetWidth;
-    el.classList.add('animate__animated', 'animate__fadeIn');
+    const spending = c ? P._mySpending(c) : (state.loadError?.transactions
+      ? UI.problem('Chưa tải được giao dịch.', { retryId: 'insights-retry' })
+      : UI.empty('Chưa có giao dịch để phân tích', { text: 'Sau giao dịch đầu tiên, bạn sẽ thấy tiền của mình đi đâu ở đây.', icon: 'chart-pie', action: UI.button('Chuyển tiền', { kind: 'main', go: 'transfer' }) }));
 
-    try {
-      const d = InsightsPage._data || InsightsPage._normalize({});
-      if (valid === 'overview') InsightsPage.renderOverview(el, d);
-      else if (valid === 'ml') InsightsPage.renderML(el, d);
-      else if (valid === 'ai_copilot' && typeof AiCopilotPanel !== 'undefined') AiCopilotPanel.render(el, d);
-      else if (valid === 'segments') InsightsPage.renderSegments(el, d);
-      else if (valid === 'engineering') InsightsPage.renderEngineering(el, d);
-      else InsightsPage.renderMarkets(el);
-    } catch (e) {
-      console.error('[InsightsPage] tab render failed:', e);
-      el.innerHTML = InsightsPage._card(InsightsPage._empty('Không thể hiển thị mục này.'));
+    container.innerHTML = UI.page(`${head}${spending}
+      <div class="nv-split nvi-cols">
+        ${UI.section({ title: 'Tài sản ròng', body: '<div id="insights-networth"></div>' })}
+        <section class="nv-section" id="risk-score-container" aria-label="Khoản chi bất thường"></section>
+      </div>
+      <div class="nv-split nvi-cols">
+        ${UI.section({ title: 'Báo cáo và công cụ', body: UI.rows([
+          UI.row({ icon: 'chart-column', title: 'Báo cáo tài chính', note: 'Thu, chi và danh mục theo tháng', tap: true, end: UI.icon('chevron-right'), attrs: 'data-insights-open="reports" aria-label="Xem báo cáo tài chính"' }),
+          transactions.length && UI.row({ icon: 'download', title: 'Xuất giao dịch (CSV)', note: 'Mọi giao dịch, sẵn cho khai thuế', tap: true, attrs: 'data-insights-open="export"' }),
+          UI.row({ icon: 'lightbulb', title: 'AI Coach', note: 'Gợi ý từ chi tiêu của bạn', tap: true, end: UI.icon('chevron-right'), attrs: 'data-do="coach" aria-label="Mở AI Financial Coach"' }),
+          UI.row({ icon: 'leaf', title: 'Dấu chân carbon', note: 'Ước tính từ chi tiêu', go: 'carbon', end: `<span id="carbon-summary-value" class="nv-num"></span>${UI.icon('chevron-right')}` }),
+          UI.row({ icon: 'trending-up', title: 'Phân tích tài chính HNX30', go: 'invest', attrs: 'aria-label="Phân tích tài chính HNX30"' }),
+          UI.row({ icon: 'globe', title: 'Chiến lược cổ phiếu toàn cầu', go: 'marketplace', attrs: 'aria-label="Chiến lược cổ phiếu toàn cầu"' })
+        ].filter(Boolean)) })}
+        <div id="insights-markets">
+          ${UI.section({ title: 'Tỷ giá ngoại tệ', actions: UI.link('fx-exchange', `Đổi ngoại tệ${UI.icon('chevron-right')}`, 'nv-more-link', 'aria-label="Đổi ngoại tệ: chuyển đổi ngoại tệ"'), body: `<div id="insights-fx">${UI.loading(3)}</div>` })}
+          ${UI.section({ title: 'Tiền điện tử', actions: UI.link('crypto', `Xem thị trường${UI.icon('chevron-right')}`, 'nv-more-link', 'aria-label="Xem thị trường tiền điện tử"'), body: `<div id="insights-crypto">${UI.loading(3)}</div>` })}
+        </div>
+      </div>`);
+
+    P._bindMine(container, c);
+    if (c) P._drawMonths(Monthly.list(transactions), transactions);
+    P.loadAIInsights();
+    P.renderRiskScore();
+    P.renderCarbonSummary();
+    P._renderNetWorth();
+    P._renderMarkets();
+  },
+
+  _mySpending: (c) => {
+    const { now } = c;
+    const label = Monthly.name(now.month);
+    const largest = now.transactions.filter((tx) => Monthly.isSpending(tx)).sort((a, b) => b.amount - a.amount).slice(0, 4);
+    return `
+      <section class="nv-mint nvi-figure" aria-labelledby="insights-spent">
+        <div>
+          <h2 id="insights-spent">Bạn đã chi trong ${label}, đến ${Monthly.dayName(now.lastDay)} ${UI.simulated()}</h2>
+          ${UI.amount(now.spent, { size: 'lg' })}
+          <p>${InsightsPage._compareText(c)}</p>
+        </div>
+        ${UI.facts([
+          ['Thu nhập', UI.money(now.income)],
+          ['Còn lại sau chi tiêu', UI.money(now.net)],
+          ['Chi trung bình mỗi ngày', UI.money(Math.round(now.perDay))],
+          !c.reason && [`Đã chi cả ${c.name}`, UI.money(now.previous.spent)]
+        ])}
+      </section>
+      <div class="nv-split nvi-cols">
+        ${UI.section({
+          title: 'Tiền đi đâu', note: `${label.replace('tháng', 'Tháng')}. Bấm vào một danh mục để xem từng giao dịch.`,
+          body: now.categories.length ? UI.rows(now.categories.map((cat) => `<button type="button" class="nv-row" data-category="${UI.esc(cat.label)}"
+              aria-label="${UI.esc(cat.label)}: ${UI.money(cat.amount)}, ${UI.percent(cat.share)} chi tiêu, ${cat.count} giao dịch. Xem các giao dịch này">
+              <span class="nv-ring">${UI.icon(cat.icon)}</span>
+              <span class="nv-row-text"><b>${UI.esc(cat.label)}</b>${UI.share(cat.share, cat.label)}</span>
+              <span class="nv-row-value"><b class="nv-num">${UI.money(cat.amount)}</b><small>${UI.percent(cat.share)} · ${cat.count} giao dịch</small></span></button>`))
+            : UI.empty('Tháng này chưa chi khoản nào', { icon: 'receipt-text' })
+        })}
+        <div>
+          ${UI.section({ title: 'Thu và chi theo tháng', body: `<div id="insights-months"></div>` })}
+          <div id="ai-insights-container"></div>
+        </div>
+      </div>
+      ${largest.length ? UI.section({ title: `Khoản chi lớn nhất ${label}`, actions: UI.moreLink('activity', 'Xem lịch sử'), body: UI.rows(largest.map((tx) => UI.txRow(tx))) }) : ''}
+      <p class="nvi-note">Chỉ tính tiền đồng. Tiền chuyển vào tiết kiệm không tính là chi tiêu.</p>`;
+  },
+
+  _bindMine: (container, c) => {
+    const actions = {
+      staff: () => InsightsPage.showStaff('overview'),
+      export: () => InsightsPage.exportData('tax'),
+      reports: () => ReportsModal.open()
+    };
+    container.querySelectorAll('[data-insights-open]').forEach((el) => el.addEventListener('click', actions[el.dataset.insightsOpen]));
+    container.querySelectorAll('[data-category]').forEach((el) => el.addEventListener('click', () => ActivityPage.show({ month: c.now.month, category: el.dataset.category })));
+    container.querySelector('#insights-retry')?.addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      e.currentTarget.textContent = 'Đang tải…';
+      if (state.isLiveSession()) await Promise.all([state.refreshAccounts(), state.refreshTransactions()]);
+      else await state.initData();
+      if (state.currentPage === 'insights') InsightsPage._draw();
+    });
+  },
+
+  _drawMonths: (all, transactions) => {
+    const months = all.slice(-12);
+    const first = transactions.map((tx) => Monthly.day(tx)).filter(Boolean).sort()[0];
+    // A month that is not whole says so on the axis and in the table.
+    const part = (m) => (m === all.at(-1) ? `đến ${Monthly.dayName(m.lastDay).replace('ngày ', '')}` : first > `${m.month}-01` && first.startsWith(m.month) ? `từ ${Monthly.dayName(first).replace('ngày ', '')}` : '');
+    document.getElementById('insights-months').innerHTML = `
+      ${InsightsPage._canvas('ins-my-months', `Biểu đồ cột thu nhập và chi tiêu ${months.length} tháng. Số liệu có trong bảng ngay dưới.`)}
+      ${InsightsPage._details('Xem bằng số', InsightsPage._table('Thu và chi theo tháng', [['Tháng'], ['Thu nhập', 1], ['Chi tiêu', 1]],
+        months.map((m) => [`${m.name.replace('tháng ', '')}${part(m) ? ` <span class="nv-muted">(${part(m)})</span>` : ''}`, UI.money(m.income), UI.money(m.spent)])))}`;
+    InsightsPage._chart('ins-my-months', {
+      type: 'bar',
+      data: {
+        labels: months.map((m) => (part(m) ? [InsightsPage._month(m.month), part(m)] : InsightsPage._month(m.month))),
+        datasets: [ChartTheme.bar('Thu nhập', months.map((m) => m.income)), ChartTheme.bar('Chi tiêu', months.map((m) => m.spent), { n: 2 })]
+      },
+      options: ChartTheme.options({ legend: true })
+    });
+  },
+
+  /** VND accounts only: dollars and euros are listed next to the total, never added to it. */
+  _renderNetWorth: async () => {
+    const box = document.getElementById('insights-networth');
+    const accounts = state.accounts || [];
+    const vnd = accounts.filter((a) => (a.currency || 'VND') === 'VND');
+    const foreign = accounts.filter((a) => (a.currency || 'VND') !== 'VND');
+    if (!accounts.length) {
+      box.innerHTML = UI.empty(state.loadError?.accounts ? 'Chưa tải được tài khoản' : 'Chưa có tài khoản nào', { icon: 'wallet' });
+      return;
     }
-    InsightsPage._icons();
+    const { netWorth, totalAssets, totalLiabilities } = await advancedAnalytics.calculateNetWorth(vnd, []);
+    const hidden = DashboardPage.hidden();
+    const money = (v, currency) => (hidden ? DashboardPage.MASK : UI.money(v, currency));
+    box.innerHTML = `
+      <p class="nvi-line">${hidden ? `<span class="nv-amount nv-amount-md" aria-label="Số dư đang ẩn">${DashboardPage.MASK}</span>` : UI.amount(netWorth, { size: 'md' })} ${UI.simulated()}</p>
+      ${UI.facts([
+        ['Tổng tài sản', money(totalAssets)],
+        ['Tổng nợ', money(totalLiabilities)],
+        foreign.length && ['Ngoại tệ (ngoài tổng)', foreign.map((a) => money(a.balance, a.currency)).join(', ')]
+      ])}`;
+  },
+
+  _renderMarkets: async () => {
+    const [fx, crypto] = await Promise.all(['fx-rates', 'crypto'].map((name) => InsightsPage._fetchJson(`./data/${name}.json`)));
+    const fxBox = document.getElementById('insights-fx');
+    const cryptoBox = document.getElementById('insights-crypto');
+    if (!fxBox || !cryptoBox) return; // the customer has moved on
+    const rates = Object.entries(InsightsPage._obj(fx?.rates)).filter(([, r]) => Number(r) > 0).slice(0, 3);
+    fxBox.innerHTML = rates.length
+      ? `${UI.rows(rates.map(([code, r]) => UI.row({ title: code, value: UI.money(Math.round(1 / r)), valueNote: `cho 1 ${code}` })))}
+        <p class="nvi-note">Tỷ giá mẫu trong bản mô phỏng${fx.updated ? `, ngày ${InsightsPage._when(fx.updated)}` : ''}.</p>`
+      : UI.empty('Chưa tải được tỷ giá', { icon: 'globe' });
+    const coins = InsightsPage._arr(crypto).slice(0, 3);
+    cryptoBox.innerHTML = coins.length
+      ? `${UI.rows(coins.map((coin) => UI.row({ title: coin.name, note: coin.symbol, value: `${InsightsPage._num(coin.price_usd).toLocaleString('vi-VN')} US$` })))}<p class="nvi-note">Giá mẫu trong bản mô phỏng.</p>`
+      : UI.empty('Chưa tải được giá tiền điện tử', { icon: 'coins' });
+  },
+
+  renderCarbonSummary: () => {
+    const el = document.getElementById('carbon-summary-value');
+    const estimate = CarbonPage.estimate(state.transactions || []);
+    if (el && estimate) el.textContent = `${InsightsPage._dec(estimate.total, 1)} kg CO₂e`;
+  },
+
+  renderRiskScore: () => {
+    const container = document.getElementById('risk-score-container');
+    if (!container) return;
+    let anomalies = [];
+    try {
+      const seen = new Set();
+      anomalies = (aiAnalytics.getSummary(state.transactions || [], state.budgets || {}).anomalies || []).filter((a) => {
+        const key = `${a.merchant || ''}|${a.amount || 0}`;
+        return !seen.has(key) && seen.add(key);
+      });
+    } catch (e) { anomalies = []; }
+    const score = Math.min(100, anomalies.length * 25);
+    const [label, tone] = score > 60 ? ['Rủi ro cao', 'bad'] : score > 30 ? ['Cần chú ý', 'warn'] : ['An toàn', 'ok'];
+
+    container.innerHTML = `
+      <div class="nv-section-head"><h2>Chỉ số rủi ro</h2>${UI.status(label, tone)}
+        <p>Mỗi khoản tiền ra gấp hơn 3 lần mức trung bình của bạn, hoặc nhiều khoản lớn trong một giờ, cộng 25 điểm.</p></div>
+      <p><span class="nv-amount nv-amount-md">${score}</span> <span class="nv-muted">trên 100</span></p>
+      ${anomalies.length
+        ? UI.rows(anomalies.map((a) => UI.row({ icon: 'circle-alert', title: a.merchant || 'Nhiều giao dịch trong một giờ', note: UI.when(a), value: UI.money(a.amount) })))
+        : UI.empty('Không có khoản nào bất thường', { icon: 'shield-check' })}`;
+  },
+
+  /** What stands out this month, from the same rules as AI Coach. */
+  loadAIInsights: () => {
+    const container = document.getElementById('ai-insights-container');
+    const month = Monthly.latest(state.transactions || []);
+    if (!container || !month) return;
+    const rows = AICoachModal.insights(month).filter((row) => !row.includes('data-go="insights"')); // the comparison is already at the top
+    container.innerHTML = rows.length ? UI.section({ title: 'Đáng chú ý', body: UI.rows(rows) }) : '';
   },
 
   // ---------------------------------------------------------------------------
-  // Tab 1: Overview & Cashflow
+  // View 2: Góc nhìn nhân viên
+  // ---------------------------------------------------------------------------
+  renderStaff: async (container) => {
+    const P = InsightsPage;
+    const E = P._esc;
+    if (!P.TABS.some(([id]) => id === P._tab)) P._tab = 'overview';
+
+    const frame = (note, body, actions = '') => UI.page(`
+      <div class="nvi-crumb"><button type="button" class="nv-more-link" data-insights-view="mine">${UI.icon('chevron-left')}Về phân tích của tôi</button></div>
+      ${UI.pageHead({ title: 'Góc nhìn nhân viên', note, actions: `${UI.simulated('Dữ liệu mô phỏng')}${actions}` })}
+      ${body}`);
+    const bind = () => container.querySelector('[data-insights-view="mine"]').addEventListener('click', P.showMine);
+
+    const loading = !P._data;
+    if (loading) {
+      container.innerHTML = frame('Số liệu toàn hệ thống dành cho nhân viên phân tích, không phải dữ liệu của bạn.', UI.loading(5, 'Đang tải số liệu…'));
+      bind();
+      let d = null;
+      try { d = await P.loadData(); } catch (e) { console.warn('[InsightsPage] load failed:', e); }
+      if (P._source !== 'unavailable') P._data = d;
+      if (state.currentPage !== 'insights' || P._view !== 'staff' || !container.querySelector('[data-insights-view]')) return; // left while loading
+    }
+
+    const d = P._data;
+    if (!d) {
+      container.innerHTML = frame('Số liệu toàn hệ thống dành cho nhân viên phân tích, không phải dữ liệu của bạn.', UI.problem('Chưa tải được số liệu.', { retryId: 'insights-staff-retry' }));
+      bind();
+      container.querySelector('#insights-staff-retry').addEventListener('click', () => P.renderStaff(container));
+      return;
+    }
+
+    const source = {
+      postgres_analytics_plus_snapshot: 'cơ sở dữ liệu và bản chụp',
+      star_schema_snapshot: 'bản chụp qua máy chủ',
+      static_snapshot: 'bản chụp có sẵn trong ứng dụng'
+    }[P._source] || P._source;
+    const scale = `Số liệu của ${P._int(d.row_counts.users)} người dùng mô phỏng, ${P._int(d.row_counts.transactions || d.summary.total_transactions)} giao dịch. Không phải dữ liệu của bạn.`;
+
+    container.innerHTML = frame(scale, `
+      ${UI.tabs({ label: 'Nội dung', items: P.TABS, active: P._tab, attr: 'data-insights-tab' })}
+      <p class="nvi-source"><span>Nguồn: ${E(source)}</span><span>Kiểm tra dữ liệu đạt ${P._pct(d.data_quality.score_pct)}</span>
+        ${d.dataset_version ? `<span>Phiên bản: ${E(d.dataset_version)}</span>` : ''}${d.generated_at ? `<span>Cập nhật: ${P._when(d.generated_at)} (UTC)</span>` : ''}</p>
+      <div id="insights-tab-content"></div>`,
+    UI.button('Xuất báo cáo', { icon: 'download', attrs: 'data-insights-open="export"' }));
+    bind();
+    container.querySelector('[data-insights-open="export"]').addEventListener('click', () => P.exportData());
+    container.querySelectorAll('[data-insights-tab]').forEach((b) => b.addEventListener('click', () => P.switchTab(b.dataset.insightsTab)));
+    if (loading && document.activeElement === document.body) P._focusTitle(); // drawing the result dropped the focus
+    P._renderTab();
+  },
+
+  /** Opens a staff tab from anywhere. 'markets' now lives in the customer's own view. */
+  switchTab: (tab) => {
+    const P = InsightsPage;
+    if (tab === 'markets') {
+      P.showMine();
+      document.getElementById('insights-markets')?.scrollIntoView({ block: 'center' });
+      return;
+    }
+    const valid = P.TABS.some(([id]) => id === tab) ? tab : 'overview';
+    if (P._view !== 'staff') {
+      P.showStaff(valid);
+      return;
+    }
+    P._tab = valid;
+    window.history.replaceState({ insights: valid }, '', window.location.href); // Back leaves the staff view in one step
+    const button = document.querySelector(`[data-insights-tab="${valid}"]`);
+    if (button) UI.setTab(button);
+    P._renderTab();
+  },
+
+  _renderTab: () => {
+    const P = InsightsPage;
+    const el = document.getElementById('insights-tab-content');
+    if (!el || !P._data) return;
+    P._destroyCharts();
+    try {
+      ({ overview: P.renderOverview, ml: P.renderML, segments: P.renderSegments, engineering: P.renderEngineering, ai_copilot: (box, d) => { box.innerHTML = '<div class="nv-section"></div>'; AiCopilotPanel.render(box.firstChild, d); } })[P._tab](el, P._data);
+    } catch (e) {
+      console.error('[InsightsPage] tab render failed:', e);
+      el.innerHTML = UI.problem('Không hiển thị được mục này.');
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // Staff tab: Tổng quan
   // ---------------------------------------------------------------------------
   renderOverview: (el, d) => {
     const P = InsightsPage;
-    const E = P._esc;
     const s = d.summary;
     const months = d.monthly_spending;
-
-    const kpi = (icon, color, label, value, sub) => `
-      <div class="layer-primary rounded-3xl p-5 border border-white/5 relative overflow-hidden">
-        <div class="flex items-center justify-between mb-3">
-          <span class="text-ai-muted text-[11px] font-mono uppercase tracking-widest">${label}</span>
-          <div class="w-8 h-8 rounded-xl bg-${color}/15 flex items-center justify-center"><i data-lucide="${icon}" class="w-4 h-4 text-${color}" aria-hidden="true"></i></div>
-        </div>
-        <div class="text-white text-2xl font-extrabold">${value}</div>
-        <div class="text-[12px] text-ai-muted mt-1">${sub}</div>
-      </div>`;
-
-    const net = P._num(s.net_cashflow_vnd);
-    const kpis = `
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        ${kpi('trending-up', 'status-success', 'Tổng thu nhập', P._vnd(s.total_income_vnd), `${months.length || P._num(d.row_counts.months)} tháng • ${P._num(s.active_users).toLocaleString('vi-VN')} users`)}
-        ${kpi('trending-down', 'status-alert', 'Tổng chi tiêu', P._vnd(s.total_expense_vnd), `${P._num(s.total_transactions).toLocaleString('vi-VN')} giao dịch`)}
-        ${kpi('wallet', 'status-highlight', 'Dòng tiền ròng', `<span class="${net >= 0 ? 'text-status-success' : 'text-status-alert'}">${P._vnd(net)}</span>`, `Saving rate TB: <b class="text-white">${P._pct(s.avg_saving_rate_pct)}</b>`)}
-        ${kpi('globe', 'status-premium', 'Giao dịch đa tiền tệ FX', P._pct(s.fx_volume_pct, 2), `${P._num(d.fx_breakdown.length)} loại tiền • ${P._pct(s.budget_overrun_users_pct)} users vượt NS`)}
-      </div>`;
-
     const cats = d.category_breakdown.slice().sort((a, b) => b.total_amount - a.total_amount);
-    const statusBadge = (st) => {
-      const k = String(st || '').toUpperCase();
-      if (k === 'OVER_BUDGET') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-status-alert/15 text-status-alert border border-status-alert/30">VƯỢT NS</span>';
-      if (k === 'NEAR_LIMIT') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-yellow-400/15 text-yellow-400 border border-yellow-400/30">SÁT NGƯỠNG</span>';
-      return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-status-success/15 text-status-success border border-status-success/30">TRONG NS</span>';
-    };
-    const catList = cats.slice(0, 8).map((c) => `
-      <div class="flex items-center justify-between gap-2 text-[12px] py-1.5 border-b border-white/5 last:border-0">
-        <span class="text-white truncate">${E(c.label_vi || c.label_en || c.category)}</span>
-        <span class="flex items-center gap-2 shrink-0">
-          <span class="font-mono ${c.variance_pct > 0 ? 'text-status-alert' : 'text-status-success'}">${c.variance_pct > 0 ? '+' : ''}${P._num(c.variance_pct).toFixed(1)}%</span>
-          ${statusBadge(c.status)}
-        </span>
-      </div>`).join('');
-
-    const fxColors = ['#38bdf8', '#10b981', '#8b5cf6', '#f59e0b', '#f43f5e', '#64748b'];
-    const fxList = d.fx_breakdown.map((f, i) => `
-      <div class="space-y-1">
-        <div class="flex justify-between text-[12px]"><span class="font-mono font-bold text-white">${E(f.currency)}</span><span class="font-mono text-ai-muted">${P._pct(f.share_pct, 2)} • ${P._vnd(f.volume_vnd)}</span></div>
-        <div class="h-1.5 bg-white/10 rounded-full overflow-hidden"><div class="h-full rounded-full" style="width:${Math.max(1, Math.min(100, P._num(f.share_pct)))}%;background:${fxColors[i % fxColors.length]}"></div></div>
-      </div>`).join('');
-
-    const insights = d.business_insights.map((ins) => `
-      <div class="layer-tertiary rounded-2xl p-5 border border-white/5 flex flex-col gap-3">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-[10px] font-mono uppercase tracking-widest text-status-highlight">${E(ins.category || 'Insight')}</span>
-          <i data-lucide="lightbulb" class="w-4 h-4 text-status-premium" aria-hidden="true"></i>
-        </div>
-        <div class="text-white font-bold text-[14px] leading-snug">${E(ins.title)}</div>
-        ${ins.metric_highlight ? `<div class="text-status-success font-mono text-[13px] font-bold">${E(ins.metric_highlight)}</div>` : ''}
-        <p class="text-[12px] text-ai-muted leading-relaxed">${E(ins.finding)}</p>
-        ${ins.recommendation ? `<div class="mt-auto p-3 rounded-xl bg-status-highlight/10 border border-status-highlight/20 text-[12px] text-white flex gap-2"><i data-lucide="target" class="w-4 h-4 text-status-highlight shrink-0 mt-0.5" aria-hidden="true"></i><span>${E(ins.recommendation)}</span></div>` : ''}
-      </div>`).join('');
+    const catName = (c) => c.label_vi || c.label_en || c.category;
+    const statuses = { OVER_BUDGET: ['Vượt ngân sách', 'bad'], NEAR_LIMIT: ['Sát ngưỡng', 'warn'], ON_TRACK: ['Trong ngân sách', 'ok'] };
+    const fx = d.fx_breakdown;
 
     el.innerHTML = `
-      ${kpis}
-      ${P._card(`
-        ${P._sectionTitle('bar-chart-3', 'Dòng tiền hàng tháng & Tỷ lệ tiết kiệm', `${months.length} tháng • Thu nhập vs Chi tiêu (tỷ ₫) + Saving rate (%)`)}
-        ${months.length ? '<div class="h-72"><canvas id="ins-cashflow-chart"></canvas></div>' : P._empty()}
-      `)}
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        ${P._card(`
-          ${P._sectionTitle('list-checks', 'Chi tiêu theo danh mục vs Ngân sách', 'Thực chi vs kế hoạch (tỷ ₫) — 14 danh mục chuẩn hoá', 'text-status-alert')}
-          ${cats.length ? `<div class="h-80"><canvas id="ins-category-chart"></canvas></div>
-          <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">${catList}</div>` : P._empty()}
-        `, 'lg:col-span-2')}
-        ${P._card(`
-          ${P._sectionTitle('coins', 'Phân bổ đa tiền tệ (FX)', 'Khối lượng quy đổi VND theo đồng tiền', 'text-status-premium')}
-          ${d.fx_breakdown.length ? `<div class="h-44 mb-5"><canvas id="ins-fx-chart"></canvas></div><div class="space-y-3">${fxList}</div>` : P._empty()}
-        `)}
+      ${UI.section({ title: 'Toàn hệ thống', body: P._stats([
+        ['Tổng thu nhập', P._vnd(s.total_income_vnd), `${months.length || P._num(d.row_counts.months)} tháng, ${P._int(s.active_users)} người dùng`],
+        ['Tổng chi tiêu', P._vnd(s.total_expense_vnd), `${P._int(s.total_transactions)} giao dịch`],
+        ['Thu trừ chi', P._vnd(s.net_cashflow_vnd), `Tỷ lệ tiết kiệm trung bình ${P._pct(s.avg_saving_rate_pct)}`],
+        ['Giao dịch ngoại tệ', P._pct(s.fx_volume_pct, 2), `${fx.length} loại tiền`],
+        ['Người dùng vượt ngân sách', P._pct(s.budget_overrun_users_pct)]
+      ]) })}
+
+      ${UI.section({ title: 'Thu, chi và tỷ lệ tiết kiệm theo tháng', note: `${months.length} tháng, tổng của mọi người dùng.`, body: months.length ? `
+        ${P._canvas('ins-cashflow-chart', `Biểu đồ cột thu nhập và chi tiêu ${months.length} tháng. Số liệu có trong bảng ngay dưới.`)}
+        <h3 class="nv-h3" style="margin-top:22px">Tỷ lệ tiết kiệm</h3>
+        ${P._canvas('ins-saving-chart', `Biểu đồ đường tỷ lệ tiết kiệm ${months.length} tháng, thấp nhất ${P._pct(Math.min(...months.map((m) => m.saving_rate_pct)))}, cao nhất ${P._pct(Math.max(...months.map((m) => m.saving_rate_pct)))}`, 'nvi-chart-low')}
+        ${P._details('Xem bằng số', P._table('Thu, chi và tỷ lệ tiết kiệm theo tháng', [['Tháng'], ['Thu nhập', 1], ['Chi tiêu', 1], ['Thu trừ chi', 1], ['Tỷ lệ tiết kiệm', 1]],
+          months.map((m) => [P._month(m.month), P._vnd(m.total_income), P._vnd(m.total_expense), P._vnd(m.net_cashflow), P._pct(m.saving_rate_pct)])))}` : UI.empty('Chưa có dữ liệu') })}
+
+      <div class="nv-split nvi-cols">
+        ${UI.section({ title: 'Chi tiêu so với ngân sách', note: `${cats.length} danh mục, cộng ${months.length} tháng.`, body: cats.length ? `
+          ${P._canvas('ins-category-chart', `Biểu đồ thanh thực chi và ngân sách của ${cats.length} danh mục. Số liệu có trong bảng ngay dưới.`, 'nvi-chart-tall')}
+          ${P._table('Chi tiêu so với ngân sách', [['Danh mục'], ['Thực chi', 1], ['Ngân sách', 1], ['Chênh lệch', 1], ['Trạng thái']], cats.map((c) => {
+            const [label, tone] = statuses[String(c.status || '').toUpperCase()] || statuses.ON_TRACK;
+            return [UI.esc(catName(c)), P._vnd(c.total_amount), P._vnd(c.budget_amount), P._signedPct(c.variance_pct), UI.status(label, tone)];
+          }))}` : UI.empty('Chưa có dữ liệu') })}
+        ${UI.section({ title: 'Theo loại tiền', note: 'Khối lượng đã quy đổi sang đồng.', body: fx.length ? `
+          ${P._canvas('ins-fx-chart', `Biểu đồ tròn khối lượng theo loại tiền: ${fx.map((f) => `${f.currency} ${P._pct(f.share_pct, 2)}`).join(', ')}`)}
+          ${UI.rows(fx.map((f, i) => UI.row({ lead: `<span class="nv-swatch" style="--c:var(--nv-chart-${i < 6 ? i + 1 : 'rest'})"></span>`, title: f.currency, value: P._pct(f.share_pct, 2), valueNote: P._vnd(f.volume_vnd) })))}` : UI.empty('Chưa có dữ liệu') })}
       </div>
-      <div>
-        ${P._sectionTitle('sparkles', 'Executive Business Insights', 'Phát hiện → chỉ số → khuyến nghị hành động', 'text-status-premium')}
-        ${insights ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">${insights}</div>` : P._card(P._empty())}
-      </div>`;
+
+      ${UI.section({ title: 'Phát hiện và khuyến nghị', body: d.business_insights.length ? `<div class="nvi-two">${d.business_insights.map((ins) => `<article>
+          <p class="nv-small nv-muted">${UI.esc(P.TERMS.topic[ins.id] || P._vi(ins.category || ''))}</p>
+          <h3>${UI.esc(P._vi(ins.title))}</h3>
+          ${ins.metric_highlight ? `<p><b>${UI.esc(P._vi(ins.metric_highlight))}</b></p>` : ''}
+          <p class="nv-muted">${UI.esc(P._vi(ins.finding))}</p>
+          ${ins.recommendation ? `<p><b>Khuyến nghị:</b> ${UI.esc(P._vi(ins.recommendation))}</p>` : ''}
+        </article>`).join('')}</div>` : UI.empty('Chưa có phát hiện nào') })}`;
 
     if (months.length) {
+      const labels = months.map((m) => P._month(m.month));
       P._chart('ins-cashflow-chart', {
-        data: {
-          labels: months.map((m) => m.month),
-          datasets: [
-            { type: 'bar', label: 'Thu nhập', data: months.map((m) => +(m.total_income / 1e9).toFixed(3)), backgroundColor: 'rgba(16,185,129,0.65)', borderRadius: 4, yAxisID: 'y', order: 2 },
-            { type: 'bar', label: 'Chi tiêu', data: months.map((m) => +(m.total_expense / 1e9).toFixed(3)), backgroundColor: 'rgba(244,63,94,0.6)', borderRadius: 4, yAxisID: 'y', order: 2 },
-            { type: 'line', label: 'Saving rate (%)', data: months.map((m) => m.saving_rate_pct), borderColor: '#38bdf8', backgroundColor: '#38bdf8', tension: 0.35, pointRadius: 2, borderWidth: 2, yAxisID: 'y1', order: 1 }
-          ]
-        },
-        options: {
-          responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-          plugins: {
-            legend: P._legend(),
-            tooltip: { callbacks: { label: (c) => (c.dataset.yAxisID === 'y1' ? `${c.dataset.label}: ${c.parsed.y.toFixed(1)}%` : `${c.dataset.label}: ${c.parsed.y.toFixed(2)} tỷ ₫`) } }
-          },
-          scales: {
-            x: P._axis({ grid: { display: false } }),
-            y: P._axis({ title: { display: true, text: 'tỷ ₫', color: '#94a3b8' } }),
-            y1: P._axis({ position: 'right', grid: { display: false }, ticks: { color: '#38bdf8', callback: (v) => v + '%' } })
-          }
-        }
+        type: 'bar',
+        data: { labels, datasets: [ChartTheme.bar('Thu nhập', months.map((m) => m.total_income)), ChartTheme.bar('Chi tiêu', months.map((m) => m.total_expense), { n: 2 })] },
+        options: ChartTheme.options({ legend: true })
+      });
+      P._chart('ins-saving-chart', {
+        type: 'line',
+        data: { labels, datasets: [ChartTheme.line('Tỷ lệ tiết kiệm', months.map((m) => m.saving_rate_pct), { n: 3 })] },
+        options: P._percentOptions(ChartTheme.options({ money: false }))
       });
     }
-
     if (cats.length) {
+      const options = ChartTheme.options({ horizontal: true, legend: true });
+      options.scales.y.ticks.autoSkip = false;
       P._chart('ins-category-chart', {
         type: 'bar',
-        data: {
-          labels: cats.map((c) => c.label_vi || c.label_en || c.category),
-          datasets: [
-            { label: 'Thực chi', data: cats.map((c) => +(c.total_amount / 1e9).toFixed(3)), backgroundColor: cats.map((c) => (String(c.status).toUpperCase() === 'OVER_BUDGET' ? 'rgba(244,63,94,0.75)' : String(c.status).toUpperCase() === 'NEAR_LIMIT' ? 'rgba(250,204,21,0.7)' : 'rgba(16,185,129,0.7)')), borderRadius: 4 },
-            { label: 'Ngân sách', data: cats.map((c) => +(c.budget_amount / 1e9).toFixed(3)), backgroundColor: 'rgba(148,163,184,0.25)', borderColor: 'rgba(148,163,184,0.6)', borderWidth: 1, borderRadius: 4 }
-          ]
-        },
-        options: {
-          indexAxis: 'y', responsive: true, maintainAspectRatio: false,
-          plugins: { legend: P._legend(), tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${c.parsed.x.toFixed(2)} tỷ ₫` } } },
-          scales: { x: P._axis(), y: P._axis({ grid: { display: false } }) }
-        }
+        data: { labels: cats.map(catName), datasets: [ChartTheme.bar('Thực chi', cats.map((c) => c.total_amount)), ChartTheme.bar('Ngân sách', cats.map((c) => c.budget_amount), { n: 'rest' })] },
+        options
       });
     }
-
-    if (d.fx_breakdown.length) {
+    if (fx.length) {
       P._chart('ins-fx-chart', {
         type: 'doughnut',
-        data: {
-          labels: d.fx_breakdown.map((f) => f.currency),
-          datasets: [{ data: d.fx_breakdown.map((f) => P._num(f.share_pct)), backgroundColor: d.fx_breakdown.map((_, i) => fxColors[i % fxColors.length]), borderColor: 'rgba(15,23,42,0.9)', borderWidth: 2 }]
-        },
-        options: {
-          responsive: true, maintainAspectRatio: false, cutout: '68%',
-          plugins: { legend: { position: 'right', ...P._legend() }, tooltip: { callbacks: { label: (c) => `${c.label}: ${c.parsed.toFixed(2)}%` } } }
-        }
+        data: { labels: fx.map((f) => f.currency), datasets: [ChartTheme.doughnut(fx.map((f) => P._num(f.share_pct)))] },
+        options: P._percentOptions(ChartTheme.options({ axes: false, money: false, extra: { cutout: '64%' } }))
       });
     }
   },
 
   // ---------------------------------------------------------------------------
-  // Tab 2: Forecast & Anomaly (ML)
+  // Staff tab: Dự báo và bất thường
   // ---------------------------------------------------------------------------
   renderML: (el, d) => {
     const P = InsightsPage;
     const E = P._esc;
     const fc = d.forecast;
     const an = d.anomalies;
+    const as = an.summary;
     const series = fc.history_and_forecast;
     const best = fc.best_model || (fc.model_comparison.slice().sort((a, b) => a.mae - b.mae)[0] || {}).model || '—';
     const bestRow = fc.model_comparison.find((m) => m.model === best) || {};
-    const nextFc = series.filter((p) => p.is_forecast);
-
-    const mcRows = fc.model_comparison.map((m) => {
-      const isBest = m.model === best;
-      const isBase = String(m.type || '').toLowerCase() === 'baseline';
-      return `
-        <tr class="border-b border-white/5 ${isBest ? 'bg-status-success/5' : ''}">
-          <td class="py-2.5 pr-3 text-white font-semibold">${E(m.model)} ${isBest ? '<span class="ml-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-status-success/20 text-status-success">BEST</span>' : ''}</td>
-          <td class="py-2.5 pr-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-mono ${isBase ? 'bg-white/5 text-ai-muted' : 'bg-status-highlight/15 text-status-highlight'}">${isBase ? 'Baseline' : 'ML'}</span></td>
-          <td class="py-2.5 pr-3 font-mono text-right">${P._vnd(m.mae)}</td>
-          <td class="py-2.5 pr-3 font-mono text-right">${P._vnd(m.rmse)}</td>
-          <td class="py-2.5 pr-3 font-mono text-right">${P._num(m.mape).toFixed(2)}%</td>
-          <td class="py-2.5 font-mono text-right">${P._num(m.r2).toFixed(3)}</td>
-        </tr>`;
-    }).join('');
-
+    const next = series.filter((p) => p.is_forecast);
     const feats = fc.feature_importance.slice().sort((a, b) => b.importance - a.importance).slice(0, 10);
-    const maxImp = feats.reduce((m, f) => Math.max(m, f.importance), 0) || 1;
-    const featHtml = feats.map((f) => `
-      <div class="space-y-1">
-        <div class="flex justify-between text-[11px]"><span class="font-mono text-white">${E(f.feature)}</span><span class="font-mono text-ai-muted">${(f.importance * 100).toFixed(1)}%</span></div>
-        <div class="h-1.5 bg-white/10 rounded-full overflow-hidden"><div class="h-full bg-status-highlight rounded-full" style="width:${(f.importance / maxImp) * 100}%"></div></div>
-      </div>`).join('');
-
-    const as = an.summary;
-    const metric = (label, v, color) => `
-      <div class="layer-tertiary rounded-2xl p-4 border border-white/5">
-        <div class="text-[10px] font-mono uppercase tracking-widest text-ai-muted">${label}</div>
-        <div class="text-2xl font-extrabold ${color} mt-1">${P._ratioPct(v).toFixed(1)}%</div>
-      </div>`;
-
-    const amcRows = an.model_comparison.map((m) => `
-      <tr class="border-b border-white/5">
-        <td class="py-2 pr-3 text-white font-semibold">${E(m.model)}</td>
-        <td class="py-2 pr-3 font-mono text-right">${m.flagged_count !== undefined ? P._num(m.flagged_count).toLocaleString('vi-VN') : '—'}</td>
-        <td class="py-2 pr-3 font-mono text-right">${P._ratioPct(m.precision).toFixed(1)}%</td>
-        <td class="py-2 pr-3 font-mono text-right">${P._ratioPct(m.recall).toFixed(1)}%</td>
-        <td class="py-2 font-mono text-right text-status-success">${P._ratioPct(m.f1).toFixed(1)}%</td>
-      </tr>`).join('');
-
-    const cf = d.card_fraud_sparkov && typeof d.card_fraud_sparkov === 'object' ? d.card_fraud_sparkov : null;
-    const cfMetrics = cf ? P._obj(cf.test_metrics) : {};
-    const cfSplits = cf ? P._obj(cf.splits) : {};
-    const cfTrain = P._obj(cfSplits.train);
-    const cfVal = P._obj(cfSplits.val);
-    const cfTest = P._obj(cfSplits.test);
-    const cfCv = cf ? P._obj(cf.account_disjoint_cv) : {};
-    const cfBudget = P._num(cfMetrics.daily_alert_budget, 25);
-    const cfRows = cf ? P._arr(cf.model_comparison_test).map((m) => {
-      const isMl = String(m.type || '').toLowerCase() === 'ml';
-      return `
-        <tr class="border-b border-white/5 ${isMl ? 'bg-status-success/5' : ''}">
-          <td class="py-2 pr-3 text-white font-semibold">${E(m.model)} ${isMl ? '<span class="ml-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-status-success/20 text-status-success">ML</span>' : '<span class="ml-1 px-1.5 py-0.5 rounded text-[9px] font-mono bg-white/5 text-ai-muted">Baseline</span>'}</td>
-          <td class="py-2 pr-3 font-mono text-right ${isMl ? 'text-status-success font-bold' : ''}">${P._num(m.pr_auc).toFixed(4)}</td>
-          <td class="py-2 pr-3 font-mono text-right">${P._num(m.roc_auc).toFixed(4)}</td>
-          <td class="py-2 pr-3 font-mono text-right">${P._ratioPct(m.precision_at_100).toFixed(1)}%</td>
-          <td class="py-2 pr-3 font-mono text-right">${P._ratioPct(m.precision_at_daily_budget).toFixed(1)}%</td>
-          <td class="py-2 font-mono text-right">${P._ratioPct(m.recall_at_daily_budget).toFixed(1)}%</td>
-        </tr>`;
-    }).join('') : '';
-
-    const sparkovPanelHtml = P._card(`
-      <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
-        <div>
-          <h3 class="font-bold text-white text-[16px] flex items-center gap-2">
-            <i data-lucide="credit-card" class="w-4 h-4 text-status-highlight" aria-hidden="true"></i>Mô hình gian lận thẻ (dữ liệu mô phỏng Sparkov)
-          </h3>
-          <p class="text-[12px] text-ai-muted mt-1">Đánh giá độc lập trên tập kiểm thử thời gian (held-out TEST) từ <span class="font-mono">models/model_registry.json</span> — chỉ dùng đặc trưng quá khứ theo tài khoản (zero look-ahead).</p>
-        </div>
-        <div class="flex flex-wrap gap-1.5 shrink-0">
-          <span class="px-2.5 py-1 rounded-full text-[10px] font-mono font-bold border border-yellow-400/30 bg-yellow-400/10 text-yellow-400">Mô phỏng · US Card Data</span>
-          <span class="px-2.5 py-1 rounded-full text-[10px] font-mono border border-white/10 bg-white/5 text-ai-muted">${E((cf && cf.dataset && cf.dataset.license) || 'CC0-1.0')}</span>
-        </div>
-      </div>
-      <div class="mb-5 p-3 rounded-xl bg-white/5 border border-white/10 text-[11px] text-ai-muted leading-relaxed">
-        <b class="text-white">Phạm vi &amp; giới hạn:</b> Chỉ số dưới đây đo trên dữ liệu mô phỏng giao dịch thẻ tín dụng Mỹ (<span class="font-mono">Sparkov</span>, không phải dữ liệu ngân hàng Việt Nam). Bảng này chỉ hiển thị kết quả đánh giá offline từ model registry và <b class="text-white">không</b> chấm điểm trực tiếp tài khoản người dùng thật.
-      </div>
-      ${cf ? `
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5">
-          <div class="layer-tertiary rounded-2xl p-4 border border-white/5">
-            <div class="text-[10px] font-mono uppercase tracking-widest text-ai-muted">PR-AUC (Test)</div>
-            <div class="text-2xl font-extrabold text-status-success mt-1">${P._num(cfMetrics.pr_auc).toFixed(4)}</div>
-          </div>
-          <div class="layer-tertiary rounded-2xl p-4 border border-white/5">
-            <div class="text-[10px] font-mono uppercase tracking-widest text-ai-muted">ROC-AUC (Test)</div>
-            <div class="text-2xl font-extrabold text-white mt-1">${P._num(cfMetrics.roc_auc).toFixed(4)}</div>
-          </div>
-          <div class="layer-tertiary rounded-2xl p-4 border border-white/5">
-            <div class="text-[10px] font-mono uppercase tracking-widest text-ai-muted">Precision@100</div>
-            <div class="text-2xl font-extrabold text-status-highlight mt-1">${P._ratioPct(cfMetrics.precision_at_100).toFixed(1)}%</div>
-          </div>
-          <div class="layer-tertiary rounded-2xl p-4 border border-white/5">
-            <div class="text-[10px] font-mono uppercase tracking-widest text-ai-muted">Budget ${cfBudget} alerts/ngày</div>
-            <div class="text-lg font-extrabold text-white mt-1">P ${P._ratioPct(cfMetrics.precision_at_daily_budget).toFixed(1)}% · R ${P._ratioPct(cfMetrics.recall_at_daily_budget).toFixed(1)}%</div>
-          </div>
-        </div>
-        ${cfRows ? `<div class="overflow-x-auto mb-4"><table class="w-full text-[12px] text-ai-muted">
-          <thead><tr class="text-[10px] font-mono uppercase tracking-wider text-left border-b border-white/10">
-            <th class="pb-2 pr-3">Model (Held-Out Test)</th><th class="pb-2 pr-3 text-right">PR-AUC</th><th class="pb-2 pr-3 text-right">ROC-AUC</th><th class="pb-2 pr-3 text-right">Precision@100</th><th class="pb-2 pr-3 text-right">P@${cfBudget}/d</th><th class="pb-2 text-right">R@${cfBudget}/d</th>
-          </tr></thead><tbody>${cfRows}</tbody></table></div>` : ''}
-        <div class="flex flex-wrap gap-x-6 gap-y-1.5 text-[11px] font-mono text-ai-muted pt-3 border-t border-white/5">
-          <span>Train: ${E(String(cfTrain.min_ts || '').slice(0, 10))} → ${E(String(cfTrain.max_ts || '').slice(0, 10))} (${P._num(cfTrain.rows).toLocaleString('vi-VN')} rows)</span>
-          <span>Val: ${E(String(cfVal.min_ts || '').slice(0, 10))} → ${E(String(cfVal.max_ts || '').slice(0, 10))} (${P._num(cfVal.rows).toLocaleString('vi-VN')} rows)</span>
-          <span>Test: ${E(String(cfTest.min_ts || '').slice(0, 10))} → ${E(String(cfTest.max_ts || '').slice(0, 10))} (${P._num(cfTest.rows).toLocaleString('vi-VN')} rows, ${P._num(cfTest.frauds).toLocaleString('vi-VN')} fraud)</span>
-          ${cfCv.n_folds ? `<span class="text-status-highlight">Account-disjoint CV (${E(cfCv.n_folds)} folds): PR-AUC ${P._num(cfCv.mean_pr_auc).toFixed(4)} ± ${P._num(cfCv.std_pr_auc).toFixed(4)} · ROC-AUC ${P._num(cfCv.mean_roc_auc).toFixed(4)}</span>` : ''}
-        </div>
-      ` : P._empty('Chưa có chỉ số Sparkov trong models/model_registry.json')}
-    `);
+    const kind = (m) => (String(m.type || '').toLowerCase() === 'baseline' ? 'Mốc so sánh' : 'Học máy');
+    const name = (m) => P._term('model', m.model);
+    const pct = (v) => P._pct(P._ratioPct(v));
+    const value = (v) => (v === null || v === undefined ? '—' : P._vnd(v));
 
     el.innerHTML = `
-      <div class="layer-primary rounded-3xl p-6 border border-status-highlight/20 relative overflow-hidden">
-        <div class="absolute top-0 right-0 w-64 h-64 bg-status-highlight/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/4"></div>
-        <div class="relative z-10 grid grid-cols-2 md:grid-cols-4 gap-6">
-          <div><div class="text-ai-muted text-[11px] font-mono uppercase tracking-widest mb-1">Best model</div><div class="text-white text-lg font-extrabold">${E(best)}</div></div>
-          <div><div class="text-ai-muted text-[11px] font-mono uppercase tracking-widest mb-1">MAE vs Naive</div><div class="text-status-success text-lg font-extrabold">${fc.mae_improvement_vs_naive_pct !== undefined ? '−' + P._num(fc.mae_improvement_vs_naive_pct).toFixed(1) + '%' : '—'}</div></div>
-          <div><div class="text-ai-muted text-[11px] font-mono uppercase tracking-widest mb-1">MAPE / R²</div><div class="text-white text-lg font-extrabold">${P._num(bestRow.mape).toFixed(1)}% • ${P._num(bestRow.r2).toFixed(2)}</div></div>
-          <div><div class="text-ai-muted text-[11px] font-mono uppercase tracking-widest mb-1">Dự báo ${P._num(fc.horizon_months, nextFc.length)} tháng</div><div class="text-status-highlight text-lg font-extrabold">${nextFc.length ? P._vnd(nextFc.reduce((a, p) => a + P._num(p.predicted), 0)) : '—'}</div></div>
-        </div>
-        ${fc.train_period ? `<div class="relative z-10 mt-4 text-[11px] font-mono text-ai-muted">Train: ${E(fc.train_period)} (${P._num(fc.train_rows).toLocaleString('vi-VN')} rows) • Test: ${E(fc.test_period || '—')} (${P._num(fc.test_rows).toLocaleString('vi-VN')} rows) • Time-based split, no leakage</div>` : ''}
+      ${UI.section({ title: 'Dự báo chi tiêu', body: `${P._stats([
+        ['Mô hình tốt nhất', best],
+        ['Sai số so với lấy số tháng trước', fc.mae_improvement_vs_naive_pct !== undefined ? `−${P._pct(fc.mae_improvement_vs_naive_pct)}` : '—', 'theo MAE'],
+        ['Sai số phần trăm (MAPE)', P._pct(bestRow.mape), `R² ${P._dec(bestRow.r2, 2)}`],
+        [`Dự báo ${P._num(fc.horizon_months, next.length)} tháng tới`, next.length ? P._vnd(next.reduce((a, p) => a + P._num(p.predicted), 0)) : '—', 'tổng chi tiêu mọi người dùng']
+      ])}
+      ${fc.train_period ? `<p class="nvi-note">Học trên ${E(String(fc.train_period).replace(' to ', ' đến '))} (${P._int(fc.train_rows)} dòng), kiểm tra trên ${E(String(fc.test_period || '—').replace(' to ', ' đến '))} (${P._int(fc.test_rows)} dòng). Chia theo thời gian, mô hình không thấy trước dữ liệu kiểm tra.</p>` : ''}` })}
+
+      ${UI.section({ title: 'Chi tiêu thực tế và dự báo', note: 'Tổng của mọi người dùng theo tháng. Vùng mờ là khoảng dự báo.', body: series.length ? `
+        ${P._canvas('ins-forecast-chart', `Biểu đồ đường chi tiêu thực tế và dự báo ${series.length} tháng. Số liệu có trong bảng ngay dưới.`)}
+        ${P._details('Xem bằng số', P._table('Chi tiêu thực tế và dự báo', [['Tháng'], ['Thực tế', 1], ['Dự báo', 1], ['Khoảng dự báo', 1]],
+          series.map((p) => [P._month(p.month), value(p.actual), value(p.predicted), p.lower_bound === null || p.lower_bound === undefined ? '—' : `${value(p.lower_bound)} – ${value(p.upper_bound)}`])))}` : UI.empty('Chưa có dữ liệu') })}
+
+      <div class="nv-split nvi-cols">
+        ${UI.section({ title: 'So sánh mô hình dự báo', note: 'Đo trên giai đoạn kiểm tra. MAE, RMSE, MAPE càng thấp càng tốt; R² càng gần 1 càng tốt.', body: fc.model_comparison.length
+          ? P._table('So sánh mô hình dự báo', [['Mô hình'], ['Loại'], ['MAE', 1], ['RMSE', 1], ['MAPE', 1], ['R²', 1]],
+            fc.model_comparison.map((m) => [`${E(name(m))}${m.model === best ? ` ${UI.status('Tốt nhất', 'ok')}` : ''}`, kind(m), P._vnd(m.mae), P._vnd(m.rmse), P._pct(m.mape, 2), P._dec(m.r2, 3)]),
+            { best: fc.model_comparison.findIndex((m) => m.model === best) })
+          : UI.empty('Chưa có dữ liệu') })}
+        ${UI.section({ title: 'Yếu tố ảnh hưởng nhiều nhất', note: 'Mức đóng góp vào dự báo.', body: feats.length ? P._bars(feats.map((f) => [P._term('feature', f.feature), '', P._pct(f.importance * 100), f.importance])) : UI.empty('Chưa có dữ liệu') })}
       </div>
 
-      ${P._card(`
-        ${P._sectionTitle('line-chart', 'Chi tiêu lịch sử vs Dự báo ML', 'Tổng chi tiêu toàn hệ thống (tỷ ₫) • vùng mờ = khoảng tin cậy dự báo')}
-        ${series.length ? '<div class="h-72"><canvas id="ins-forecast-chart"></canvas></div>' : P._empty()}
-      `)}
+      ${UI.section({ title: 'Giao dịch bất thường', note: `${P._int(as.total_flagged)} giao dịch bị gắn cờ, ${P._int(as.high_risk_count)} rủi ro cao${as.total_evaluated_expense_tx ? `, trên ${P._int(as.total_evaluated_expense_tx)} giao dịch chi` : ''}. Nhãn đúng sai sinh từ luật tổng hợp, không phải do người xác nhận.`, body: `
+        ${P._stats([
+          ['Độ chính xác (Precision)', pct(as.precision), 'cờ đúng trên tổng số cờ'],
+          ['Độ bao phủ (Recall)', pct(as.recall), 'bất thường được tìm ra'],
+          ['Điểm F1', pct(as.f1), 'cân bằng hai số trên'],
+          ['Precision@50', pct(as.precision_at_50), '50 cảnh báo cao nhất']
+        ])}
+        ${an.model_comparison.length ? P._table('So sánh cách phát hiện bất thường', [['Cách phát hiện'], ['Bị gắn cờ', 1], ['Precision', 1], ['Recall', 1], ['F1', 1]],
+          an.model_comparison.map((m) => [E(name(m)), m.flagged_count !== undefined ? P._int(m.flagged_count) : '—', pct(m.precision), pct(m.recall), pct(m.f1)])) : ''}` })}
 
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        ${P._card(`
-          ${P._sectionTitle('table', 'So sánh mô hình dự báo', 'Baselines vs ML — đánh giá trên tập test theo thời gian')}
-          ${mcRows ? `<div class="overflow-x-auto"><table class="w-full text-[12px] text-ai-muted">
-            <thead><tr class="text-[10px] font-mono uppercase tracking-wider text-left border-b border-white/10">
-              <th class="pb-2 pr-3">Model</th><th class="pb-2 pr-3">Loại</th><th class="pb-2 pr-3 text-right">MAE</th><th class="pb-2 pr-3 text-right">RMSE</th><th class="pb-2 pr-3 text-right">MAPE</th><th class="pb-2 text-right">R²</th>
-            </tr></thead><tbody>${mcRows}</tbody></table></div>` : P._empty()}
-        `, 'lg:col-span-2')}
-        ${P._card(`
-          ${P._sectionTitle('sliders-horizontal', 'Feature Importance', 'Top đặc trưng của mô hình', 'text-status-premium')}
-          ${featHtml ? `<div class="space-y-3">${featHtml}</div>` : P._empty()}
-        `)}
-      </div>
-
-      ${P._card(`
-        ${P._sectionTitle('shield-alert', 'Phát hiện bất thường • Isolation Forest vs Rule-Based (nhãn sinh từ luật tổng hợp)', `${P._num(as.total_flagged).toLocaleString('vi-VN')} giao dịch bị gắn cờ • ${P._num(as.high_risk_count).toLocaleString('vi-VN')} rủi ro cao${as.total_evaluated_expense_tx ? ' / ' + P._num(as.total_evaluated_expense_tx).toLocaleString('vi-VN') + ' giao dịch chi' : ''}`, 'text-status-alert')}
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          ${metric('Precision', as.precision, 'text-white')}
-          ${metric('Recall', as.recall, 'text-white')}
-          ${metric('F1-score', as.f1, 'text-status-success')}
-          ${metric('Precision@50', as.precision_at_50, 'text-status-highlight')}
+      ${UI.section({ title: 'Cảnh báo cần xem', body: `
+        <div class="nvi-tools">
+          ${UI.field({ id: 'ins-anomaly-search', type: 'search', label: 'Tìm cảnh báo', icon: 'search', placeholder: 'Người dùng, danh mục, loại tiền', value: P._anomalyFilter.query, attrs: 'autocomplete="off"' })}
+          ${UI.tabs({ label: 'Lọc mức độ', items: [['ALL', 'Tất cả'], ...Object.entries(P.SEVERITY).map(([k, [text]]) => [k, text])], active: P._anomalyFilter.severity, attr: 'data-sev' })}
         </div>
-        ${amcRows ? `<div class="overflow-x-auto mb-6"><table class="w-full text-[12px] text-ai-muted">
-          <thead><tr class="text-[10px] font-mono uppercase tracking-wider text-left border-b border-white/10">
-            <th class="pb-2 pr-3">Model</th><th class="pb-2 pr-3 text-right">Flagged</th><th class="pb-2 pr-3 text-right">Precision</th><th class="pb-2 pr-3 text-right">Recall</th><th class="pb-2 text-right">F1</th>
-          </tr></thead><tbody>${amcRows}</tbody></table></div>` : ''}
-        <div class="flex flex-wrap items-center gap-3 mb-4">
-          <div class="flex gap-1.5" role="group" aria-label="Lọc mức độ">
-            ${['ALL', 'HIGH', 'MEDIUM', 'LOW'].map((sv) => `<button type="button" data-sev="${sv}" onclick="InsightsPage.filterAnomalies('${sv}')" class="ins-sev-btn px-3 py-1 rounded-full text-[11px] font-semibold border transition-all">${sv === 'ALL' ? 'Tất cả' : sv}</button>`).join('')}
-          </div>
-          <input id="ins-anomaly-search" type="search" placeholder="Tìm user, danh mục, tiền tệ..." oninput="InsightsPage.filterAnomalies(null, this.value)"
-            class="flex-1 min-w-[180px] bg-white/5 border border-white/10 rounded-xl px-3 py-1.5 text-[12px] text-white placeholder:text-ai-muted focus:outline-none focus:border-status-highlight/40" value="${E(P._anomalyFilter.query)}">
-          <span id="ins-anomaly-count" class="text-[11px] font-mono text-ai-muted"></span>
-        </div>
-        <div class="overflow-x-auto max-h-[480px] overflow-y-auto">
-          <table class="w-full text-[12px] text-ai-muted">
-            <thead class="sticky top-0 bg-[rgba(15,23,42,0.95)]"><tr class="text-[10px] font-mono uppercase tracking-wider text-left border-b border-white/10">
-              <th class="py-2 pr-3">Thời gian / User</th><th class="py-2 pr-3">Danh mục</th><th class="py-2 pr-3 text-right">Số tiền</th><th class="py-2 pr-3">Risk</th><th class="py-2 pr-3">Mức độ</th><th class="py-2 pr-3">Lý do</th><th class="py-2 text-right">AI Triage</th>
-            </tr></thead>
-            <tbody id="ins-anomaly-body"></tbody>
-          </table>
-        </div>
-      `)}
+        <p id="ins-anomaly-count" class="nv-small nv-muted" role="status"></p>
+        <div id="ins-anomaly-body"></div>` })}
 
-      ${sparkovPanelHtml}`;
+      ${P._sparkov(d)}`;
 
-    P.filterAnomalies(P._anomalyFilter.severity, P._anomalyFilter.query);
+    el.querySelector('#ins-anomaly-search').addEventListener('input', (e) => P.filterAnomalies(null, e.target.value));
+    el.querySelectorAll('[data-sev]').forEach((b) => b.addEventListener('click', () => P.filterAnomalies(b.dataset.sev)));
+    P.filterAnomalies();
+    if (series.length) P._forecastChart(series, best);
+  },
 
-    if (series.length) {
-      const labels = series.map((p) => p.month);
-      const actual = series.map((p) => (p.actual === null ? null : +(P._num(p.actual) / 1e9).toFixed(3)));
-      const predicted = series.map((p) => (p.predicted === null ? null : +(P._num(p.predicted) / 1e9).toFixed(3)));
-      // Bridge the last actual point into the forecast line for visual continuity.
-      const firstFc = series.findIndex((p) => p.is_forecast);
-      if (firstFc > 0 && predicted[firstFc - 1] === null && actual[firstFc - 1] !== null) predicted[firstFc - 1] = actual[firstFc - 1];
-      const lower = series.map((p) => (p.lower_bound === null || p.lower_bound === undefined ? null : +(P._num(p.lower_bound) / 1e9).toFixed(3)));
-      const upper = series.map((p) => (p.upper_bound === null || p.upper_bound === undefined ? null : +(P._num(p.upper_bound) / 1e9).toFixed(3)));
+  _forecastChart: (series, best) => {
+    const P = InsightsPage;
+    const pick = (key) => series.map((p) => (p[key] === null || p[key] === undefined ? null : P._num(p[key])));
+    const actual = pick('actual');
+    const predicted = pick('predicted');
+    // Bridge the last actual point into the forecast line for visual continuity.
+    const first = series.findIndex((p) => p.is_forecast);
+    if (first > 0 && predicted[first - 1] === null && actual[first - 1] !== null) predicted[first - 1] = actual[first - 1];
+    const edge = { type: 'line', borderColor: 'transparent', pointRadius: 0, pointHoverRadius: 0 };
+    const options = ChartTheme.options({ legend: true });
+    const isEdge = (label) => label === 'Khoảng dự báo' || label === 'Cận dưới';
+    options.plugins.legend.labels = { filter: (item) => item.text !== 'Cận dưới' };
+    options.plugins.tooltip.filter = (item) => item.parsed.y !== null && !isEdge(item.dataset.label);
+    P._chart('ins-forecast-chart', {
+      type: 'line',
+      data: {
+        labels: series.map((p) => P._month(p.month)),
+        datasets: [
+          ChartTheme.line('Thực tế', actual),
+          ChartTheme.line(`Dự báo (${best})`, predicted, { n: 3, dashed: true }),
+          { ...edge, label: 'Khoảng dự báo', data: pick('upper_bound'), backgroundColor: ChartTheme.soft(ChartTheme.color(3), 0.2), fill: '+1' },
+          { ...edge, label: 'Cận dưới', data: pick('lower_bound'), backgroundColor: 'transparent', fill: false }
+        ]
+      },
+      options
+    });
+  },
 
-      P._chart('ins-forecast-chart', {
-        type: 'line',
-        data: {
-          labels,
-          datasets: [
-            { label: 'Upper', data: upper, borderColor: 'transparent', backgroundColor: 'rgba(56,189,248,0.12)', pointRadius: 0, fill: '+1', spanGaps: false },
-            { label: 'Lower', data: lower, borderColor: 'transparent', backgroundColor: 'transparent', pointRadius: 0, fill: false, spanGaps: false },
-            { label: 'Thực tế', data: actual, borderColor: '#10b981', backgroundColor: '#10b981', tension: 0.3, pointRadius: 2, borderWidth: 2 },
-            { label: `Dự báo (${best})`, data: predicted, borderColor: '#38bdf8', backgroundColor: '#38bdf8', borderDash: [6, 4], tension: 0.3, pointRadius: 3, borderWidth: 2 }
-          ]
-        },
-        options: {
-          responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-          plugins: {
-            legend: { ...P._legend(), labels: { ...P._legend().labels, filter: (item) => item.text !== 'Upper' && item.text !== 'Lower' } },
-            tooltip: { filter: (item) => item.parsed.y !== null && item.dataset.label !== 'Upper' && item.dataset.label !== 'Lower', callbacks: { label: (c) => `${c.dataset.label}: ${c.parsed.y.toFixed(2)} tỷ ₫` } }
-          },
-          scales: { x: P._axis({ grid: { display: false } }), y: P._axis({ title: { display: true, text: 'tỷ ₫', color: '#94a3b8' } }) }
-        }
-      });
-    }
+  _sparkov: (d) => {
+    const P = InsightsPage;
+    const E = P._esc;
+    const cf = d.card_fraud_sparkov && typeof d.card_fraud_sparkov === 'object' ? d.card_fraud_sparkov : null;
+    const m = cf ? P._obj(cf.test_metrics) : {};
+    const splits = cf ? P._obj(cf.splits) : {};
+    const cv = cf ? P._obj(cf.account_disjoint_cv) : {};
+    const budget = P._num(m.daily_alert_budget, 25);
+    const rows = cf ? P._arr(cf.model_comparison_test) : [];
+    const pct = (v) => P._pct(P._ratioPct(v));
+    const split = (label, part) => { const x = P._obj(part); return [label, `${P._when(String(x.min_ts || '').slice(0, 10))} đến ${P._when(String(x.max_ts || '').slice(0, 10))}, ${P._int(x.rows)} dòng, ${P._int(x.frauds)} gian lận`]; };
+
+    return UI.section({
+      title: 'Mô hình gian lận thẻ (dữ liệu mô phỏng Sparkov)',
+      actions: `<span>${UI.simulated('Mô phỏng, thẻ Mỹ')} ${UI.status(`Giấy phép ${cf?.dataset?.license || 'CC0-1.0'}`)}</span>`,
+      body: `${UI.notice('Các chỉ số này đo trên giao dịch thẻ tín dụng Mỹ mô phỏng, không phải dữ liệu ngân hàng Việt Nam. Bảng chỉ hiện kết quả kiểm tra đã lưu và không chấm điểm tài khoản của người dùng thật.', { title: 'Phạm vi và giới hạn' })}
+        ${cf ? `<div style="margin-top:18px">${P._stats([
+          ['PR-AUC', P._dec(m.pr_auc, 4), 'tập kiểm tra'],
+          ['ROC-AUC', P._dec(m.roc_auc, 4), 'tập kiểm tra'],
+          ['Precision@100', pct(m.precision_at_100), '100 cảnh báo cao nhất'],
+          [`Nếu xem ${budget} cảnh báo mỗi ngày`, `${pct(m.precision_at_daily_budget)} đúng`, `tìm ra ${pct(m.recall_at_daily_budget)} số gian lận`]
+        ])}</div>
+        ${rows.length ? P._table('So sánh mô hình gian lận thẻ', [['Mô hình'], ['Loại'], ['PR-AUC', 1], ['ROC-AUC', 1], ['Precision@100', 1], [`Precision, ${budget}/ngày`, 1], [`Recall, ${budget}/ngày`, 1]],
+          rows.map((r) => [E(P._term('model', r.model)), String(r.type || '').toLowerCase() === 'ml' ? 'Học máy' : 'Mốc so sánh', P._dec(r.pr_auc, 4), P._dec(r.roc_auc, 4), pct(r.precision_at_100), pct(r.precision_at_daily_budget), pct(r.recall_at_daily_budget)]),
+          { best: rows.findIndex((r) => String(r.type || '').toLowerCase() === 'ml') }) : ''}
+        ${P._details('Dữ liệu dùng để học và kiểm tra', UI.facts([
+          split('Học', splits.train), split('Chọn mô hình', splits.val), split('Kiểm tra', splits.test),
+          cv.n_folds && [`Kiểm tra chéo ${cv.n_folds} phần, không trùng tài khoản`, `PR-AUC ${P._dec(cv.mean_pr_auc, 4)} ± ${P._dec(cv.std_pr_auc, 4)}, ROC-AUC ${P._dec(cv.mean_roc_auc, 4)}`]
+        ]))}
+        <p class="nvi-note">Kết quả lấy từ <span class="nv-code">models/model_registry.json</span>, đo trên giai đoạn sau cùng mà mô hình chưa thấy. Mọi đặc trưng chỉ dùng dữ liệu trước thời điểm giao dịch.</p>`
+        : UI.empty('Chưa có chỉ số Sparkov', { icon: 'credit-card', text: 'Không tìm thấy trong models/model_registry.json.' })}`
+    });
   },
 
   filterAnomalies: (severity, query) => {
@@ -727,587 +902,177 @@ const InsightsPage = {
     if (typeof query === 'string') P._anomalyFilter.query = query;
     const sev = P._anomalyFilter.severity;
     const q = P._anomalyFilter.query.trim().toLowerCase();
-
-    document.querySelectorAll('.ins-sev-btn').forEach((b) => {
-      const active = b.getAttribute('data-sev') === sev;
-      b.classList.toggle('bg-status-highlight/15', active);
-      b.classList.toggle('text-status-highlight', active);
-      b.classList.toggle('border-status-highlight/40', active);
-      b.classList.toggle('bg-white/5', !active);
-      b.classList.toggle('text-ai-muted', !active);
-      b.classList.toggle('border-white/10', !active);
-    });
+    const chosen = document.querySelector(`[data-sev="${sev}"]`);
+    if (chosen) UI.setTab(chosen);
 
     const body = document.getElementById('ins-anomaly-body');
     if (!body) return;
-    const all = (P._data && P._data.anomalies && P._data.anomalies.top_alerts) || [];
+    const all = P._data?.anomalies?.top_alerts || [];
     const rows = all.filter((a) => (sev === 'ALL' || a.severity === sev) &&
       (!q || [a.user_id, a.category, a.category_label_vi, a.currency, a.reason, a.transaction_id].some((v) => String(v || '').toLowerCase().includes(q))));
+    document.getElementById('ins-anomaly-count').textContent = `${rows.length} trên ${all.length} cảnh báo điểm cao nhất`;
 
-    const countEl = document.getElementById('ins-anomaly-count');
-    if (countEl) countEl.textContent = `${rows.length}/${all.length} cảnh báo`;
-
-    const sevBadge = (s) => {
-      if (s === 'HIGH') return 'bg-status-alert/15 text-status-alert border-status-alert/30';
-      if (s === 'MEDIUM') return 'bg-yellow-400/15 text-yellow-400 border-yellow-400/30';
-      return 'bg-status-highlight/15 text-status-highlight border-status-highlight/30';
-    };
-
-    InsightsPage._filteredAnomalies = rows.slice(0, 100);
-    body.innerHTML = rows.length ? InsightsPage._filteredAnomalies.map((a, idx) => {
-      const risk = Math.max(0, Math.min(100, P._ratioPct(a.risk_score)));
-      const riskColor = risk >= 80 ? 'bg-status-alert' : risk >= 50 ? 'bg-yellow-400' : 'bg-status-highlight';
-      const orig = a.amount_original !== undefined && a.currency && a.currency !== 'VND'
-        ? `<div class="text-[10px] text-ai-muted">${P._num(a.amount_original).toLocaleString('en-US')} ${E(a.currency)}</div>` : '';
-      return `
-        <tr class="border-b border-white/5 align-top hover:bg-white/[0.02]">
-          <td class="py-2.5 pr-3"><div class="font-mono text-white text-[11px]">${E(String(a.timestamp || '').slice(0, 16).replace('T', ' '))}</div><div class="font-mono text-[10px]">${E(a.user_id)}</div></td>
-          <td class="py-2.5 pr-3 text-white">${E(a.category_label_vi || a.category)}</td>
-          <td class="py-2.5 pr-3 text-right"><div class="font-mono text-white font-semibold">${P._vnd(a.amount_vnd)}</div>${orig}<div class="text-[10px] font-mono">${E(a.currency || 'VND')}</div></td>
-          <td class="py-2.5 pr-3 min-w-[90px]"><div class="font-mono text-white text-[11px] mb-1">${risk.toFixed(0)}</div><div class="h-1.5 bg-white/10 rounded-full overflow-hidden"><div class="h-full ${riskColor}" style="width:${risk}%"></div></div></td>
-          <td class="py-2.5 pr-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${sevBadge(a.severity)}">${E(a.severity)}</span></td>
-          <td class="py-2.5 pr-3 text-[11px] leading-relaxed min-w-[220px]">${E(a.reason)}</td>
-          <td class="py-2.5 text-right whitespace-nowrap">
-            <button type="button" onclick="InsightsPage.triageAnomaly(${idx})"
-              class="px-2.5 py-1 rounded-lg bg-status-highlight/15 hover:bg-status-highlight/25 border border-status-highlight/30 text-status-highlight text-[10px] font-bold">
-              Điều tra AI
-            </button>
-          </td>
-        </tr>`;
-    }).join('') : `<tr><td colspan="7">${P._empty('Không có giao dịch phù hợp bộ lọc')}</td></tr>`;
+    P._filteredAnomalies = rows.slice(0, P._anomalyAll ? 100 : 8);
+    if (!rows.length) {
+      body.innerHTML = UI.empty('Không có cảnh báo nào khớp', { icon: 'search', text: 'Thử mức độ khác hoặc từ khóa ngắn hơn.' });
+      return;
+    }
+    body.innerHTML = P._table('Cảnh báo cần xem', [['Thời gian (UTC)'], ['Danh mục'], ['Số tiền', 1], ['Điểm rủi ro', 1], ['Mức độ'], ['Lý do'], ['']], P._filteredAnomalies.map((a, idx) => {
+      const [label, tone] = P.SEVERITY[a.severity] || [a.severity, ''];
+      const original = a.amount_original !== undefined && a.currency && a.currency !== 'VND' ? `<br><span class="nv-small nv-muted">${E(UI.money(a.amount_original, a.currency))}</span>` : '';
+      return [
+        `<span class="nvi-when">${P._when(a.timestamp)}<br><span class="nv-small nv-muted">${E(a.user_id)}</span></span>`,
+        E(a.category_label_vi || a.category),
+        `<span>${P._vnd(a.amount_vnd)}${original}</span>`,
+        P._int(Math.round(Math.max(0, Math.min(100, P._ratioPct(a.risk_score))))),
+        UI.status(label, tone),
+        `<div class="nvi-reason">${E(P._vi(a.reason))}</div>`,
+        UI.button('Điều tra', { icon: 'search', attrs: `data-triage="${idx}" aria-label="Điều tra bằng AI: ${E(a.category_label_vi || a.category)}, ${P._when(a.timestamp)}"` })
+      ];
+    }), { stack: true }) + (rows.length > P._filteredAnomalies.length && !P._anomalyAll ? `<div style="margin-top:14px">${UI.button(`Xem tất cả ${Math.min(rows.length, 100)} cảnh báo`, { attrs: 'data-all-alerts' })}</div>` : '');
+    body.querySelector('[data-all-alerts]')?.addEventListener('click', () => {
+      P._anomalyAll = true;
+      P.filterAnomalies();
+      document.querySelectorAll('[data-triage]')[8]?.focus();
+    });
+    body.querySelectorAll('[data-triage]').forEach((b) => b.addEventListener('click', () => P.triageAnomaly(Number(b.dataset.triage))));
   },
 
   triageAnomaly: (idx) => {
     const row = (InsightsPage._filteredAnomalies || [])[idx];
-    if (row && typeof AiCopilotPanel !== 'undefined') {
-      AiCopilotPanel.investigateAnomaly(row);
-    }
+    if (!row) return;
+    AiCopilotPanel.investigateAnomaly(row);
+    window.scrollTo(0, 0);
   },
 
   // ---------------------------------------------------------------------------
-  // Tab 3: Segments & Retention
+  // Staff tab: Nhóm khách hàng
   // ---------------------------------------------------------------------------
   renderSegments: (el, d) => {
     const P = InsightsPage;
     const E = P._esc;
     const us = d.user_segments;
     const segs = us.segments.slice().sort((a, b) => P._num(b.share_pct) - P._num(a.share_pct));
-    const safeColor = (c) => (/^#[0-9a-fA-F]{3,8}$/.test(String(c || '')) ? c : '#38bdf8');
-
-    const stat = (label, value, cls = 'text-white') => `<div><div class="text-[10px] font-mono uppercase tracking-wider text-ai-muted">${label}</div><div class="text-[14px] font-bold ${cls}">${value}</div></div>`;
-
-    const segHtml = segs.map((g) => {
-      const color = safeColor(g.badge_color);
-      const sr = P._num(g.avg_saving_rate_pct);
-      return `
-        <div class="layer-primary rounded-3xl p-6 border border-white/5 relative overflow-hidden flex flex-col" style="border-left:3px solid ${color}">
-          <div class="absolute top-0 right-0 w-40 h-40 rounded-full blur-3xl -translate-y-1/2 translate-x-1/4" style="background:${color};opacity:0.12"></div>
-          <div class="relative z-10 flex items-start justify-between gap-3 mb-4">
-            <div>
-              <div class="text-white font-bold text-[15px]">${E(g.name_vi || g.name_en || 'Cluster ' + g.cluster_id)}</div>
-              <div class="text-[12px] text-ai-muted">${E(g.name_en || '')}${g.persona_code ? ` • <span class="font-mono">${E(g.persona_code)}</span>` : ''}</div>
-            </div>
-            <div class="text-right shrink-0">
-              <div class="text-2xl font-extrabold" style="color:${color}">${P._pct(g.share_pct)}</div>
-              <div class="text-[11px] text-ai-muted">${P._num(g.user_count)} users</div>
-            </div>
-          </div>
-          ${g.description_vi ? `<p class="relative z-10 text-[12px] text-ai-muted mb-4 leading-relaxed">${E(g.description_vi)}</p>` : ''}
-          <div class="relative z-10 grid grid-cols-3 gap-4 mb-4">
-            ${stat('Thu nhập TB', P._vnd(g.avg_income_vnd), 'text-status-success')}
-            ${stat('Chi tiêu TB', P._vnd(g.avg_expense_vnd), 'text-status-alert')}
-            ${stat('Saving rate', P._pct(sr), sr >= 0 ? 'text-white' : 'text-status-alert')}
-            ${stat('FX share', P._pct(g.fx_share_pct))}
-            ${stat('Vượt ngân sách', P._pct(g.budget_violation_rate_pct), P._num(g.budget_violation_rate_pct) > 50 ? 'text-status-alert' : 'text-white')}
-            ${g.next_month_forecast_avg_vnd !== undefined ? stat('Dự báo T+1', P._vnd(g.next_month_forecast_avg_vnd), 'text-status-highlight') : stat('Cluster', '#' + E(g.cluster_id))}
-          </div>
-          ${g.recommendation ? `<div class="relative z-10 mt-auto p-3 rounded-xl bg-white/5 border border-white/10 text-[12px] text-white flex gap-2"><i data-lucide="package-check" class="w-4 h-4 shrink-0 mt-0.5" style="color:${color}" aria-hidden="true"></i><span><b>Sản phẩm đề xuất:</b> ${E(g.recommendation)}</span></div>` : ''}
-        </div>`;
-    }).join('');
-
-    const kEval = P._arr(us.k_evaluation).map((k) => `<span class="px-2 py-0.5 rounded-full text-[10px] font-mono border ${P._num(k.k) === P._num(us.k) ? 'border-status-highlight/40 text-status-highlight bg-status-highlight/10' : 'border-white/10 text-ai-muted'}">k=${E(k.k)}: ${P._num(k.silhouette_score).toFixed(3)}</span>`).join('');
-
-    // Cohort heatmap
     const coh = d.cohort_retention;
     const monthsIdx = coh.months.length ? coh.months : (coh.matrix[0] || []).map((_, i) => i);
-    const heatRows = coh.matrix.map((row, i) => `
-      <tr>
-        <td class="py-1.5 pr-3 font-mono text-white text-[12px] whitespace-nowrap">${E(coh.cohorts[i] || '#' + (i + 1))}</td>
-        <td class="py-1.5 pr-3 font-mono text-ai-muted text-[11px] text-right">${coh.cohort_sizes[i] !== undefined ? E(coh.cohort_sizes[i]) : '—'}</td>
-        ${monthsIdx.map((_, j) => {
-          const v = P._arr(row)[j];
-          if (v === null || v === undefined) return '<td class="p-1"><div class="h-9 rounded-lg bg-white/[0.02]"></div></td>';
-          const n = P._num(v);
-          const alpha = Math.max(0.08, Math.min(0.9, (n - 50) / 50 * 0.85));
-          return `<td class="p-1"><div class="h-9 rounded-lg flex items-center justify-center font-mono text-[11px] font-semibold ${n >= 70 ? 'text-white' : 'text-ai-muted'}" style="background:rgba(16,185,129,${alpha.toFixed(2)})" title="Cohort ${E(coh.cohorts[i])} • M${j}: ${n.toFixed(1)}%">${n.toFixed(1)}%</div></td>`;
-        }).join('')}
-      </tr>`).join('');
+    const depth = (v) => Math.round(Math.max(0, Math.min(1, (v - 50) / 50)) * 50); // 50% → white, 100% → half-strength green: dark text stays readable
 
     el.innerHTML = `
-      <div>
-        <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-          <div>
-            <h3 class="font-bold text-white text-[16px] flex items-center gap-2"><i data-lucide="users" class="w-4 h-4 text-status-highlight" aria-hidden="true"></i>Phân khúc khách hàng ${E(us.algorithm || 'K-Means')}</h3>
-            <p class="text-[12px] text-ai-muted mt-1">${P._num(us.k, segs.length)} personas • Đặc trưng: thu nhập, chi tiêu, saving rate, FX share, vi phạm ngân sách, tần suất giao dịch</p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            ${us.silhouette_score !== null && us.silhouette_score !== undefined ? `<span class="px-3 py-1 rounded-full text-[11px] font-mono font-bold border border-status-success/30 bg-status-success/10 text-status-success">Silhouette: ${P._num(us.silhouette_score).toFixed(3)}</span>` : ''}
-            ${kEval}
-          </div>
-        </div>
-        ${segHtml ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-6">${segHtml}</div>` : P._card(P._empty())}
-      </div>
-      ${P._card(`
-        ${P._sectionTitle('grid-3x3', 'Cohort Retention Heatmap', 'Tỷ lệ người dùng còn hoạt động theo tháng kể từ cohort đăng ký (M0..M' + Math.max(0, monthsIdx.length - 1) + ')', 'text-status-success')}
-        ${heatRows ? `<div class="overflow-x-auto"><table class="w-full border-separate" style="border-spacing:0">
-          <thead><tr class="text-[10px] font-mono uppercase tracking-wider text-ai-muted text-left">
-            <th class="pb-2 pr-3">Cohort</th><th class="pb-2 pr-3 text-right">Users</th>
-            ${monthsIdx.map((m) => `<th class="pb-2 text-center">M${E(m)}</th>`).join('')}
-          </tr></thead><tbody>${heatRows}</tbody></table></div>
-          <div class="flex items-center gap-2 mt-4 text-[10px] font-mono text-ai-muted">Thấp
-            <div class="h-2 w-32 rounded-full" style="background:linear-gradient(90deg,rgba(16,185,129,0.08),rgba(16,185,129,0.9))"></div>Cao</div>` : P._empty()}
-      `)}`;
+      ${UI.section({ title: 'Nhóm khách hàng', note: `${P._num(us.k, segs.length)} nhóm, chia bằng ${us.algorithm || 'K-Means'} theo thu nhập, chi tiêu, tỷ lệ tiết kiệm, ngoại tệ, vượt ngân sách và số giao dịch.`, body: segs.length ? `
+        <div class="nvi-two">${segs.map((g) => `<article>
+          <h3>${E(g.name_vi || g.name_en || `Nhóm ${g.cluster_id}`)}</h3>
+          <p><span class="nv-amount nv-amount-md">${P._pct(g.share_pct)}</span> <span class="nv-muted">${P._int(g.user_count)} người dùng</span></p>
+          ${UI.share(P._num(g.share_pct), 'Tỷ trọng người dùng')}
+          ${g.description_vi ? `<p>${E(g.description_vi)}</p>` : ''}
+          ${UI.facts([
+            ['Thu nhập trung bình', P._vnd(g.avg_income_vnd)],
+            ['Chi tiêu trung bình', P._vnd(g.avg_expense_vnd)],
+            ['Tỷ lệ tiết kiệm', P._pct(g.avg_saving_rate_pct)],
+            ['Phần ngoại tệ', P._pct(g.fx_share_pct)],
+            ['Vượt ngân sách', P._pct(g.budget_violation_rate_pct)],
+            g.next_month_forecast_avg_vnd !== undefined && ['Dự báo chi tháng tới', P._vnd(g.next_month_forecast_avg_vnd)]
+          ])}
+          ${g.recommendation ? `<p><b>Sản phẩm đề xuất:</b> ${E(P._vi(g.recommendation))}</p>` : ''}
+        </article>`).join('')}</div>` : UI.empty('Chưa có dữ liệu') })}
+
+      ${us.silhouette_score !== null && us.silhouette_score !== undefined ? UI.section({ title: 'Chọn số nhóm', note: 'Hệ số Silhouette đo mức tách bạch giữa các nhóm, càng gần 1 càng rõ.', body: P._table('Hệ số Silhouette theo số nhóm', [['Số nhóm'], ['Hệ số Silhouette', 1]],
+        (P._arr(us.k_evaluation).length ? P._arr(us.k_evaluation) : [us]).map((k) => [`${P._num(k.k)} nhóm${P._num(k.k) === P._num(us.k) ? ` ${UI.status('Đang dùng', 'ok')}` : ''}`, P._dec(k.silhouette_score, 3)])) }) : ''}
+
+      ${UI.section({ title: 'Khách hàng còn hoạt động', note: 'Mỗi dòng là nhóm người đăng ký trong một tháng. Ô là phần trăm còn giao dịch sau số tháng ghi ở đầu cột.', body: coh.matrix.length ? `
+        <div class="nv-table-box nvi-heat" tabindex="0" role="region" aria-label="Tỷ lệ khách hàng còn hoạt động"><table class="nv-table">
+          <thead><tr><th scope="col">Đăng ký</th><th scope="col" class="nv-r">Số người</th>${monthsIdx.map((m) => `<th scope="col">${P._num(m) === 0 ? 'Tháng đầu' : `Sau ${E(m)} tháng`}</th>`).join('')}</tr></thead>
+          <tbody>${coh.matrix.map((row, i) => `<tr><th scope="row">${P._month(coh.cohorts[i] || `#${i + 1}`)}</th><td class="nv-r">${coh.cohort_sizes[i] !== undefined ? P._int(coh.cohort_sizes[i]) : '—'}</td>
+            ${monthsIdx.map((_, j) => { const v = P._arr(row)[j]; return v === null || v === undefined ? '<td>—</td>' : `<td><span style="--p:${depth(P._num(v))}%">${P._pct(v)}</span></td>`; }).join('')}</tr>`).join('')}</tbody>
+        </table></div>
+        <p class="nvi-scale" aria-hidden="true">50% trở xuống ${[50, 62, 75, 87, 100].map((v) => `<i style="--p:${depth(v)}%"></i>`).join('')} 100%</p>` : UI.empty('Chưa có dữ liệu') })}`;
   },
 
   // ---------------------------------------------------------------------------
-  // Tab 4: Data Engineering & Quality
+  // Staff tab: Chất lượng dữ liệu
   // ---------------------------------------------------------------------------
   renderEngineering: (el, d) => {
     const P = InsightsPage;
     const E = P._esc;
     const dq = d.data_quality;
-    const score = Math.max(0, Math.min(100, P._num(dq.score_pct)));
-    const rc = d.row_counts;
-
-    const node = (icon, title, lines, color) => `
-      <div class="layer-tertiary rounded-2xl p-4 border border-white/10 min-w-[170px] flex-1">
-        <div class="flex items-center gap-2 mb-2"><i data-lucide="${icon}" class="w-4 h-4 ${color}" aria-hidden="true"></i><span class="text-white font-bold text-[12px]">${title}</span></div>
-        <div class="space-y-0.5">${lines.map((l) => `<div class="text-[10px] font-mono text-ai-muted">${l}</div>`).join('')}</div>
-      </div>`;
-    const arrow = '<div class="flex items-center justify-center text-ai-muted shrink-0 lg:rotate-0 rotate-90"><i data-lucide="arrow-right" class="w-4 h-4" aria-hidden="true"></i></div>';
-
-    const pipeline = `
-      <div class="flex flex-col lg:flex-row items-stretch gap-3">
-        <div class="flex flex-col gap-3 flex-1 min-w-[170px]">
-          ${node('server', 'OLTP public.*', ['users, accounts', 'transactions, budgets', 'Supabase Postgres'], 'text-status-highlight')}
-          ${node('flask-conical', 'Synthetic Generator', [`${P._num(rc.users)} users • ${P._num(rc.accounts)} accts`, `${P._num(rc.transactions).toLocaleString('vi-VN')} txns • ${P._num(rc.months)} tháng`, 'seasonality + FX + anomalies'], 'text-status-premium')}
-        </div>
-        ${arrow}
-        ${node('workflow', 'Python ETL & Validation', ['extract → transform → load', `${P._num(dq.total_checks)} DQ checks (gate)`, 'src/pipeline/run_etl.py'], 'text-status-success')}
-        ${arrow}
-        <div class="layer-tertiary rounded-2xl p-4 border border-status-highlight/30 flex-[1.4] min-w-[220px]">
-          <div class="flex items-center gap-2 mb-2"><i data-lucide="database" class="w-4 h-4 text-status-highlight" aria-hidden="true"></i><span class="text-white font-bold text-[12px]">PostgreSQL analytics.* (Star Schema)</span></div>
-          <div class="grid grid-cols-2 gap-1.5">
-            ${['dim_user', 'dim_date', 'dim_category', 'dim_account'].map((t) => `<span class="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-[10px] font-mono text-ai-muted text-center">${t}</span>`).join('')}
-            ${['fact_transaction', 'fact_monthly_spending'].map((t) => `<span class="col-span-2 px-2 py-1 rounded-lg bg-status-highlight/10 border border-status-highlight/30 text-[10px] font-mono text-status-highlight text-center">${t}</span>`).join('')}
-          </div>
-        </div>
-        ${arrow}
-        ${node('cpu', 'ML Registry', ['Forecast: ' + E(d.forecast.best_model || '—'), 'Anomaly: Isolation Forest', 'Segments: ' + E(d.user_segments.algorithm || 'K-Means')], 'text-status-premium')}
-        ${arrow}
-        <div class="flex flex-col gap-3 flex-1 min-w-[170px]">
-          ${node('plug', 'Express API', ['/api/analytics/*', '9 public endpoints', 'snapshot + live probe'], 'text-status-success')}
-          ${node('layout-dashboard', 'BI Hub', ['Chart.js dashboards', 'DA • BA • DE • ML views'], 'text-status-highlight')}
-        </div>
-      </div>`;
-
-    const R = 52;
-    const C = 2 * Math.PI * R;
-    const ringColor = score >= 95 ? '#10b981' : score >= 80 ? '#facc15' : '#f43f5e';
     const dqs = P._obj(dq.summary);
-    const dqFacts = [
-      ['Null rate', dqs.null_rate_pct !== undefined ? P._pct(dqs.null_rate_pct, 2) : null],
-      ['Duplicate IDs', dqs.duplicate_id_rate_pct !== undefined ? P._pct(dqs.duplicate_id_rate_pct, 2) : null],
-      ['Orphan FKs', dqs.orphan_fk_count !== undefined ? P._num(dqs.orphan_fk_count) : null],
-      ['Coverage', dqs.coverage_days !== undefined ? `${P._num(dqs.coverage_days)} ngày` : null],
-      ['Freshness lag', dqs.freshness_lag_days !== undefined ? `${P._num(dqs.freshness_lag_days)} ngày` : null],
-      ['Rows checked', dqs.transactions_checked !== undefined ? P._num(dqs.transactions_checked).toLocaleString('vi-VN') : null]
-    ].filter((f) => f[1] !== null);
+    const rc = d.row_counts;
+    const score = Math.max(0, Math.min(100, P._num(dq.score_pct)));
+    const ring = 2 * Math.PI * 52;
+    const code = (names) => names.map((n) => `<span class="nv-code">${n}</span>`).join(', ');
 
-    const checkRows = dq.checks.map((c) => {
-      const observed = P._pick(c, ['value', 'observed', 'detail'], c.failed_rows !== undefined ? `${c.failed_rows} failed rows` : '—');
-      const threshold = P._pick(c, ['threshold', 'expected'], c.pass_rate_pct !== undefined ? `pass rate ${P._num(c.pass_rate_pct).toFixed(1)}%` : '—');
-      return `
-        <tr class="border-b border-white/5 align-top">
-          <td class="py-2.5 pr-3"><div class="text-white font-semibold">${E(c.name || c.id)}</div>${c.dimension ? `<div class="text-[10px] font-mono">${E(c.dimension)}${c.severity ? ' • ' + E(c.severity) : ''}</div>` : ''}</td>
-          <td class="py-2.5 pr-3 text-[11px] leading-relaxed">${E(observed)}</td>
-          <td class="py-2.5 pr-3 text-[11px] font-mono">${E(threshold)}</td>
-          <td class="py-2.5 text-right"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${c.passed ? 'bg-status-success/15 text-status-success border-status-success/30' : 'bg-status-alert/15 text-status-alert border-status-alert/30'}">${c.passed ? 'PASS' : 'FAIL'}</span></td>
-        </tr>`;
-    }).join('');
+    const observed = (c) => ({
+      dq_volume_threshold: `${P._int(dqs.users_checked)} người dùng, ${P._int(dqs.transactions_checked)} giao dịch`,
+      dq_date_freshness: `${P._when(dqs.earliest_date)} đến ${P._when(dqs.latest_date)}, trễ ${P._int(dqs.freshness_lag_days)} ngày`
+    }[c.id] || (c.failed_rows !== undefined ? `${P._int(c.failed_rows)} dòng lỗi trên ${P._int(c.total_rows)}` : P._pick(c, ['value', 'observed', 'detail'], '—')));
+    const required = (c) => (c.pass_rate_pct !== undefined ? `${P._pct(c.pass_rate_pct)} đạt` : P._pick(c, ['threshold', 'expected'], '—'));
 
-    const sqlHtml = P.SQL_SUITE.map((q) => `
-      <div class="layer-tertiary rounded-xl p-3 border border-white/5 flex gap-3">
-        <i data-lucide="file-code-2" class="w-4 h-4 text-status-highlight shrink-0 mt-0.5" aria-hidden="true"></i>
-        <div><div class="font-mono text-[12px] text-white">analytics/sql/${E(q.file)}</div><div class="text-[11px] text-ai-muted mt-0.5">${E(q.q)}</div></div>
-      </div>`).join('');
-
-    // Real public benchmark datasets (data/external/) — rendered only when available
-    const ext = P._obj(d.external_benchmarks);
-    let extHtml = '';
-    if (ext.available) {
-      const fx = P._obj(ext.ecb_fx);
-      const uci = P._obj(ext.uci_bank_marketing);
-      const fmtRate = (v) => {
-        const n = P._num(v);
-        return n >= 100 ? n.toFixed(2) : n.toFixed(4);
-      };
-      const fxRows = P._arr(fx.currencies)
-        .filter((c) => ['EUR', 'GBP', 'JPY', 'SGD'].includes(c.currency))
-        .map((c) => {
-          const chg = P._num(c.pct_change_period);
-          return `
-          <tr class="border-b border-white/5">
-            <td class="py-2 pr-3 font-mono font-bold text-white">${E(fx.base_currency || 'USD')}/${E(c.currency)}</td>
-            <td class="py-2 pr-3 font-mono text-right text-white">${fmtRate(c.latest_rate)}</td>
-            <td class="py-2 pr-3 font-mono text-right text-[11px]">${fmtRate(c.min_rate)} – ${fmtRate(c.max_rate)}</td>
-            <td class="py-2 pr-3 font-mono text-right ${chg >= 0 ? 'text-status-success' : 'text-status-alert'}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</td>
-            <td class="py-2 font-mono text-right text-status-premium">${P._num(c.annualized_volatility_pct).toFixed(2)}%</td>
-          </tr>`;
-        }).join('');
-      const fxRange = P._obj(fx.date_range);
-
-      const channels = P._arr(uci.by_contact_channel);
-      const chRate = (name) => {
-        const c = channels.find((x) => String(x.channel).toLowerCase() === name);
-        return c ? P._num(c.conversion_rate_pct) : null;
-      };
-      const cell = chRate('cellular');
-      const tel = chRate('telephone');
-      const lift = cell !== null && tel ? cell / tel : null;
-      const loans = P._obj(uci.loan_profile);
-      const ukpi = (label, value, sub = '') => `
-        <div class="layer-tertiary rounded-xl p-3 border border-white/5">
-          <div class="text-[10px] font-mono uppercase text-ai-muted">${label}</div>
-          <div class="text-[16px] font-extrabold text-white">${value}</div>
-          ${sub ? `<div class="text-[10px] text-ai-muted mt-0.5">${sub}</div>` : ''}
-        </div>`;
-      const jobs = P._arr(uci.top_converting_jobs);
-      const maxJob = Math.max(1, ...jobs.map((j) => P._num(j.conversion_rate_pct)));
-      const jobRows = jobs.map((j) => `
-        <div class="space-y-1">
-          <div class="flex justify-between text-[11px]"><span class="font-mono text-white">${E(j.job)}</span><span class="font-mono text-ai-muted">${P._num(j.conversion_rate_pct).toFixed(1)}% • n=${P._num(j.count).toLocaleString('vi-VN')}</span></div>
-          <div class="h-1.5 bg-white/10 rounded-full overflow-hidden"><div class="h-full bg-status-success rounded-full" style="width:${(P._num(j.conversion_rate_pct) / maxJob) * 100}%"></div></div>
-        </div>`).join('');
-      const dsChips = P._arr(ext.datasets).map((ds) => `
-        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono border border-white/10 bg-white/5 text-ai-muted" title="${E(ds.license || '')}">
-          <i data-lucide="file-spreadsheet" class="w-3 h-3" aria-hidden="true"></i>${E(String(ds.file || ds.name || '').split('/').pop())} • ${P._num(ds.rows).toLocaleString('vi-VN')} rows
-        </span>`).join('');
-
-      extHtml = P._card(`
-        ${P._sectionTitle('globe', 'Real Public Benchmark Datasets (<span class="font-mono">data/external/</span>)', 'Dữ liệu công khai thật (không cần đăng nhập) dùng làm chuẩn đối chiếu cho dữ liệu synthetic', 'text-status-premium')}
-        ${dsChips ? `<div class="flex flex-wrap gap-2 mb-5">${dsChips}</div>` : ''}
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div>
-            <div class="text-white font-bold text-[13px] mb-1">ECB Historical Daily FX Volatility</div>
-            <div class="text-[11px] text-ai-muted mb-3 font-mono">${P._num(fx.trading_days)} trading days${fxRange.start ? ` • ${E(fxRange.start)} → ${E(fxRange.end)}` : ''}</div>
-            ${fxRows ? `<div class="overflow-x-auto"><table class="w-full text-[12px] text-ai-muted">
-              <thead><tr class="text-[10px] font-mono uppercase tracking-wider border-b border-white/10">
-                <th class="pb-2 pr-3 text-left">Pair</th><th class="pb-2 pr-3 text-right">Latest</th><th class="pb-2 pr-3 text-right">Min – Max</th><th class="pb-2 pr-3 text-right">Δ Period</th><th class="pb-2 text-right">Ann. Vol</th>
-              </tr></thead><tbody>${fxRows}</tbody></table></div>` : P._empty('Chưa có dữ liệu ECB FX')}
-          </div>
-          <div>
-            <div class="text-white font-bold text-[13px] mb-1">UCI Retail Bank Marketing</div>
-            <div class="text-[11px] text-ai-muted mb-3 font-mono">${P._num(uci.total_customers).toLocaleString('vi-VN')} real customers • term-deposit campaign</div>
-            ${uci.total_customers ? `
-              <div class="grid grid-cols-3 gap-3 mb-4">
-                ${ukpi('Conversion', `${P._num(uci.conversion_rate_pct).toFixed(2)}%`, `${P._num(uci.subscribed_count).toLocaleString('vi-VN')} subscribed`)}
-                ${ukpi('Cellular lift', lift !== null ? `${lift.toFixed(2)}×` : '—', cell !== null && tel !== null ? `${cell.toFixed(1)}% vs ${tel.toFixed(1)}% tel.` : '')}
-                ${ukpi('Housing loan', `${P._num(loans.with_housing_loan_pct).toFixed(1)}%`, `conv. ${P._num(loans.housing_conversion_pct).toFixed(1)}%`)}
-              </div>
-              <div class="text-[10px] font-mono uppercase tracking-wider text-ai-muted mb-2">Top converting job segments</div>
-              <div class="space-y-2.5">${jobRows || P._empty()}</div>` : P._empty('Chưa có dữ liệu UCI')}
-          </div>
-        </div>
-      `);
-    }
+    const steps = [
+      ['server', 'Dữ liệu gốc', `Bảng ${code(['users', 'accounts', 'transactions', 'budgets'])} trên Supabase Postgres`],
+      ['flask-conical', 'Bộ sinh dữ liệu mô phỏng', `${P._int(rc.users)} người dùng, ${P._int(rc.accounts)} tài khoản, ${P._int(rc.transactions)} giao dịch trong ${P._int(rc.months)} tháng, có mùa vụ, ngoại tệ và bất thường`],
+      ['workflow', 'Xử lý và kiểm tra bằng Python', `${P._int(dq.total_checks)} phép kiểm tra phải đạt trước khi nạp, trong ${code(['src/pipeline/run_etl.py'])}`],
+      ['database', 'Kho phân tích PostgreSQL', `Bảng chiều ${code(['dim_user', 'dim_date', 'dim_category', 'dim_account'])}; bảng số liệu ${code(['fact_transaction', 'fact_monthly_spending'])}`],
+      ['cpu', 'Mô hình', `Dự báo: ${E(d.forecast.best_model || '—')}. Bất thường: Isolation Forest. Nhóm khách hàng: ${E(d.user_segments.algorithm || 'K-Means')}`],
+      ['webhook', 'API', `${code(['/api/analytics/*'])}, dùng bản chụp khi không có cơ sở dữ liệu`],
+      ['layout-dashboard', 'Góc nhìn nhân viên', 'Các biểu đồ và bảng trên trang này']
+    ];
 
     el.innerHTML = `
-      ${P._card(`
-        ${P._sectionTitle('workflow', 'Data Pipeline & Star Schema Architecture', 'OLTP + Synthetic → ETL & Validation → Star Schema → ML → API → BI')}
-        ${pipeline}
-      `)}
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        ${P._card(`
-          ${P._sectionTitle('shield-check', 'Data Quality Scorecard', dq.checked_at ? 'Kiểm tra lúc ' + E(String(dq.checked_at).slice(0, 16).replace('T', ' ')) : 'Validation gate trước khi load', 'text-status-success')}
-          <div class="flex flex-col items-center">
-            <div class="relative w-36 h-36">
-              <svg viewBox="0 0 120 120" class="w-full h-full -rotate-90">
-                <circle cx="60" cy="60" r="${R}" stroke="rgba(255,255,255,0.08)" stroke-width="10" fill="none"></circle>
-                <circle cx="60" cy="60" r="${R}" stroke="${ringColor}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - score / 100)).toFixed(2)}"></circle>
-              </svg>
-              <div class="absolute inset-0 flex flex-col items-center justify-center">
-                <div class="text-3xl font-extrabold text-white">${score.toFixed(0)}%</div>
-                <div class="text-[10px] font-mono text-ai-muted">${P._num(dq.passed_checks)}/${P._num(dq.total_checks)} PASS</div>
-              </div>
-            </div>
-            <div class="grid grid-cols-2 gap-3 w-full mt-6">
-              ${dqFacts.map((f) => `<div class="layer-tertiary rounded-xl p-2.5 border border-white/5"><div class="text-[10px] font-mono uppercase text-ai-muted">${f[0]}</div><div class="text-[13px] font-bold text-white">${E(f[1])}</div></div>`).join('')}
-            </div>
+      <div class="nv-split nvi-cols">
+        ${UI.section({ title: 'Từng phép kiểm tra', body: dq.checks.length ? P._table('Từng phép kiểm tra dữ liệu', [['Kiểm tra'], ['Kết quả'], ['Tỷ lệ', 1], ['Trạng thái']], dq.checks.map((c) => [
+          `<span><b>${E(P._term('check', c.id) !== String(c.id ?? '') ? P._term('check', c.id) : c.name || c.id)}</b>${c.dimension ? `<br><span class="nv-small nv-muted">${E(P._term('dimension', c.dimension))}${c.severity ? `, ${E(P._term('level', c.severity))}` : ''}</span>` : ''}</span>`,
+          E(observed(c)), E(required(c)), c.passed ? UI.status('Đạt', 'ok') : UI.status('Không đạt', 'bad')
+        ]), { stack: true }) : UI.empty('Chưa có kết quả kiểm tra') })}
+        ${UI.section({ title: 'Điểm chất lượng', note: dq.checked_at ? `Kiểm tra lúc ${P._when(dq.checked_at)} (UTC).` : '', body: `
+          <div class="nvi-ring" data-tone="${score >= 95 ? '' : score >= 80 ? 'warn' : 'bad'}" role="img" aria-label="Điểm chất lượng ${P._pct(score, 0)}, đạt ${P._int(dq.passed_checks)} trên ${P._int(dq.total_checks)} phép kiểm tra">
+            <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle cx="60" cy="60" r="52" stroke-dasharray="${ring.toFixed(2)}" stroke-dashoffset="${(ring * (1 - score / 100)).toFixed(2)}"/></svg>
+            <p><b>${P._pct(score, 0)}</b>${P._int(dq.passed_checks)}/${P._int(dq.total_checks)} đạt</p>
           </div>
-        `)}
-        ${P._card(`
-          ${P._sectionTitle('list-checks', 'Chi tiết kiểm tra chất lượng dữ liệu', 'Completeness • Uniqueness • Validity • Integrity • Timeliness', 'text-status-success')}
-          ${checkRows ? `<div class="overflow-x-auto max-h-[420px] overflow-y-auto"><table class="w-full text-[12px] text-ai-muted">
-            <thead><tr class="text-[10px] font-mono uppercase tracking-wider text-left border-b border-white/10">
-              <th class="pb-2 pr-3">Check</th><th class="pb-2 pr-3">Observed</th><th class="pb-2 pr-3">Threshold</th><th class="pb-2 text-right">Status</th>
-            </tr></thead><tbody>${checkRows}</tbody></table></div>` : P._empty('Chưa có kết quả DQ')}
-        `, 'lg:col-span-2')}
+          ${UI.facts([
+            dqs.null_rate_pct !== undefined && ['Giá trị thiếu', P._pct(dqs.null_rate_pct, 2)],
+            dqs.duplicate_id_rate_pct !== undefined && ['Mã trùng', P._pct(dqs.duplicate_id_rate_pct, 2)],
+            dqs.orphan_fk_count !== undefined && ['Dòng mất liên kết', P._int(dqs.orphan_fk_count)],
+            dqs.coverage_days !== undefined && ['Khoảng thời gian', `${P._int(dqs.coverage_days)} ngày`],
+            dqs.freshness_lag_days !== undefined && ['Độ trễ', `${P._int(dqs.freshness_lag_days)} ngày`],
+            dqs.transactions_checked !== undefined && ['Số dòng đã kiểm tra', P._int(dqs.transactions_checked)]
+          ])}` })}
       </div>
-      ${extHtml}
-      ${P._card(`
-        ${P._sectionTitle('file-code-2', 'SQL Analytics Suite', 'Các truy vấn phân tích trên star schema analytics.* và câu hỏi nghiệp vụ chúng trả lời')}
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${sqlHtml}</div>
-      `)}`;
+      ${UI.section({ title: 'Đường đi của dữ liệu', body: `<ol class="nv-rows">${steps.map(([icon, title, text], i) => `<li><div class="nv-row"><span class="nv-ring">${UI.icon(icon)}</span><span class="nv-row-text"><b>${i + 1}. ${title}</b><small>${text}</small></span></div></li>`).join('')}</ol>` })}
+      ${P._external(P._obj(d.external_benchmarks))}
+      ${UI.section({ title: 'Bộ truy vấn SQL', note: 'Mỗi tệp trong analytics/sql trả lời một câu hỏi.', body: UI.rows(P.SQL_SUITE.map(([file, question, more]) => UI.row({ icon: 'file-code-2', title: question, note: `${file}${more ? ` · ${more}` : ''}` }))) })}`;
   },
 
-  // ---------------------------------------------------------------------------
-  // Tab 5: Markets & AI Coach (classic NeoViet features — preserved)
-  // ---------------------------------------------------------------------------
-  renderMarkets: async (el) => {
+  /** Real public data sets (data/external/), shown only when the snapshot has them. */
+  _external: (ext) => {
+    if (!ext.available) return '';
     const P = InsightsPage;
     const E = P._esc;
-    el.innerHTML = `<div class="flex justify-center py-20"><svg class="animate-spin h-6 w-6 text-ai-muted" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg></div>`;
+    const fx = P._obj(ext.ecb_fx);
+    const range = P._obj(fx.date_range);
+    const uci = P._obj(ext.uci_bank_marketing);
+    const loans = P._obj(uci.loan_profile);
+    const rate = (v) => P._dec(v, P._num(v) >= 100 ? 2 : 4);
+    const currencies = P._arr(fx.currencies).filter((c) => ['EUR', 'GBP', 'JPY', 'SGD'].includes(c.currency));
+    const channel = (name) => { const c = P._arr(uci.by_contact_channel).find((x) => String(x.channel).toLowerCase() === name); return c ? P._num(c.conversion_rate_pct) : null; };
+    const cell = channel('cellular');
+    const tel = channel('telephone');
+    const jobs = P._arr(uci.top_converting_jobs);
 
-    const hasApi = typeof api !== 'undefined' && api && typeof api.fetchJSON === 'function';
-    let fxData = null;
-    let cryptoData = null;
-    try { fxData = hasApi ? await api.fetchJSON('./data/fx-rates.json') : await P._fetchJson('./data/fx-rates.json'); } catch (e) { fxData = null; }
-    try { cryptoData = hasApi ? await api.fetchJSON('./data/crypto.json') : await P._fetchJson('./data/crypto.json'); } catch (e) { cryptoData = null; }
-    fxData = fxData && fxData.rates ? fxData : { rates: { USD: 0.0000393, EUR: 0.0000361 } };
-    cryptoData = Array.isArray(cryptoData) ? cryptoData : [];
-
-    let netWorthData = { netWorth: 0, totalAssets: 0, totalLiabilities: 0 };
-    try {
-      if (typeof advancedAnalytics !== 'undefined' && typeof state !== 'undefined') {
-        netWorthData = (await advancedAnalytics.calculateNetWorth(state.accounts || [], state.transactions || [])) || netWorthData;
-      }
-    } catch (e) { console.warn('[InsightsPage] net worth failed:', e); }
-
-    // User may have switched tabs while awaiting.
-    if (InsightsPage._tab !== 'markets' || !document.body.contains(el)) return;
-
-    const cur = (v) => (typeof formatUtils !== 'undefined' ? formatUtils.currency(P._num(v), 'VND') : P._vnd(v));
-
-    const fxHtml = Object.keys(fxData.rates).slice(0, 3).map((c) => `
-      <div class="flex items-center justify-between p-3 layer-tertiary rounded-xl">
-        <span class="font-mono font-bold text-white text-[13px]">${E(c)}/VND</span>
-        <span class="font-mono text-status-success font-semibold text-[13px]">${E(cur(1 / P._num(fxData.rates[c], 1)).replace('VND', '₫'))}</span>
-      </div>`).join('');
-
-    const cryptoHtml = cryptoData.slice(0, 3).map((coin) => `
-      <div class="flex items-center justify-between p-3 layer-tertiary rounded-xl">
-        <span class="font-bold text-white text-[13px]">${E(coin.name)} (${E(coin.symbol)})</span>
-        <span class="font-mono text-status-highlight font-bold text-[13px]">$${P._num(coin.price_usd).toLocaleString()}</span>
-      </div>`).join('') || P._empty('Không tải được dữ liệu crypto');
-
-    el.innerHTML = `
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div id="risk-score-container" class="layer-primary rounded-3xl p-6 border border-white/5 flex flex-col justify-between"></div>
-
-        <div class="md:col-span-2 layer-primary rounded-3xl p-8 relative overflow-hidden border border-white/5">
-          <div class="absolute top-0 right-0 w-64 h-64 bg-status-insight/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/4"></div>
-          <div class="relative z-10">
-            <div class="text-ai-muted text-[12px] font-mono uppercase tracking-widest mb-2">Tổng tài sản ròng (Net Worth)</div>
-            <div class="text-white text-4xl font-extrabold mb-6">${E(cur(netWorthData.netWorth))}</div>
-            <div class="grid grid-cols-2 gap-8">
-              <div><div class="text-ai-muted text-[11px] uppercase mb-1">Tổng tài sản</div><div class="text-status-success font-bold text-lg">${E(cur(netWorthData.totalAssets))}</div></div>
-              <div><div class="text-ai-muted text-[11px] uppercase mb-1">Tổng nợ</div><div class="text-status-alert font-bold text-lg">${E(cur(netWorthData.totalLiabilities))}</div></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="layer-primary rounded-3xl p-6 flex flex-col justify-center items-center text-center border border-white/5 cursor-pointer hover:border-status-success/40 transition-all group" onclick="router.navigate('carbon')" role="button" tabindex="0">
-          <div class="w-16 h-16 rounded-full bg-status-success/20 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform"><i data-lucide="leaf" class="w-8 h-8 text-status-success"></i></div>
-          <div class="text-white font-bold mb-1">Carbon Footprint</div>
-          <div id="carbon-summary-value" class="text-status-success text-sm font-bold">Đang tính...</div>
-          <p class="text-ai-muted text-[11px] mt-2">Theo dõi và bù đắp lượng phát thải từ chi tiêu của bạn.</p>
-        </div>
-
-        <div class="md:col-span-2 layer-primary rounded-3xl p-6 flex flex-col justify-between cursor-pointer group hover:border-status-highlight/40 transition-all border border-status-highlight/10" onclick="AICoachModal.open()" role="button" tabindex="0" aria-label="Mở AI Financial Coach">
-          <div>
-            <div class="flex justify-between items-center mb-4">
-              <h3 class="font-bold text-white text-[16px] group-hover:text-status-highlight transition-colors">NeoViet AI Coach</h3>
-              <i data-lucide="brain" class="w-5 h-5 text-status-highlight" aria-hidden="true"></i>
-            </div>
-            <p class="text-ai-muted text-[13px] mb-4">Tư vấn tài chính cá nhân hóa. Phân tích chi tiêu, dự đoán ngân sách và cảnh báo bất thường.</p>
-            <div id="ai-insights-container" class="space-y-2"></div>
-          </div>
-          <span class="text-[12px] font-semibold text-status-highlight mt-6 flex items-center gap-1">Xem gợi ý <i data-lucide="arrow-right" class="w-3.5 h-3.5" aria-hidden="true"></i></span>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div class="layer-primary rounded-3xl p-6 flex flex-col justify-between cursor-pointer group" onclick="router.navigate('fx-exchange')" role="button" tabindex="0" aria-label="Chuyển đổi ngoại tệ">
-          <div>
-            <div class="flex justify-between items-center mb-4">
-              <h3 class="font-bold text-white text-[16px] group-hover:text-status-highlight transition-colors">Tỷ giá ngoại tệ</h3>
-              <i data-lucide="globe" class="w-5 h-5 text-status-highlight" aria-hidden="true"></i>
-            </div>
-            <p class="text-ai-muted text-[13px] mb-4">Tỷ giá liên ngân hàng thời gian thực, miễn phí chuyển đổi quy mô quốc tế.</p>
-            <div class="space-y-2">${fxHtml}</div>
-          </div>
-          <span class="text-[12px] font-semibold text-status-highlight mt-6 flex items-center gap-1">Kích hoạt chuyển đổi <i data-lucide="arrow-right" class="w-3.5 h-3.5" aria-hidden="true"></i></span>
-        </div>
-
-        <div class="layer-primary rounded-3xl p-6 flex flex-col justify-between cursor-pointer group" onclick="router.navigate('crypto')" role="button" tabindex="0" aria-label="Thị trường tiền điện tử">
-          <div>
-            <div class="flex justify-between items-center mb-4">
-              <h3 class="font-bold text-white text-[16px] group-hover:text-status-premium transition-colors">Tài sản tiền điện tử</h3>
-              <i data-lucide="coins" class="w-5 h-5 text-status-premium" aria-hidden="true"></i>
-            </div>
-            <p class="text-ai-muted text-[13px] mb-4">Theo dõi biến động và quản lý ví lưu trữ tài sản số mã hóa đa chuỗi.</p>
-            <div class="space-y-2">${cryptoHtml}</div>
-          </div>
-          <span class="text-[12px] font-semibold text-status-premium mt-6 flex items-center gap-1">Vào thị trường <i data-lucide="arrow-right" class="w-3.5 h-3.5" aria-hidden="true"></i></span>
-        </div>
-
-        <div class="layer-secondary rounded-3xl p-6 flex flex-col justify-between">
-          <div>
-            <div class="flex justify-between items-center mb-4">
-              <h3 class="font-bold text-white text-[16px]">Phân tích & Báo cáo</h3>
-              <i data-lucide="bar-chart-3" class="w-5 h-5 text-status-insight" aria-hidden="true"></i>
-            </div>
-            <p class="text-ai-muted text-[13px] mb-6">Báo cáo tài chính nâng cao, phân tích xu hướng và xuất dữ liệu sẵn sàng thuế.</p>
-            <div class="space-y-3">
-              <div class="p-3 bg-white/5 rounded-xl border border-white/5 flex justify-between items-center cursor-pointer hover:border-status-insight/40 transition-colors" onclick="ReportsModal.open()" role="button" tabindex="0" aria-label="Xem báo cáo tài chính">
-                <div class="text-[13px] font-semibold text-white">Báo cáo tài chính</div><i data-lucide="chevron-right" class="w-4 h-4 text-ai-muted" aria-hidden="true"></i>
-              </div>
-              <div class="p-3 bg-white/5 rounded-xl border border-white/5 flex justify-between items-center cursor-pointer hover:border-status-insight/40 transition-colors" onclick="router.navigate('invest')" role="button" tabindex="0" aria-label="Phân tích tài chính HNX30">
-                <div class="text-[13px] font-semibold text-white">Phân tích tài chính HNX30</div><i data-lucide="chevron-right" class="w-4 h-4 text-ai-muted" aria-hidden="true"></i>
-              </div>
-              <div class="p-3 bg-white/5 rounded-xl border border-white/5 flex justify-between items-center cursor-pointer hover:border-status-insight/40 transition-colors" onclick="router.navigate('marketplace')" role="button" tabindex="0" aria-label="Chiến lược cổ phiếu toàn cầu">
-                <div class="text-[13px] font-semibold text-white">Chiến lược cổ phiếu toàn cầu</div><i data-lucide="chevron-right" class="w-4 h-4 text-ai-muted" aria-hidden="true"></i>
-              </div>
-            </div>
-          </div>
-        </div>
+    return `
+      ${UI.section({ title: 'Dữ liệu công khai để đối chiếu', note: 'Dữ liệu thật, công khai, lưu trong data/external. Dùng làm mốc cho dữ liệu mô phỏng.', body: P._table('Các bộ dữ liệu công khai', [['Tệp'], ['Số dòng', 1], ['Giấy phép']],
+        P._arr(ext.datasets).map((ds) => [`<span class="nv-code">${E(String(ds.file || ds.name || '').split('/').pop())}</span>`, P._int(ds.rows), E(ds.license || '—')])) })}
+      <div class="nv-split nvi-cols">
+        ${UI.section({ title: 'Biến động tỷ giá (ECB)', note: `${P._int(fx.trading_days)} ngày giao dịch${range.start ? `, ${P._when(range.start)} đến ${P._when(range.end)}` : ''}.`, body: currencies.length
+          ? P._table('Biến động tỷ giá', [['Cặp tiền'], ['Mới nhất', 1], ['Thấp nhất – cao nhất', 1], ['Thay đổi cả kỳ', 1], ['Biến động mỗi năm', 1]], currencies.map((c) => [`${E(fx.base_currency || 'USD')}/${E(c.currency)}`, rate(c.latest_rate), `${rate(c.min_rate)} – ${rate(c.max_rate)}`, `${P._num(c.pct_change_period) > 0 ? '+' : ''}${P._pct(c.pct_change_period, 2)}`, P._pct(c.annualized_volatility_pct, 2)]))
+          : UI.empty('Chưa có dữ liệu tỷ giá') })}
+        ${UI.section({ title: 'Tiếp thị ngân hàng bán lẻ (UCI)', note: `${P._int(uci.total_customers)} khách hàng thật trong một chiến dịch gửi tiết kiệm.`, body: uci.total_customers ? `
+          ${UI.facts([
+            ['Đồng ý gửi tiền', `${P._pct(uci.conversion_rate_pct, 2)}, ${P._int(uci.subscribed_count)} người`],
+            cell !== null && tel && ['Gọi di động so với gọi máy bàn', `gấp ${P._dec(cell / tel, 2)} lần (${P._pct(cell)} và ${P._pct(tel)})`],
+            ['Có vay mua nhà', `${P._pct(loans.with_housing_loan_pct)}, trong đó ${P._pct(loans.housing_conversion_pct)} đồng ý`]
+          ])}
+          <h3 class="nv-h3" style="margin-top:18px">Tỷ lệ đồng ý theo nghề</h3>
+          ${jobs.length ? P._bars(jobs.map((j) => [P._term('job', j.job), `${P._int(j.count)} người`, P._pct(j.conversion_rate_pct), P._num(j.conversion_rate_pct)])) : ''}` : UI.empty('Chưa có dữ liệu') })}
       </div>`;
-
-    P._icons();
-    P.loadAIInsights();
-    P.renderRiskScore();
-    P.renderCarbonSummary();
-  },
-
-  renderCarbonSummary: () => {
-    const el = document.getElementById('carbon-summary-value');
-    if (!el) return;
-    const transactions = (typeof state !== 'undefined' && state.transactions) || [];
-    const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
-
-    const thisMonthTx = transactions.filter((tx) => {
-      const d = new Date(tx.timestamp);
-      return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
-    });
-
-    const carbon = thisMonthTx.reduce((acc, tx) => {
-      let factor = 0.05;
-      const cat = String(tx.category || '').toLowerCase();
-      if (cat.includes('transport')) factor = 0.21;
-      else if (cat.includes('food')) factor = 0.15;
-      else if (cat.includes('shopping')) factor = 0.12;
-      return acc + (InsightsPage._num(tx.amount) / 1000) * factor;
-    }, 0);
-
-    el.innerText = `${carbon.toFixed(1)} kg CO₂e`;
-  },
-
-  renderRiskScore: () => {
-    const container = document.getElementById('risk-score-container');
-    if (!container) return;
-
-    let anomalies = [];
-    try {
-      if (typeof aiAnalytics !== 'undefined') {
-        const summary = aiAnalytics.getSummary((typeof state !== 'undefined' && state.transactions) || [], (typeof state !== 'undefined' && state.budgets) || {});
-        const rawAnomalies = (summary && summary.anomalies) || [];
-        const seen = new Set();
-        anomalies = rawAnomalies.filter((a) => {
-          const key = `${a.merchant || ''}|${a.amount || 0}`;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-      }
-    } catch (e) { anomalies = []; }
-    const score = Math.min(100, anomalies.length * 25);
-
-    let status = 'An toàn';
-    let colorClass = 'text-status-success';
-    let bgClass = 'bg-status-success';
-    if (score > 60) { status = 'Rủi ro cao'; colorClass = 'text-status-alert'; bgClass = 'bg-status-alert'; }
-    else if (score > 30) { status = 'Cần chú ý'; colorClass = 'text-yellow-400'; bgClass = 'bg-yellow-400'; }
-
-    const E = InsightsPage._esc;
-    const anomaliesHtml = anomalies.length > 0
-      ? anomalies.map((a) => `
-        <div class="flex items-center gap-2 text-[11px] text-ai-muted">
-          <i data-lucide="alert-circle" class="w-3 h-3 text-status-alert"></i>
-          <span class="truncate">${E(a.merchant)}: ${E(typeof formatUtils !== 'undefined' ? formatUtils.currency(a.amount, 'VND') : InsightsPage._vnd(a.amount))}</span>
-        </div>`).join('')
-      : '<div class="text-[11px] text-ai-muted italic">Không phát hiện giao dịch bất thường</div>';
-
-    container.innerHTML = `
-      <div>
-        <div class="flex justify-between items-center mb-4">
-          <h3 class="font-bold text-white text-[15px]">Chỉ số rủi ro AI</h3>
-          <i data-lucide="shield-check" class="w-5 h-5 ${colorClass}"></i>
-        </div>
-        <div class="flex items-end gap-2 mb-2">
-          <span class="text-3xl font-bold text-white">${score}</span>
-          <span class="text-[13px] font-bold ${colorClass} mb-1">${status}</span>
-        </div>
-        <div class="w-full h-1.5 bg-white/10 rounded-full overflow-hidden mb-6">
-          <div class="h-full ${bgClass} transition-all duration-1000" style="width: ${score}%"></div>
-        </div>
-        <div class="space-y-2">
-          <div class="text-[10px] font-mono text-ai-muted uppercase tracking-wider mb-1">Phát hiện bất thường</div>
-          ${anomaliesHtml}
-        </div>
-      </div>
-      <div class="mt-6 pt-4 border-t border-white/5">
-        <p class="text-[11px] text-ai-muted leading-relaxed">Mô hình AI quét các giao dịch có số tiền lớn bất thường hoặc merchant lạ.</p>
-      </div>`;
-    InsightsPage._icons();
-  },
-
-  loadAIInsights: () => {
-    const container = document.getElementById('ai-insights-container');
-    if (!container) return;
-
-    let insights = [];
-    try {
-      if (typeof aiAnalytics !== 'undefined') {
-        const summary = aiAnalytics.getSummary((typeof state !== 'undefined' && state.transactions) || [], (typeof state !== 'undefined' && state.budgets) || {});
-        insights = (summary && summary.insights) || [];
-      }
-    } catch (e) { insights = []; }
-
-    if (insights.length === 0) {
-      container.innerHTML = `
-        <div class="p-3 bg-white/5 rounded-xl border border-white/10">
-          <div class="text-[12px] text-ai-muted">Chưa có dữ liệu giao dịch để phân tích</div>
-        </div>`;
-      return;
-    }
-
-    container.innerHTML = insights.slice(0, 2).map((insight) => {
-      let icon = 'lightbulb';
-      let iconColor = 'text-blue-400';
-      if (insight.severity === 'warning') { icon = 'alert-circle'; iconColor = 'text-yellow-400'; }
-      else if (insight.severity === 'alert') { icon = 'alert-triangle'; iconColor = 'text-red-400'; }
-      return `
-        <div class="p-3 bg-white/5 rounded-xl border border-white/10 hover:border-white/20 transition-colors">
-          <div class="flex gap-2">
-            <i data-lucide="${icon}" class="w-4 h-4 ${iconColor} shrink-0 mt-0.5" aria-hidden="true"></i>
-            <div class="flex-1 text-[12px] text-white">${InsightsPage._esc(insight.message)}</div>
-          </div>
-        </div>`;
-    }).join('');
-    InsightsPage._icons();
   },
 
   // ---------------------------------------------------------------------------
@@ -1333,31 +1098,19 @@ const InsightsPage = {
     return '﻿' + [headers, ...rows].map((r) => r.map(cell).join(',')).join('\n');
   },
 
+  /** json and csv: the staff data. tax: the customer's own transactions. Without a format it asks. */
   exportData: (format) => {
     const P = InsightsPage;
     const stamp = new Date().toISOString().split('T')[0];
-    const hasModal = typeof Modal !== 'undefined' && Modal && typeof Modal.open === 'function';
-
     if (!format) {
-      if (!hasModal) return P.exportData('json');
-      Modal.open(`
-        <div class="p-8">
-          <h3 class="text-white font-bold text-lg mb-1">Xuất báo cáo BI</h3>
-          <p class="text-ai-muted text-sm mb-6">Chọn định dạng báo cáo cần tải xuống.</p>
-          <div class="space-y-3">
-            <button onclick="InsightsPage.exportData('json')" class="w-full flex items-center gap-3 p-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-left transition-all">
-              <i data-lucide="file-json" class="w-5 h-5 text-status-highlight"></i><div><div class="text-white font-semibold text-[13px]">Full Analytics Snapshot (JSON)</div><div class="text-ai-muted text-[11px]">KPIs, DQ, forecast, anomalies, segments, insights</div></div>
-            </button>
-            <button onclick="InsightsPage.exportData('csv')" class="w-full flex items-center gap-3 p-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-left transition-all">
-              <i data-lucide="file-spreadsheet" class="w-5 h-5 text-status-success"></i><div><div class="text-white font-semibold text-[13px]">Executive KPI Report (CSV)</div><div class="text-ai-muted text-[11px]">Dòng tiền tháng, danh mục vs ngân sách, phân khúc</div></div>
-            </button>
-            <button onclick="InsightsPage.exportData('tax')" class="w-full flex items-center gap-3 p-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-left transition-all">
-              <i data-lucide="receipt" class="w-5 h-5 text-status-premium"></i><div><div class="text-white font-semibold text-[13px]">Báo cáo giao dịch cá nhân (CSV)</div><div class="text-ai-muted text-[11px]">Dữ liệu sẵn sàng khai thuế từ tài khoản của bạn</div></div>
-            </button>
-          </div>
-          <button onclick="Modal.close()" class="w-full bg-white/5 hover:bg-white/10 text-white py-3 rounded-xl font-bold mt-6 transition-all">ĐÓNG</button>
-        </div>`);
-      P._icons();
+      const box = UI.dialog({
+        title: 'Xuất báo cáo',
+        body: UI.rows([
+          UI.row({ icon: 'file-spreadsheet', title: 'Bảng số liệu chính (CSV)', note: 'Thu chi theo tháng, danh mục và ngân sách, nhóm khách hàng', tap: true, attrs: 'data-format="csv"' }),
+          UI.row({ icon: 'file-json', title: 'Toàn bộ số liệu (JSON)', note: 'Thêm kiểm tra dữ liệu, dự báo, cảnh báo và phát hiện', tap: true, attrs: 'data-format="json"' })
+        ])
+      });
+      box.querySelectorAll('[data-format]').forEach((b) => b.addEventListener('click', () => { Modal.close(); P.exportData(b.dataset.format); }));
       return;
     }
 
@@ -1378,24 +1131,13 @@ const InsightsPage = {
         const [headers, ...body] = rows;
         P._download(P._csv(headers, body), `NeoViet360_BI_Report_${stamp}.csv`, 'text/csv;charset=utf-8');
       } else if (format === 'tax') {
-        if (typeof advancedAnalytics === 'undefined') throw new Error('advancedAnalytics unavailable');
-        const { headers, rows } = advancedAnalytics.generateTaxExport((typeof state !== 'undefined' && state.transactions) || []);
+        const { headers, rows } = advancedAnalytics.generateTaxExport([...(state.transactions || [])]); // a copy: the export sorts its input
         advancedAnalytics.exportToCSV(headers, rows, `NeoViet360_Report_${stamp}.csv`);
       }
-
-      if (hasModal) {
-        Modal.open(`
-          <div class="p-8 text-center">
-            <div class="w-16 h-16 rounded-full bg-status-success/20 flex items-center justify-center mx-auto mb-4"><i data-lucide="check" class="w-8 h-8 text-status-success"></i></div>
-            <h3 class="text-white font-bold text-lg mb-2">Xuất dữ liệu thành công</h3>
-            <p class="text-ai-muted text-sm">Báo cáo đã được tải xuống máy tính của bạn.</p>
-            <button onclick="Modal.close()" class="w-full bg-white/5 hover:bg-white/10 text-white py-3 rounded-xl font-bold mt-6 transition-all">ĐÓNG</button>
-          </div>`);
-        P._icons();
-      }
+      Toast.success('Đã tải báo cáo xuống');
     } catch (e) {
       console.error('[InsightsPage] export failed:', e);
-      if (hasModal) Modal.open(`<div class="p-8 text-center"><h3 class="text-white font-bold text-lg mb-2">Xuất dữ liệu thất bại</h3><p class="text-ai-muted text-sm">${P._esc(e.message)}</p><button onclick="Modal.close()" class="w-full bg-white/5 hover:bg-white/10 text-white py-3 rounded-xl font-bold mt-6">ĐÓNG</button></div>`);
+      Toast.error('Chưa xuất được báo cáo. Bạn thử lại nhé.');
     }
   }
 };
