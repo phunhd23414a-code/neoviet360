@@ -41,7 +41,7 @@ Contents: [1. Architecture](#1-architecture) · [2. Money-first invariant](#2-mo
                                 ▼                                                │ gateway → real ISO 8583  │
                         outbox_events (Postgres)                                 │ bytes → in-memory issuer │
                                 │                                                │ 0100/0110, 0400/0410,    │
-   GitHub Actions every 10 min  │  POST /api/internal/outbox/dispatch            │ POST /status             │
+   pg_cron, when events are due │  POST /api/internal/outbox/dispatch            │ POST /status             │
    (Bearer secret) ─────────────┤                                                └──────────▲───────────────┘
                                 ▼                                                           │
                  dispatcher run (20 s budget, Vercel 30 s limit)                            │
@@ -130,14 +130,20 @@ Entry point: `POST` (or `GET`, for a Vercel cron) `/api/internal/outbox/dispatch
 `Authorization: Bearer <OUTBOX_DISPATCH_SECRET>` (or `CRON_SECRET`). A secret shorter than 16 characters or
 unset → `503`; a wrong one → `401`. The comparison hashes both values with SHA-256 and uses `timingSafeEqual`.
 
-Trigger: `.github/workflows/outbox-dispatch.yml`, cron `*/10 * * * *` plus manual `workflow_dispatch`. It
+Main trigger: the `pg_cron` job `outbox-dispatch` in the Supabase database (migration
+`20261223000000_outbox_pg_cron`). Every minute it runs `ops.dispatch_outbox_if_due()`, which calls the
+dispatcher through `pg_net` when an event is due, and every tenth minute regardless, for the sweeps below. The
+bearer secret comes from Supabase Vault (`outbox_dispatch_secret`); if it is missing the job fails, visible in
+`cron.job_run_details`. An event that fails because the AML service was asleep is therefore retried about one
+to two minutes later.
+
+Secondary trigger: `.github/workflows/outbox-dispatch.yml`, cron `*/10 * * * *` plus manual `workflow_dispatch`. It
 needs the repository secrets `OUTBOX_DISPATCH_URL` and `OUTBOX_DISPATCH_SECRET`; without them the job prints a
 notice and exits 0. After a transfer commits and after a SePay webhook is processed, the API starts a short debounced dispatch
 run itself (`outbox/kick.js`, handed to Vercel's `waitUntil`, 8 s budget, at most one start per 15 s per
-instance, `OUTBOX_KICK=off` disables it). GitHub has been running this repo's schedules hours late, so the
-10-minute schedule is the main automatic trigger; a Vercel cron (`vercel.json`, daily at 03:15 UTC, GET with
-`Authorization: Bearer $CRON_SECRET`, same value as `OUTBOX_DISPATCH_SECRET`) is the backstop, because GitHub
-can delay or drop scheduled runs.
+instance, `OUTBOX_KICK=off` disables it). GitHub has been running this repo's schedules hours late, so it is
+only a backstop; a Vercel cron (`vercel.json`, daily at 03:15 UTC, GET with
+`Authorization: Bearer $CRON_SECRET`, same value as `OUTBOX_DISPATCH_SECRET`) is another one.
 
 One run (`runDispatch`, budget 20 s, inside the 30 s function limit):
 
@@ -495,7 +501,7 @@ topic rotation).
 
 | Secret | How |
 |---|---|
-| `OUTBOX_DISPATCH_SECRET` | generate a new random value (≥ 16 chars, 32+ recommended), set it in Vercel and redeploy, then update the GitHub secret of the same name. Runs between the two steps answer 401 and the next run catches up. If `CARD_RECOVERY_SECRET` is unset, the manual recovery route uses the new value too. |
+| `OUTBOX_DISPATCH_SECRET` | generate a new random value (≥ 16 chars, 32+ recommended), set it in Vercel and redeploy, then update the GitHub secret of the same name and the Supabase Vault secret `outbox_dispatch_secret`. Runs between the two steps answer 401 and the next run catches up. If `CARD_RECOVERY_SECRET` is unset, the manual recovery route uses the new value too. |
 | `AML_API_KEY` | issue a new tenant key on the AML side (operator tooling in the AML repository), set it in Vercel, redeploy, then revoke the old key. Events that fail with 401 in between back off and are retried, so nothing is lost unless the gap outlasts the ~20 h dead-letter window (then replay them). |
 | Merchant webhook secret | the merchant calls `PUT /api/v1/merchants/me/outbound-webhook` again; a new secret is generated and shown once. There is no overlap window: every later attempt, including retries of older events, is signed with the new secret. |
 | `PAYMENTS_ENCRYPTION_KEY` | see "Security update deployment (2026-12-13)" in the README; changing it makes stored webhook secrets undecryptable (those merchants' events fail until they set the webhook again). |
@@ -581,8 +587,8 @@ Open follow-ups recorded after review (MEDIUM/LOW findings deferred per the revi
 - The bounded auth lookup applies only to the card route.
 
 **Platform**
-- Triggers: a best-effort kick after each posting, the 10-minute GitHub schedule (often hours late for this
-  repo) and a daily Vercel cron backstop. With no traffic and a late schedule, retries can wait up to a day.
+- Triggers: a best-effort kick after each posting, the `pg_cron` job every minute when events are due, and two
+  backstops (the GitHub schedule, often hours late for this repo, and a daily Vercel cron).
 - No `aml_status` in NeoViet's UI.
 - Free tiers throughout (Vercel Hobby, Supabase free, Render free with cold starts); no SLA.
 - Traffic is demo/synthetic. The simulator is not a card network, and no real card has been processed.

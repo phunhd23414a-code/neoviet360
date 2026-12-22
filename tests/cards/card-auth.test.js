@@ -140,7 +140,7 @@ function makeService(overrides = {}) {
     config: {
       enabled: true,
       baseUrl: sim.url,
-      timeoutMs: 150,
+      timeoutMs: 1000, // long enough for a loaded machine: 150 ms failed at random in full runs
       reversalAttempts: 3,
       reversalBackoffMs: 0,
       authRetriesOn91: 1,
