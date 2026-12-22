@@ -117,6 +117,7 @@ func TestMalformedMessagesNeverLogPAN(t *testing.T) {
 				t.Fatalf("logs leak PAN run %q:\n%s", r, out)
 			}
 		}
+		checkRejectCodes(t, out)
 		if strings.Contains(out, "request_hex") {
 			t.Fatalf("malformed messages must not be hex-logged:\n%s", out)
 		}
@@ -147,14 +148,48 @@ func TestMalformedLogShape(t *testing.T) {
 	if err := json.Unmarshal([]byte(line), &rec); err != nil {
 		t.Fatalf("log %q: %v", line, err)
 	}
-	if rec["mti"] != "0100" || rec["len"] != float64(16) || rec["err_code"] == "" {
+	// Bitmap "41111111" flags field 3 (n6) first, and only 4 bytes follow.
+	if rec["mti"] != "0100" || rec["len"] != float64(16) {
 		t.Fatalf("log record %v", rec)
+	}
+	if code, ok := rec["err_code"].(string); !ok || code != "truncated" {
+		t.Fatalf("err_code = %#v, want \"truncated\" (record %v)", rec["err_code"], rec)
+	}
+	if rec["field"] != float64(3) {
+		t.Fatalf("field = %#v, want 3 (record %v)", rec["field"], rec)
 	}
 	for k := range rec {
 		switch k {
 		case "time", "level", "msg", "channel", "remote", "len", "mti", "err_code", "field":
 		default:
 			t.Fatalf("unexpected log attribute %q in %v", k, rec)
+		}
+	}
+}
+
+// knownRejectCodes are the only err_code values a rejection log may carry.
+var knownRejectCodes = map[string]bool{
+	"short_message": true, "invalid_mti": true, "unknown_field": true,
+	"invalid_length": true, "invalid_charset": true, "truncated": true,
+	"trailing_bytes": true, "empty_secondary_bitmap": true, "no_fields": true,
+	"decode_error": true, "unsupported_mti": true,
+}
+
+// checkRejectCodes requires every rejection log line to carry a known,
+// content-free err_code string.
+func checkRejectCodes(t *testing.T, logs string) {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+		if !strings.Contains(line, "rejecting") {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log %q: %v", line, err)
+		}
+		code, ok := rec["err_code"].(string)
+		if !ok || !knownRejectCodes[code] {
+			t.Fatalf("rejection log has err_code %#v, want a known code: %s", rec["err_code"], line)
 		}
 	}
 }

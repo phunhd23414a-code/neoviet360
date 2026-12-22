@@ -8,6 +8,11 @@
 //	ISO_TCP_ADDR       TCP listen address (default ":8583"; "off" disables)
 //	ISSUER_CHAOS_RATE  probability of answering 91 (default 0)
 //	ISSUER_SEED        chaos RNG seed (default: current time)
+//	ISSUER_RECORD_TTL  how long auth records / tombstones are kept (default 24h)
+//	ISSUER_MAX_RECORDS cap on auth records + tombstones (default 100000)
+//	ISO_SIM_TOKEN      optional shared secret: when set, /authorize, /reverse
+//	                   and /status require "Authorization: Bearer <token>"
+//	                   (environment only, never a flag, so it stays out of ps)
 package main
 
 import (
@@ -49,6 +54,8 @@ func run() error {
 	tcpAddr := flag.String("tcp-addr", envOr("ISO_TCP_ADDR", ":8583"), `ISO 8583 TCP listen address ("off" disables)`)
 	chaosStr := flag.String("chaos-rate", envOr("ISSUER_CHAOS_RATE", "0"), "probability [0,1] of answering 91")
 	seedStr := flag.String("seed", envOr("ISSUER_SEED", defaultSeed), "chaos RNG seed")
+	ttlStr := flag.String("record-ttl", envOr("ISSUER_RECORD_TTL", issuer.DefaultRecordTTL.String()), "how long authorization records and tombstones are kept")
+	maxStr := flag.String("max-records", envOr("ISSUER_MAX_RECORDS", strconv.Itoa(issuer.DefaultMaxRecords)), "cap on authorization records + tombstones")
 	flag.Parse()
 
 	chaos, err := strconv.ParseFloat(*chaosStr, 64)
@@ -59,10 +66,19 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("invalid seed %q", *seedStr)
 	}
+	ttl, err := time.ParseDuration(*ttlStr)
+	if err != nil || ttl <= 0 {
+		return fmt.Errorf("invalid record TTL %q", *ttlStr)
+	}
+	maxRecords, err := strconv.Atoi(*maxStr)
+	if err != nil || maxRecords <= 0 {
+		return fmt.Errorf("invalid max records %q", *maxStr)
+	}
+	token := os.Getenv("ISO_SIM_TOKEN")
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
-	iss := issuer.New(issuer.Config{ChaosRate: chaos, Seed: seed})
+	iss := issuer.New(issuer.Config{ChaosRate: chaos, Seed: seed, RecordTTL: ttl, MaxRecords: maxRecords})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -78,7 +94,7 @@ func run() error {
 		go func() { errc <- ts.Serve(ctx, ln) }()
 	}
 
-	gw := &gateway.Gateway{Issuer: iss, Logger: logger}
+	gw := &gateway.Gateway{Issuer: iss, Logger: logger, Token: token}
 	srv := &http.Server{
 		Addr:              *httpAddr,
 		Handler:           gw.Handler(),
@@ -89,7 +105,8 @@ func run() error {
 		MaxHeaderBytes:    16 << 10,
 	}
 	go func() {
-		logger.Info("http gateway listening", "addr", *httpAddr, "chaos_rate", chaos)
+		logger.Info("http gateway listening", "addr", *httpAddr, "chaos_rate", chaos,
+			"token_required", token != "", "record_ttl", ttl.String(), "max_records", maxRecords)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errc <- fmt.Errorf("http: %w", err)
 		}
