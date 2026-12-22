@@ -41,6 +41,38 @@ const SENSITIVE_PATTERNS = [
   "fkey"
 ];
 
+// Card-number-like digit runs (13-19 digits, optionally separated by spaces or '-')
+// are masked in everything this handler logs or returns; longer runs are masked too.
+const CARD_LIKE_DIGITS = /\d(?:[ -]?\d){12,}/g;
+const maskCardLikeDigits = (value) =>
+  value === undefined || value === null ? value : String(value).replace(CARD_LIKE_DIGITS, "[REDACTED]");
+
+// body-parser (express.json) failures. Their message can quote the raw body (Node's
+// JSON.parse errors include input fragments) and err.body holds the whole raw body,
+// so neither is ever logged nor returned: fixed status + message per type.
+const BODY_PARSER_ERRORS = {
+  "entity.parse.failed": { status: 400, message: "Malformed JSON request body" },
+  "entity.too.large": { status: 413, message: "Request body too large" },
+  "entity.verify.failed": { status: 400, message: "Request body could not be verified" },
+  "encoding.unsupported": { status: 415, message: "Unsupported request body encoding" },
+  "charset.unsupported": { status: 415, message: "Unsupported request body charset" },
+  "request.aborted": { status: 400, message: "Request aborted" },
+  "request.size.invalid": { status: 400, message: "Request body size mismatch" },
+  "stream.encoding.set": { status: 500, message: "Internal server error" },
+  "stream.not.readable": { status: 500, message: "Internal server error" },
+  "parameters.too.many": { status: 413, message: "Too many parameters" }
+};
+
+const getBodyParserError = (err) => {
+  if (!err || typeof err !== "object") return null;
+  if (typeof err.type === "string" && BODY_PARSER_ERRORS[err.type]) return BODY_PARSER_ERRORS[err.type];
+  // Any SyntaxError raised while reading a body (has the raw body attached).
+  if (err instanceof SyntaxError && ("body" in err || err.status === 400 || err.statusCode === 400)) {
+    return BODY_PARSER_ERRORS["entity.parse.failed"];
+  }
+  return null;
+};
+
 const getPrismaErrorCode = (err) => {
   if (err && typeof err.code === "string" && err.code.startsWith("P")) {
     return err.code;
@@ -81,21 +113,33 @@ const sanitizeError = (err) => {
     }
   }
 
-  return message;
+  return maskCardLikeDigits(message);
 };
 
 const errorHandler = (err, req, res, next) => {
+  const bodyError = getBodyParserError(err);
+  if (bodyError) {
+    // Nothing from the raw body or the parser's message: type and route only.
+    console.error("[Error Handler]", {
+      name: "BodyParserError",
+      type: typeof err.type === "string" ? err.type : "entity.parse.failed",
+      path: maskCardLikeDigits(req.path),
+      method: req.method
+    });
+    return res.status(bodyError.status).json({ message: bodyError.message, code: "INVALID_REQUEST_BODY" });
+  }
+
   console.error("[Error Handler]", {
     name: err.name,
-    message: err.message,
+    message: maskCardLikeDigits(err.message),
     code: err.code || err.errorCode,
-    path: req.path,
+    path: maskCardLikeDigits(req.path),
     method: req.method
   });
 
   if (err instanceof HttpError) {
     return res.status(err.statusCode).json({
-      message: err.message,
+      message: maskCardLikeDigits(err.message),
       ...(err.code ? { code: err.code } : {}),
       details: err.details
     });
@@ -136,6 +180,7 @@ const errorHandler = (err, req, res, next) => {
 module.exports = {
   errorHandler,
   isDbConnectionError,
+  maskCardLikeDigits,
   DB_CONNECTION_CODES,
   DB_CONNECTION_PATTERNS
 };
