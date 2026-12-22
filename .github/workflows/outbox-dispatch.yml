@@ -1,7 +1,8 @@
 name: Outbox dispatch
 
 # Delivers pending outbox events (AML monitoring, merchant webhooks), sweeps expired intents and recovers
-# card authorizations every 10 minutes. This schedule is the only automatic trigger.
+# card authorizations every 10 minutes. Backstop only: the main trigger is
+# the pg_cron job outbox-dispatch in the database (docs/PLATFORM.md section 4).
 on:
   schedule:
     - cron: "*/10 * * * *"
