@@ -132,8 +132,7 @@ unset → `503`; a wrong one → `401`. The comparison hashes both values with S
 
 Trigger: `.github/workflows/outbox-dispatch.yml`, cron `*/10 * * * *` plus manual `workflow_dispatch`. It
 needs the repository secrets `OUTBOX_DISPATCH_URL` and `OUTBOX_DISPATCH_SECRET`; without them the job prints a
-notice and exits 0. No Vercel cron is configured in `vercel.json`, and the API does not trigger the
-dispatcher by itself after a posting (the workflow's header comment says it does; the code does not), so the
+notice and exits 0. The API does not trigger the dispatcher by itself after a posting, so the
 10-minute schedule is the main automatic trigger; a Vercel cron (`vercel.json`, daily at 03:15 UTC, GET with
 `Authorization: Bearer $CRON_SECRET`, same value as `OUTBOX_DISPATCH_SECRET`) is the backstop, because GitHub
 can delay or drop scheduled runs.
