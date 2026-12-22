@@ -14,5 +14,11 @@
       "source": "/api/(.*)",
       "destination": "/api/index"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/internal/outbox/dispatch",
+      "schedule": "15 3 * * *"
+    }
   ]
 }
