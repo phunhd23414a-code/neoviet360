@@ -134,7 +134,9 @@ Trigger: `.github/workflows/outbox-dispatch.yml`, cron `*/10 * * * *` plus manua
 needs the repository secrets `OUTBOX_DISPATCH_URL` and `OUTBOX_DISPATCH_SECRET`; without them the job prints a
 notice and exits 0. No Vercel cron is configured in `vercel.json`, and the API does not trigger the
 dispatcher by itself after a posting (the workflow's header comment says it does; the code does not), so the
-10-minute schedule is the only automatic trigger.
+10-minute schedule is the main automatic trigger; a Vercel cron (`vercel.json`, daily at 03:15 UTC, GET with
+`Authorization: Bearer $CRON_SECRET`, same value as `OUTBOX_DISPATCH_SECRET`) is the backstop, because GitHub
+can delay or drop scheduled runs.
 
 One run (`runDispatch`, budget 20 s, inside the 30 s function limit):
 
@@ -569,7 +571,8 @@ Open follow-ups recorded after review (MEDIUM/LOW findings deferred per the revi
 - The bounded auth lookup applies only to the card route.
 
 **Platform**
-- No automatic trigger besides the 10-minute GitHub schedule (no Vercel cron, no post-request kick).
+- Triggers are the 10-minute GitHub schedule (which GitHub may delay or drop) and a daily Vercel cron backstop;
+  there is no post-request kick, so delivery can lag when the GitHub schedule is late.
 - No `aml_status` in NeoViet's UI.
 - Free tiers throughout (Vercel Hobby, Supabase free, Render free with cold starts); no SLA.
 - Traffic is demo/synthetic. The simulator is not a card network, and no real card has been processed.
