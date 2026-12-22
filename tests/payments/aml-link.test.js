@@ -35,17 +35,20 @@ const events = (n) => Array.from({ length: n }, (_, i) => ({
   id: `e${i}`, idempotency_key: `transfer:t${i}`, payload: { row: { external_id: `nv-tx-t${i}` } },
 }));
 
-test('a batch is one POST with the tenant key and a deterministic Idempotency-Key', async () => {
+test('each event is its own POST with the tenant key and an Idempotency-Key derived from the event alone', async () => {
   const calls = [];
-  const fetchFn = async (url, init) => { calls.push({ url, init }); return new Response(JSON.stringify({ batch_id: 'b1', row_count: 2, inserted: 2 }), { status: 201 }); };
+  const fetchFn = async (url, init) => { calls.push({ url, init }); return new Response(JSON.stringify({ batch_id: 'b', row_count: 1 }), { status: 201 }); };
   const deliver = aml.makeAmlHandler({ apiUrl: 'https://aml.example', apiKey: 'amlk_test01_x', fetchFn });
   const out = await deliver(events(2));
   assert.deepEqual(out.delivered, ['e0', 'e1']);
+  assert.equal(calls.length, 2);
   assert.equal(calls[0].url, 'https://aml.example/api/v1/transactions');
   assert.equal(calls[0].init.headers['X-API-Key'], 'amlk_test01_x');
-  assert.deepEqual(JSON.parse(calls[0].init.body).transactions.map((r) => r.external_id), ['nv-tx-t0', 'nv-tx-t1']);
-  await deliver(events(2).reverse());
-  assert.equal(calls[1].init.headers['Idempotency-Key'], calls[0].init.headers['Idempotency-Key']);
+  assert.deepEqual(JSON.parse(calls[0].init.body).transactions.map((r) => r.external_id), ['nv-tx-t0']);
+  // Regrouping between attempts (lost response, new events) never changes an event's key or body.
+  await deliver([events(3)[2], events(3)[0]]);
+  assert.equal(calls[3].init.headers['Idempotency-Key'], calls[0].init.headers['Idempotency-Key']);
+  assert.equal(calls[3].init.body, calls[0].init.body);
 });
 
 test('a replayed batch (200) is acknowledged; errors fail the batch for a retry with the same key', async () => {
@@ -110,26 +113,41 @@ test('a 200 that is not an AML acknowledgement never marks events delivered, and
   assert.deepEqual(seen, ['manual', 'manual', 'manual']);
 });
 
-test('the same events always give the same Idempotency-Key, whatever their order', () => {
-  const keyOf = async (evs) => {
-    let key;
-    const fetchFn = async (_u, init) => { key = init.headers['Idempotency-Key']; return new Response(JSON.stringify({ batch_id: 'b', row_count: evs.length }), { status: 201 }); };
-    await aml.makeAmlHandler({ apiUrl: 'https://a', apiKey: 'k', fetchFn })(evs);
-    return key;
-  };
-  return Promise.all([keyOf(events(3)), keyOf(events(3).reverse()), keyOf(events(2))]).then(([a, b, c]) => {
-    assert.equal(a, b);
-    assert.notEqual(a, c);
-  });
+test('a retryable failure fails the rest of the lease without calling again; a rejected row does not', async () => {
+  let n = 0;
+  const down = aml.makeAmlHandler({ apiUrl: 'https://a', apiKey: 'k', fetchFn: async () => { n += 1; return new Response('', { status: 503 }); } });
+  const out = await down(events(3));
+  assert.equal(n, 1);
+  assert.deepEqual(out.failed.map((f) => f.id), ['e0', 'e1', 'e2']);
+  const replies = [422, 201];
+  const mixed = aml.makeAmlHandler({ apiUrl: 'https://a', apiKey: 'k', fetchFn: async () => {
+    const st = replies.shift();
+    return st === 201 ? new Response(JSON.stringify({ batch_id: 'b', row_count: 1 }), { status: 201 }) : new Response('{}', { status: st });
+  } });
+  const res = await mixed(events(2));
+  assert.deepEqual(res.delivered, ['e1']);
+  assert.deepEqual(res.failed.map((f) => f.id), ['e0']);
 });
 
 test('a SePay receipt maps to an AML row with a per-receipt payer id and the merchant account', () => {
   const row = aml.receiptRow({
-    bankEvent: { id: 'be1', amountVnd: 250000n, receivedAt: new Date('2026-12-22T01:00:00.900Z') },
+    bankEvent: { id: 'be1', provider: 'SEPAY', amountVnd: 250000n, receivedAt: new Date('2026-12-22T01:00:00.900Z') },
     merchant: { accountNumber: '0123456789' },
   });
   assert.deepEqual(row, {
     external_id: 'nv-be-be1', ts: '2026-12-22T08:00:00+07:00', from_account: 'ext:be1',
     to_account: '0123456789', amount: '250000', currency: 'VND', payment_format: 'Wire',
   });
+});
+
+test('simulated receipts never become AML events; real SePay receipts do', async () => {
+  const inserted = [];
+  const db = { query: async (_sql, params) => { inserted.push(params); return [{ id: 'x' }]; } };
+  const merchant = { accountNumber: '01' };
+  const base = { id: 'be9', amountVnd: 1000n, receivedAt: new Date() };
+  assert.equal(await aml.enqueueReceipt(db, { bankEvent: { ...base, provider: 'SEPAY_SIMULATOR' }, merchant }), false);
+  assert.equal(await aml.enqueueReceipt(db, { bankEvent: { ...base, provider: 'LOCAL' }, merchant }), false);
+  assert.equal(inserted.length, 0);
+  assert.equal(await aml.enqueueReceipt(db, { bankEvent: { ...base, provider: 'SEPAY' }, merchant }), true);
+  assert.equal(inserted.length, 1);
 });

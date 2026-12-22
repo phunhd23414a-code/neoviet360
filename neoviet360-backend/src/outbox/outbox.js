@@ -131,7 +131,8 @@ async function dispatch(db, handlers, opts = {}) {
   const summary = {};
   for (const topic of Object.keys(handlers)) {
     assertTopic(topic);
-    const { token, events } = await lease(db, topic, opts);
+    const batchSize = (opts.batchSizes && opts.batchSizes[topic]) || opts.batchSize;
+    const { token, events } = await lease(db, topic, { ...opts, ...(batchSize ? { batchSize } : {}) });
     const counts = { leased: events.length, delivered: 0, retried: 0, dead: 0 };
     summary[topic] = counts;
     if (!events.length) continue;

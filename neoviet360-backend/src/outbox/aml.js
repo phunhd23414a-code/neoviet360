@@ -74,7 +74,11 @@ function receiptRow({ bankEvent, merchant }) {
   };
 }
 
+/** Only real bank notifications are monitored; simulator/demo receipts never reach the AML tenant. */
+const MONITORED_PROVIDERS = new Set(["SEPAY"]);
+
 async function enqueueReceipt(db, parts) {
+  if (!MONITORED_PROVIDERS.has(String(parts.bankEvent.provider || ""))) return false;
   return outbox.enqueue(db, {
     topic: TOPIC,
     aggregateId: parts.bankEvent.id,
@@ -113,18 +117,16 @@ function acknowledged(body, rowsSent) {
 }
 
 /**
- * Dispatcher handler: one POST per leased batch. 200/201 acknowledge every event (201 new, 200 replay);
- * anything else fails the batch, which the outbox retries with backoff using the same Idempotency-Key.
+ * Dispatcher handler. Each event is sent as its own one-row batch whose Idempotency-Key is derived from the
+ * event alone, so every resend of an event is an exact replay of the same request (200 from the AML
+ * service), however the dispatcher groups events between attempts. 200/201 count only with a valid
+ * acknowledgement; anything else fails the event for a retry with backoff. After a transport error or a
+ * retryable status the rest of the lease is failed too, instead of hammering an unavailable service.
  */
 function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 25_000, onResult } = {}) {
   if (!apiUrl || !apiKey) throw new Error("AML link is not configured (AML_API_URL, AML_API_KEY)");
-  return async function deliver(events) {
-    // The key depends only on which events are in the batch, and their rows never change, so a resent
-    // batch of the same events is an exact replay (200). If a retry groups the events differently (for example
-    // after a lost response), the AML service still stores nothing twice: it dedupes every row on its
-    // external_id (an identical row comes back under "duplicates").
-    const keys = events.map((e) => e.idempotency_key).sort();
-    const idempotencyKey = uuidv5(`batch:${keys.join("|")}`);
+  async function sendOne(e) {
+    const idempotencyKey = uuidv5(`event:${e.idempotency_key}`);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let resp;
@@ -132,7 +134,7 @@ function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 25_000, o
       resp = await fetchFn(`${apiUrl}/api/v1/transactions`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-API-Key": apiKey, "Idempotency-Key": idempotencyKey },
-        body: JSON.stringify({ transactions: events.map((e) => e.payload.row) }),
+        body: JSON.stringify({ transactions: [e.payload.row] }),
         redirect: "manual", // a redirect is never an acknowledgement
         signal: controller.signal,
       });
@@ -141,17 +143,34 @@ function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 25_000, o
     }
     if (resp.status === 200 || resp.status === 201) {
       const body = await resp.json().catch(() => null);
-      if (!acknowledged(body, events.length)) {
-        const error = new Error(`AML answered HTTP ${resp.status} without a valid ingest acknowledgement`);
-        return { delivered: [], failed: events.map((e) => ({ id: e.id, error })) };
+      if (!acknowledged(body, 1)) {
+        return { ok: false, retryable: true, error: new Error(`AML answered HTTP ${resp.status} without a valid ingest acknowledgement`) };
       }
-      if (onResult) await onResult({ events, body, idempotencyKey });
-      return { delivered: events.map((e) => e.id) };
+      if (onResult) await onResult({ event: e, body, idempotencyKey });
+      return { ok: true };
     }
     const text = await resp.text().catch(() => "");
-    const kind = RETRYABLE.has(resp.status) ? "retryable" : "rejected";
-    const error = new Error(`AML ${kind} HTTP ${resp.status}: ${text.slice(0, 300)}`);
-    return { delivered: [], failed: events.map((e) => ({ id: e.id, error })) };
+    const retryable = RETRYABLE.has(resp.status) || (resp.status >= 300 && resp.status < 400);
+    return { ok: false, retryable, error: new Error(`AML ${retryable ? "retryable" : "rejected"} HTTP ${resp.status}: ${text.slice(0, 300)}`) };
+  }
+  return async function deliver(events) {
+    const delivered = [];
+    const failed = [];
+    for (let i = 0; i < events.length; i += 1) {
+      let out;
+      try {
+        out = await sendOne(events[i]);
+      } catch (err) {
+        out = { ok: false, retryable: true, error: err };
+      }
+      if (out.ok) { delivered.push(events[i].id); continue; }
+      failed.push({ id: events[i].id, error: out.error });
+      if (out.retryable) {
+        for (const rest of events.slice(i + 1)) failed.push({ id: rest.id, error: out.error });
+        break;
+      }
+    }
+    return { delivered, failed };
   };
 }
 

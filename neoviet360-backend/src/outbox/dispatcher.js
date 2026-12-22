@@ -21,7 +21,8 @@ async function runDispatch({ prisma, env = process.env, fetchFn, rounds = 3 } = 
   const totals = {};
   // A few rounds per call drain a backlog without exceeding the serverless time limit.
   for (let i = 0; i < rounds; i += 1) {
-    const summary = await outbox.dispatch(db, handlers);
+    // AML: one request per event and 60 requests/minute per key on the AML side, so keep its lease small.
+    const summary = await outbox.dispatch(db, handlers, { batchSizes: { [aml.TOPIC]: 15 } });
     let leased = 0;
     for (const [topic, c] of Object.entries(summary)) {
       const t = (totals[topic] ||= { leased: 0, delivered: 0, retried: 0, dead: 0 });
