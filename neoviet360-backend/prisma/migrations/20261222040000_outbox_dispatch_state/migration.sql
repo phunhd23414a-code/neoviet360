@@ -1,6 +1,6 @@
 -- Outbox dispatcher run counter: the topic served first rotates on every run (not on the wall clock, which
 -- a 10-minute schedule would always hit on the same parity). One row, bumped once per dispatch run.
--- Migration: 20261222020000_outbox_dispatch_state
+-- Migration: 20261222040000_outbox_dispatch_state
 
 CREATE TABLE IF NOT EXISTS "outbox_dispatch_state" (
     "id"         INTEGER PRIMARY KEY CHECK ("id" = 1),
