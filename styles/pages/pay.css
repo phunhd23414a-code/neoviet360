@@ -77,7 +77,6 @@
 .pay-steps { display: grid; gap: 10px; padding: 6px 0 12px; }
 .pay-secret { margin-top: 12px; }
 .pay-pair { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
-#collect-root .nv-section-head p { max-width: none; } /* on its own line under the heading */
 #collect-tab-body > .pay-pair { max-width: 560px; }
 .pay-pair > .nv-f { flex: 1 1 200px; }
 .pay-pair > .nv-btn { flex: 0 0 auto; min-height: 50px; }
@@ -96,6 +95,3 @@
 .pay-mine { display: grid; justify-items: start; gap: 14px; }
 .pay-mine-qr { width: 216px; padding: 12px; border: 1px solid var(--nv-line); border-radius: var(--nv-r-box); }
 .pay-mine-qr :is(img, canvas) { max-width: 100%; }
-.nv-split > div > .nv-section:first-child { margin-top: 0; }
-.nv-split .nv-mint { container-type: inline-size; } /* a long amount shrinks to its column, not to the window */
-.nv-split .nv-mint .nv-amount-lg { font-size: min(var(--nv-t-figure), calc(100cqi / (var(--len, 13) * .56))); }

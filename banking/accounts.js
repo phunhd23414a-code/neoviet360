@@ -57,16 +57,16 @@ const AccountsPage = {
         <div class="nv-fig-head">Tổng số dư VND
           <button type="button" class="nv-tool" id="btn-accounts-hide" aria-label="${hidden ? 'Hiện số dư' : 'Ẩn số dư'}">${UI.icon(hidden ? 'eye-off' : 'eye')}</button>
           ${UI.simulated()}</div>
-        <div class="nv-fit">${hidden
+        ${hidden
           ? `<span class="nv-amount nv-amount-lg" aria-label="Số dư đang ẩn">${DashboardPage.MASK}</span>`
-          : UI.amount(total, { size: 'lg' })}</div>
+          : UI.amount(total, { size: 'lg' })}
         ${failed ? UI.problem('Số dư này có thể chưa phải mới nhất.', { retryId: 'btn-accounts-retry' }) : ''}
         <div class="nv-btns max-w-[420px] mt-4">
           ${UI.button('Chuyển tiền', { kind: 'main', go: 'transfer' })}
           ${UI.button('Gửi tiết kiệm', { go: 'savings' })}
         </div>
       </section>
-      <div class="nv-split nv-even nv-under nv-long">
+      <div class="nv-split nv-long">
         <div>
           ${UI.section({ title: 'Tài khoản VND', body: vnd.length ? UI.rows(vnd.map(AccountsPage._row)) : '<p class="nv-empty">Chưa có tài khoản VND nào.</p>' })}
           ${foreign.length ? UI.section({ title: 'Ngoại tệ', note: 'Không cộng vào tổng số dư VND.', body: UI.rows(foreign.map(AccountsPage._row)) }) : ''}

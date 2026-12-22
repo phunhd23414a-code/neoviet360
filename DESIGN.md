@@ -68,7 +68,9 @@ Where things live:
 | `styles/tokens.css` | every value: `--nv-*`. The only place with a hex (the page theme colour in `index.html` and `manifest.json` aside) |
 | `styles/components.css` | the look of the shared parts, all under a `.nv` root |
 | `styles/shell.css` | top bar, phone bar, "Thêm", home, sign in |
-| `styles/legacy.css`, `tailwind.config.js` | keep pages that are not redone yet readable; both shrink as pages move over |
+| `styles/pages/*.css` | what only one group of pages needs |
+| `tailwind.config.js` | layout utilities only: spacing, flex, grid. No colours, shadows or blur |
+| `utils/money-input.js` | `MoneyInput.*`, amounts grouped while typing |
 | `components/UI.js` | `UI.*`, plain functions that return HTML strings |
 | `components/ChartTheme.js` | `ChartTheme.*`, the look of Chart.js |
 | `components/Icons.js` | `NvIcons`, the only icon set |
@@ -134,7 +136,7 @@ Helpers escape the text they are given. Where they take HTML (`body`, `actions`,
 
 **Buttons** `UI.button(label, { kind, icon, id, go, block, attrs })`. `kind: 'main'` once per view, none for the rest, `'quiet'` for a light one, `'danger'`, and `'danger-main'` for the last step of something that cannot be undone. While working: `const ready = UI.busy(button, 'Đang chuyển…')`, then `ready()`.
 
-**Fields** `UI.field({ id, label, type, value, help, error, options, money, suffix, attrs })`, in a `<form class="nv-form">`. Errors go under the field with `UI.fieldError(id, message)`; an empty message clears it. Never use the placeholder as the label.
+**Fields** `UI.field({ id, label, type, value, help, error, options, money, suffix, attrs })`, in a `<form class="nv-form">`. `money: true` groups the digits while typing: read the number with `MoneyInput.read(input)`, never `Number(input.value)`, and do not repeat the amount under the field. A `date` field shows the chosen day in Vietnamese words. Errors go under the field with `UI.fieldError(id, message)`; an empty message clears it. Never use the placeholder as the label.
 
 **Choices** `UI.tabs({ label, items: [['all', 'Tất cả']], active, attr: 'data-filter' })`, and `UI.setTab(button)` on click. `UI.toggle()` and `UI.setToggle(el, on)` for on and off.
 

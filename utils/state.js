@@ -1,8 +1,7 @@
 // API trả về enum viết hoa và số dư Decimal dạng chuỗi; UI dùng type viết thường và số dư là số.
-const ACCOUNT_COLORS = { checking: '#1a56db', savings: '#047857', wallet: '#e02424' };
 const normalizeAccount = (row) => {
   const type = String(row.type || 'checking').toLowerCase();
-  return { ...row, type, balance: Number(row.balance) || 0, color: row.color || ACCOUNT_COLORS[type] || '#374151' };
+  return { ...row, type, balance: Number(row.balance) || 0 };
 };
 
 // Nội dung giao dịch do người dùng nhập và được các trang chèn thẳng vào HTML, nên thay mọi ký tự có thể

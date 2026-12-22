@@ -6,14 +6,14 @@ const ProfilePage = {
     const name = user.fullName || 'Khách hàng NeoViet';
     // A Google or Zalo sign-in brings the person's own photo; everyone else gets the initial.
     const photo = /^https?:\/\//i.test(user.avatar || '')
-      ? `<img src="${UI.esc(user.avatar)}" alt="Ảnh đại diện của ${UI.esc(name)}" referrerpolicy="no-referrer" class="nv-avatar nv-avatar-lg object-cover">`
+      ? `<img src="${UI.esc(user.avatar)}" alt="Ảnh đại diện của ${UI.esc(name)}" referrerpolicy="no-referrer" class="nv-avatar nv-avatar-lg">`
       : UI.avatar(name, { size: 'lg' });
 
     container.innerHTML = UI.page(`
       ${UI.pageHead({ title: 'Hồ sơ cá nhân' })}
       <section class="flex flex-wrap items-center gap-x-5 gap-y-4" aria-label="Thông tin của tôi">
         <div class="relative flex-none">${photo}
-          <button type="button" id="btn-change-avatar" class="nv-tool absolute -bottom-2 -right-3 !rounded-full border border-solid !border-[var(--nv-line-green)] !bg-[var(--nv-page)]" aria-label="Thay đổi ảnh đại diện">${UI.icon('camera')}</button>
+          <button type="button" id="btn-change-avatar" class="nv-tool nv-avatar-edit" aria-label="Thay đổi ảnh đại diện">${UI.icon('camera')}</button>
         </div>
         <div class="min-w-0 flex-1 basis-[200px]">
           <h2 class="nv-h2 break-words">${UI.esc(name)}</h2>

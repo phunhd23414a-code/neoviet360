@@ -80,12 +80,12 @@ const SpendingPage = {
       <section class="nv-mint nv-stack mt-4" aria-label="Ngân sách ${month.name}">
         <div>
           <div class="nv-fig-head">${total.left < 0 ? 'Đã vượt ngân sách' : 'Còn được tiêu'} ${month.name} ${total.status}</div>
-          <div class="nv-fit">${UI.amount(Math.abs(total.left), { size: 'lg' })}</div>
+          ${UI.amount(Math.abs(total.left), { size: 'lg' })}
         </div>
         ${UI.meter(month.spent, this.TOTAL, 'Ngân sách tháng đã dùng')}
         <p>Đã tiêu <b>${UI.money(month.spent)}</b> trên ${UI.money(this.TOTAL)} (${this._percent(total.used)}), tính đến ${Monthly.dayName(month.lastDay)}.</p>
       </section>
-      <div class="nv-split nv-even nv-under">
+      <div class="nv-split">
         ${UI.section({
           title: 'Hạn mức từng mục',
           note: 'Hạn mức mẫu, áp dụng cho mọi tháng. Bản này chưa cho sửa hạn mức.',

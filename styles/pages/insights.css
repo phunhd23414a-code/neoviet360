@@ -2,10 +2,7 @@
 
 /* ---- All three ---- */
 .nvi-cols { margin-top: var(--nv-gap); }
-@media (max-width: 999px) { .nvi-cols { grid-template-columns: minmax(0, 1fr); } } /* a wide table scrolls, the page does not */
-.nvi-cols > *, .nvi-cols > div > .nv-section:first-child { margin-top: 0; } /* the grid gap does it */
 .nvi-cols .nv-section-head h2 { padding-block: 7px; }                       /* headings of both columns on one line */
-:is([data-page="insights"], [data-page="carbon"]) .nv-section-head p { max-width: none; } /* the note stays under its heading */
 .nv-table .nv-r + :not(.nv-r) { padding-left: 24px; }
 .nvi-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 
@@ -31,7 +28,6 @@
 .nvi-figure .nv-amount-lg { font-size: min(var(--nv-t-figure), calc((100vw - 4 * var(--nv-gutter)) / (var(--len, 13) * .56))); } /* the band has its own padding */
 .nvi-figure .nv-facts > div { border-color: var(--nv-line-green); }
 .nvi-figure p { max-width: 62ch; }
-.nvi-key { margin: 10px 0 0; font-size: var(--nv-t-small); color: var(--nv-ink-2); }
 
 /* ---- Góc nhìn nhân viên ---- */
 .nvi-crumb { display: block; }

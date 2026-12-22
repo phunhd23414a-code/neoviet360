@@ -100,7 +100,7 @@ const ChatbotPage = {
   message: (msg, index) => {
     const text = msg.parts?.[0]?.text || '';
     if (msg.role === 'user') {
-      return `<div class="flex justify-end" data-message="user"><p class="max-w-[85%] px-4 py-3 rounded-2xl !bg-[var(--nv-band)] whitespace-pre-wrap [overflow-wrap:anywhere]"><span class="nv-sr">Bạn: </span>${UI.esc(text)}</p></div>`;
+      return `<div class="flex justify-end" data-message="user"><p class="nv-bubble"><span class="nv-sr">Bạn: </span>${UI.esc(text)}</p></div>`;
     }
     return `<div class="flex items-start gap-3" data-message="model">
       <span class="nv-in-money mt-0.5 text-[20px]">${UI.icon('spark')}</span>

@@ -12,7 +12,7 @@ const LoanPage = {
         back: 'dashboard',
         actions: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge title="Không có khoản vay thật"' })
       })}
-      <div class="nv-split nv-even">
+      <div class="nv-split">
         ${UI.section({
           title: 'Khoản vay',
           body: `<form id="loan-form" class="nv-form max-w-[620px]" novalidate>
@@ -23,7 +23,7 @@ const LoanPage = {
         <section class="nv-section nv-stack" aria-label="Dự toán trả nợ">
           <div class="nv-mint" aria-live="polite">
             <div class="nv-fig-head">Trả mỗi tháng</div>
-            <div class="nv-fit">${UI.amount(0, { size: 'lg', id: 'emi-result' })}</div>
+            ${UI.amount(0, { size: 'lg', id: 'emi-result' })}
           </div>
           ${UI.facts([
             ['Lãi suất cố định', { html: '<span id="rate-result">9,9%/năm</span>' }],

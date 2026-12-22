@@ -52,7 +52,7 @@ const TransferPage = {
         <form id="transfer-form" class="nv-form mt-5" novalidate>
           <div>
             ${UI.field({ id: 'tf-target', label: 'Số tài khoản hoặc số thẻ người nhận', placeholder: 'Nhập số tài khoản hoặc tên người dùng', required: true, attrs: 'maxlength="64" autocomplete="off"' })}
-            <p id="tf-target-name" class="hidden mt-2 font-semibold text-status-success" role="status"></p>
+            <p id="tf-target-name" class="hidden mt-2 font-semibold nv-in-money" role="status"></p>
           </div>
           ${UI.field({ id: 'tf-amount', label: 'Số tiền', money: true, help: `Tối thiểu ${UI.money(TransferPage.MIN)}`, required: true })}
           ${UI.field({ id: 'tf-source', label: 'Từ tài khoản', type: 'select' })}
@@ -65,7 +65,7 @@ const TransferPage = {
         <h2 class="nv-h2 mb-3" id="tf-confirm-title" tabindex="-1">Kiểm tra rồi chuyển</h2>
         <div class="nv-mint">
           <div class="nv-fig-head">Số tiền chuyển</div>
-          <div class="nv-fit"><span id="conf-amount" class="nv-amount nv-amount-lg"></span></div>
+          <span id="conf-amount" class="nv-amount nv-amount-lg"></span>
         </div>
         <div class="my-3">${UI.facts([
           ['Người nhận', { html: '<b id="conf-target-name"></b>' }],

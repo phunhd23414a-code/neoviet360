@@ -13,7 +13,7 @@ const CardsPage = {
         back: 'dashboard',
         actions: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge title="Thẻ mẫu, không thanh toán được"' })
       })}
-      <div class="nv-split nv-even">
+      <div class="nv-split">
         <section class="nv-section nv-stack" aria-label="Thẻ">
           <div class="nv-bankcard" id="bank-card">
             <div><span>NeoViet 360</span>${UI.icon('contact')}</div>

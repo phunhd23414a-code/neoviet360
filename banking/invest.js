@@ -25,11 +25,11 @@ const InvestPage = {
         back: 'dashboard',
         actions: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge title="Dữ liệu mẫu, không phải tiền thật"' })
       })}
-      <div class="nv-split nv-even">
+      <div class="nv-split">
         <div>
           <section class="nv-mint" aria-label="Giá trị danh mục">
             <div class="nv-fig-head">Giá trị danh mục</div>
-            <div class="nv-fit">${UI.amount(total, { size: 'lg' })}</div>
+            ${UI.amount(total, { size: 'lg' })}
             <p>${signed(gain, UI.money(Math.abs(gain)))} (${signed(gain, UI.percent(Math.abs(gain / values[0]) * 100))}) từ T1 đến T6</p>
           </section>
           ${UI.section({

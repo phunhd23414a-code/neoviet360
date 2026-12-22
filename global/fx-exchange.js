@@ -33,7 +33,7 @@ const FxExchangePage = {
     const account = FxExchangePage.account();
     const updated = fxData.updated ? new Date(`${fxData.updated}T00:00:00`).toLocaleDateString('vi-VN') : '';
 
-    show(`<div class="nv-split max-[999px]:gap-0">
+    show(`<div class="nv-split">
       <form id="fx-form" class="nv-form content-start" novalidate>
         ${UI.field({
           id: 'fx-send-amount', label: 'Số tiền đổi', value: '1000000', money: true,

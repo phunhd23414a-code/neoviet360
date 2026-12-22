@@ -1,14 +1,8 @@
 /* Accounts, transfer, savings, cards, loan, invest, budget. Only what styles/components.css does not have. */
 
-/* The big figure inside a box or a column: shrinks to the box, not to the window. Set --len to the number of characters. */
-.nv-fit { container-type: inline-size; }
-.nv-fit > .nv-amount-lg { font-size: min(var(--nv-t-figure), calc(100cqw / (var(--len, 13) * .56))); }
 .nv-fig-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 44px; font-weight: 600; }
-/* A split whose columns start level, with one gap between them on phones */
-.nv-even > .nv-section, .nv-even > div > .nv-section:first-child { margin-top: 0; }
 .nv-stack { display: grid; gap: 18px; }
 .nv-stack > * { min-width: 0; }
-.nv-under { margin-top: var(--nv-gap); }
 
 /* Saved recipients: one row that scrolls sideways on narrow screens */
 .nv-people { display: flex; gap: 4px; margin: 0 -3px; padding: 3px; overflow-x: auto; }
