@@ -11,6 +11,55 @@
 
 ---
 
+## Payments platform (2026-12)
+
+In December 2026 the backend gained a small payments-platform layer. Money movements now feed an external
+AML monitoring service, merchants get signed webhooks, and card payments are authorized through an ISO 8583
+network simulator written in Go. Full design and runbook: **[docs/PLATFORM.md](docs/PLATFORM.md)**.
+
+```text
+ transfer / SePay receipt / intent status ──(same DB transaction)──▶ outbox_events
+                                                                          │
+     GitHub Actions every 10 min ──Bearer──▶ POST /api/internal/outbox/dispatch (20 s budget)
+                                                                          │
+              ┌───────────────────────────────┬───────────────────────────┴──────────────┐
+              ▼                               ▼                                          ▼
+  card recovery sweep               AML service (separate repo)               merchant HTTPS endpoint
+  (/status + PAN-less reversal)     POST /api/v1/transactions                 X-NeoViet-Signature (HMAC-SHA256)
+              │                     X-API-Key + UUIDv5 Idempotency-Key        SSRF-checked connect, no redirects
+              ▼
+ card payment ──▶ POST /api/cards/:id/authorize ──▶ iso8583-sim (Go, Render): 0100/0110, 0400/0410, /status
+                  PENDING row first · debit only on 00 · reversal on unknown outcome
+```
+
+| Piece | What it does |
+|---|---|
+| Transactional outbox (`neoviet360-backend/src/outbox/outbox.js`) | Side effects are rows written in the posting's own transaction. At-least-once delivery: `SKIP LOCKED` leases with tokens, exponential backoff (1 min → 6 h), dead letter after 12 attempts, replay. |
+| AML link (`outbox/aml.js`) | Completed transfers and real SePay receipts go to the [AML monitoring service](https://github.com/DucPhu-802911/aml-cycle-detection), where NeoViet360 is a tenant. Each receipt gets its own `ext:<bank event id>` payer id; simulator receipts are never sent. No card data is sent. |
+| Merchant webhooks (`outbox/webhooks.js`) | `payment_intent.paid` / `.overpaid` / `.expired`, signed `t=<unix>,v1=<HMAC>`, with a delivery log and a replay API. DNS-pinned SSRF guard; redirects are not followed. |
+| Dispatcher (`outbox/dispatcher.js`) | One run: card recovery, then the intent-expiry sweep, then up to 3 delivery rounds with a fair time share per topic. All of it fits in Vercel's 30 s limit. |
+| ISO 8583 simulator (`iso8583-sim/`) | Standard-library Go codec and in-memory issuer with public test cards, behind an HTTP gateway. Deployed at `https://neoviet360-iso8583-sim.onrender.com`. |
+| Card authorization (`neoviet360-backend/src/cards/`) | Write-ahead `PENDING` row, debit only on `00`, reversal on timeouts, recovery without the PAN, 22 s request deadline. The PAN is never stored or logged. |
+
+**Status (2026-12-22, `main` at `191a20d`):** N1–N5 are merged and production has the migrations and the
+Vercel env (`AML_API_URL`, `AML_API_KEY`, `OUTBOX_DISPATCH_SECRET`, `ISO8583_SIM_URL`). Observability (N6) is
+still in review. The traffic is demo/synthetic, the simulator is **not** a real card network, no real card
+has gone through it, and everything runs on free tiers. Known limits:
+[PLATFORM.md §10](docs/PLATFORM.md#10-known-limits).
+
+**Tests (run 2026-12-22 on `191a20d`):**
+- `npm test`: **348 tests, 43 suites, 348 pass, 0 fail**. 218 of them are in the 10 test files added by
+  N1–N5 (outbox, dispatcher, AML link, webhooks and SSRF, intent expiry, card authorization and recovery).
+  The database tests run on in-process PGlite with the real migrations, never against live services.
+- `cd iso8583-sim; go test ./...` (Go 1.27.5): `ok` for `internal/gateway`, `internal/tcpserver`, `iso8583` and
+  `issuer`. That is 40 top-level tests, 54 with subtests (`go test -v`), 0 failures.
+
+Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESIGN.md) (VietQR collection) ·
+[iso8583-sim/README.md](iso8583-sim/README.md) · [openapi-payments.yaml](docs/openapi-payments.yaml) ·
+[CV bullets](docs/cv_bullets.md)
+
+---
+
 ## Screenshots
 
 ### Multi-Bank Dashboard & Analytics BI Hub
@@ -146,7 +195,8 @@
 ├── data/external/              # Public benchmark datasets (ECB FX, UCI Bank Marketing, Apress)
 ├── evals/                      # Offline RAG & live NL2SQL evaluation harnesses
 ├── scripts/                    # Build, KB index builder, pgvector seeder, secret scanner
-├── tests/                      # 17 Node + AI test suites and Python unittest suite
+├── iso8583-sim/                # Go ISO 8583 card-network simulator (Render)
+├── tests/                      # node:test suites (npm test), AI suites and Python unittest suite
 └── docs/                       # Architecture, AI eval report, data dictionary, ML methodology
 ```
 
@@ -180,9 +230,15 @@ python -m src.pipeline.fetch_public_datasets
 
 ### 4. Run Tests & Evaluations
 ```bash
-# Node API, frontend resilience, and TypeScript AI suites (17 suites)
+# Node API, payments, outbox, webhooks and card suites (348 tests on 2026-12-22, 191a20d)
 npm run build:ai
-for f in tests/*.test.js tests/ai/*.test.js; do node "$f"; done
+npm test
+
+# TypeScript AI suites (not part of npm test)
+for f in tests/ai/*.test.js; do node "$f"; done
+
+# ISO 8583 simulator (Go)
+cd iso8583-sim && go test ./... && cd ..
 
 # Offline RAG benchmark & secret scan
 node evals/run_rag_eval.js
@@ -250,7 +306,7 @@ A standard-library Go service that simulates a card network and test issuer.
 It encodes and decodes ASCII ISO 8583:1987-style messages: an MTI, binary
 bitmaps, and fields 2–49 plus 70 and 90. It speaks TCP with 2-byte length
 framing. It also has an HTTP gateway (`POST /authorize`, `POST /reverse`,
-`GET /health`) for HTTP-only hosts such as Render. The simulator holds funds on
+`POST /status`, `GET /health`) for HTTP-only hosts such as Render. The simulator holds funds on
 approval and releases them on reversal. Authorizations are idempotent by RRN.
 It returns response codes 00/05/14/25/51/54/61/91/94 and masks PANs everywhere.
 The simulator only knows public test cards. If a call times out, NeoViet sends
@@ -262,3 +318,4 @@ cd iso8583-sim && go test ./... && go run ./cmd/iso8583-sim
 
 Details, test cards and the call contract are in `iso8583-sim/README.md`.
 Deployment uses `iso8583-sim/Dockerfile` and `iso8583-sim/render.yaml`.
+How NeoViet360 uses it (card authorization, reversal, recovery): [docs/PLATFORM.md §7](docs/PLATFORM.md#7-card-authorization).

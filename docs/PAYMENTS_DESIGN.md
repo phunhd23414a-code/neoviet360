@@ -78,8 +78,25 @@ Endpoint: `POST /api/v1/webhooks/sepay/:merchantId`.
 - **Merchant Console API (`/api/v1/merchants/me/*`, JWT):** Shop onboarding, webhook secret rotation, API key lifecycle, charge management, reconciliation, manual match, and a gated simulator (`PAYMENTS_SIMULATOR=1` only).
 - **Unmigrated DB safety:** If the new tables are absent (`P2021`/`42P01`), payment endpoints return HTTP `503` with `code: "PAYMENTS_NOT_ACTIVATED"`, and the SPA `"Thu tiền"` page renders a clear activation guide instead of crashing.
 
-## 7. Next Phase (Out of Scope for This Slice)
+## 7. Next Phase
 
-- **Outgoing Merchant Webhooks:** Transactional outbox table (`merchant_webhook_deliveries`), per-merchant endpoint URL & signing secret (`X-NeoViet-Signature`), exponential backoff retries, delivery logs UI, and dead-letter replay.
-- **Refund Tracking & Multi-Bank Accounts:** Support multiple receiving bank accounts per merchant and structured refund ledger entries against `OVERPAYMENT_LIABILITY`.
-- **Automated Expiry Sweeper:** Scheduled job to mark stale `CREATED` intents `EXPIRED` in bulk (currently evaluated lazily on read and webhook arrival).
+Status as of 2026-12-22 (`main` at `191a20d`). The platform work is described in [`PLATFORM.md`](PLATFORM.md).
+
+- **Outgoing merchant webhooks: done** (N3). Built on a generic transactional outbox (`outbox_events`, not
+  the `merchant_webhook_deliveries` table first sketched here). Merchants get a per-merchant HTTPS URL and a
+  signing secret shown once (`X-NeoViet-Signature: t=<unix>,v1=<HMAC-SHA256>`). Delivery has exponential
+  backoff (1 min → 6 h), a dead letter after 12 attempts, a delivery log
+  (`GET /api/v1/merchants/me/outbound-webhook/deliveries`) and replay
+  (`POST /api/v1/merchants/me/outbound-webhook/deliveries/:id/replay`). There is an API, no console UI. See
+  [PLATFORM.md §6](PLATFORM.md#6-merchant-webhooks).
+- **Automated expiry sweeper: done.** Each outbox dispatcher run (GitHub Actions, every 10 minutes) moves up
+  to 100 due `CREATED` intents to `EXPIRED` and enqueues their `payment_intent.expired` webhooks in the same
+  transaction. Lazy evaluation on read still applies between runs. See
+  [PLATFORM.md §4](PLATFORM.md#4-dispatcher).
+- **Also added (not in the original list):** SePay receipts and transfers now feed the AML monitoring service
+  through the outbox ([§5](PLATFORM.md#5-aml-link)), and card payments are authorized through the ISO 8583
+  simulator ([§7](PLATFORM.md#7-card-authorization)).
+- **Still open:** refund tracking (structured refund ledger entries against `OVERPAYMENT_LIABILITY`) and
+  multiple receiving bank accounts per merchant.
+- **Known gap:** an `EXPIRED` intent can still be paid by a late bank event, so a merchant may receive
+  `payment_intent.expired` and later `payment_intent.paid` ([PLATFORM.md §10](PLATFORM.md#10-known-limits)).
