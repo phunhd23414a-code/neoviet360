@@ -122,6 +122,11 @@ describe("Transfer Atomicity, Decimal, Currency & Idempotency", () => {
 
     prisma.$transaction = async (fn) => {
       const tx = {
+        // Outbox inserts (AML events) are raw SQL; record them like a database would.
+        $queryRawUnsafe: async (sql, ...params) => {
+          (globalThis.__outboxInserts ||= []).push({ sql, params });
+          return [{ id: `ob-${globalThis.__outboxInserts.length}` }];
+        },
         account: {
           findUnique: async ({ where }) => {
             const acc = accounts.get(where.id);
@@ -212,6 +217,24 @@ describe("Transfer Atomicity, Decimal, Currency & Idempotency", () => {
     assert.ok(db.calls.updateMany[0].where.balance?.gte instanceof Prisma.Decimal);
     assert.equal(db.accounts.get("acc-a-vnd").balance.toFixed(2), "375000.00");
     assert.equal(db.accounts.get("acc-b-vnd").balance.toFixed(2), "225000.00");
+  });
+
+  it("writes one AML outbox event inside the transfer transaction, and none when the debit fails", async () => {
+    createMockDb();
+    globalThis.__outboxInserts = [];
+    const ok = await postTransfer(server, tokenA, { fromAccountId: "acc-a-vnd", toAccountId: "acc-b-vnd", amount: "125000" });
+    assert.equal(ok.status, 201);
+    assert.equal(globalThis.__outboxInserts.length, 1);
+    const [topic, aggregateId, payload, key] = globalThis.__outboxInserts[0].params;
+    assert.equal(topic, "aml.transaction");
+    assert.equal(key, `transfer:${aggregateId}`);
+    const row = JSON.parse(payload).row;
+    assert.equal(row.amount, "125000");
+    assert.match(row.ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:00$/);
+    globalThis.__outboxInserts = [];
+    const failed = await postTransfer(server, tokenA, { fromAccountId: "acc-a-vnd", toAccountId: "acc-b-vnd", amount: 999999999 });
+    assert.equal(failed.status, 400);
+    assert.equal(globalThis.__outboxInserts.length, 0);
   });
 
   it("fails with 400 and does NOT credit destination if atomic conditional debit returns count === 0", async () => {

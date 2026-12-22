@@ -1,0 +1,31 @@
+name: Outbox dispatch
+
+# Delivers pending outbox events (AML monitoring, merchant webhooks) every 10 minutes. The API also kicks
+# the dispatcher on its own; this schedule guarantees delivery when traffic is quiet.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: outbox-dispatch
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call the dispatcher
+        env:
+          DISPATCH_URL: ${{ secrets.OUTBOX_DISPATCH_URL }}
+          DISPATCH_SECRET: ${{ secrets.OUTBOX_DISPATCH_SECRET }}
+        run: |
+          if [ -z "$DISPATCH_URL" ] || [ -z "$DISPATCH_SECRET" ]; then
+            echo "::notice::OUTBOX_DISPATCH_URL / OUTBOX_DISPATCH_SECRET not set; skipping."
+            exit 0
+          fi
+          curl -fsS --max-time 60 -X POST -H "Authorization: Bearer ${DISPATCH_SECRET}" "$DISPATCH_URL" | head -c 2000
