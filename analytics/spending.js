@@ -1,19 +1,14 @@
 // neoviet360/analytics/spending.js
-// Budget: what is left this month, then each limit with what was spent. Limits are samples; spending comes from the transactions.
+// Budget: what is left this month, then each limit with what was spent.
+// Limits come from the server (live) or the demo file; spending comes from the same transactions as every other page.
 const SpendingPage = {
-  TOTAL: 20000000,
-  // label is the category name UI.category() gives a transaction.
-  LIMITS: [
-    { label: 'Ăn uống', icon: 'coffee', budget: 8000000 },
-    { label: 'Mua sắm', icon: 'shopping-bag', budget: 5000000 },
-    { label: 'Di chuyển', icon: 'car', budget: 3000000 },
-    { label: 'Hóa đơn', icon: 'receipt-text', budget: 2000000 }
-  ],
   _container: null,
 
-  render(container) {
+  async render(container) {
     this._container = container;
-    this._draw();
+    container.innerHTML = UI.page(`${this._head()}${UI.loading(4, 'Đang tải ngân sách…')}`);
+    await state.refreshBudgets();
+    if (state.currentPage === 'spending' && container.isConnected) this._draw();
   },
 
   _head: () => UI.pageHead({ title: 'Ngân sách', back: 'dashboard', actions: UI.simulated() }),
@@ -54,9 +49,9 @@ const SpendingPage = {
   },
 
   _draw(chosen = '') {
-    const failed = state.loadError?.transactions;
+    const failed = state.loadError?.transactions || state.loadError?.budgets;
     const months = Monthly.list(state.transactions).slice(-6).reverse();
-    const problem = failed ? UI.problem(months.length ? 'Số liệu này có thể chưa phải mới nhất.' : 'Chưa tải được giao dịch.', { retryId: 'btn-budget-retry' }) : '';
+    const problem = failed ? UI.problem(state.loadError?.budgets && !state.budgets.length ? 'Chưa tải được hạn mức chi.' : months.length ? 'Số liệu này có thể chưa phải mới nhất.' : 'Chưa tải được giao dịch.', { retryId: 'btn-budget-retry' }) : '';
 
     if (!months.length) {
       this._container.innerHTML = UI.page(`${this._head()}${problem || UI.empty('Chưa có khoản chi nào', {
@@ -66,12 +61,26 @@ const SpendingPage = {
       return;
     }
 
+    if (!state.budgets.length) {
+      this._container.innerHTML = UI.page(`${this._head()}${problem || UI.empty('Chưa có hạn mức chi nào', {
+        icon: 'chart-pie', text: 'Tài khoản này chưa đặt hạn mức cho mục nào.', action: UI.button('Xem chi tiêu', { go: 'insights' })
+      })}`);
+      this._bind();
+      return;
+    }
+
     const month = months.find((m) => m.month === chosen) || months[0];
-    const limits = this.LIMITS
-      .map((limit) => ({ ...limit, spent: month.categories.find((c) => c.label === limit.label)?.amount || 0 }))
+    const limits = state.budgets
+      .map(({ category, limit }) => {
+        const [label, icon] = UI.category({ category, type: 'debit' });
+        return { label, icon, budget: limit, spent: month.categories.find((c) => c.label === label)?.amount || 0 };
+      })
       .sort((a, b) => b.spent / b.budget - a.spent / a.budget);
-    const others = month.categories.filter((c) => !this.LIMITS.some((limit) => limit.label === c.label));
-    const total = this._standing(month.spent, this.TOTAL);
+    const others = month.categories.filter((c) => !limits.some((limit) => limit.label === c.label));
+    const sum = (rows, key) => rows.reduce((total, row) => total + row[key], 0);
+    const spent = sum(limits, 'spent');
+    const budget = sum(limits, 'budget');
+    const total = this._standing(spent, budget);
 
     this._container.innerHTML = UI.page(`
       ${this._head()}
@@ -82,20 +91,20 @@ const SpendingPage = {
           <div class="nv-fig-head">${total.left < 0 ? 'Đã vượt ngân sách' : 'Còn được tiêu'} ${month.name} ${total.status}</div>
           ${UI.amount(Math.abs(total.left), { size: 'lg' })}
         </div>
-        ${UI.meter(month.spent, this.TOTAL, 'Ngân sách tháng đã dùng')}
-        <p>Đã tiêu <b>${UI.money(month.spent)}</b> trên ${UI.money(this.TOTAL)} (${this._percent(total.used)}), tính đến ${Monthly.dayName(month.lastDay)}.</p>
+        ${UI.meter(spent, budget, 'Ngân sách tháng đã dùng')}
+        <p>${limits.length} mục có hạn mức đã tiêu <b>${UI.money(spent)}</b> trên ${UI.money(budget)} (${this._percent(total.used)}), tính đến ${Monthly.dayName(month.lastDay)}.${others.length ? ` Cả tháng đã tiêu ${UI.money(month.spent)}, gồm ${UI.money(sum(others, 'amount'))} ở mục chưa đặt hạn mức.` : ''}</p>
       </section>
       <div class="nv-split">
         ${UI.section({
           title: 'Hạn mức từng mục',
-          note: 'Hạn mức mẫu, áp dụng cho mọi tháng. Bản này chưa cho sửa hạn mức.',
+          note: `${state.isLiveSession() ? 'Áp' : 'Hạn mức mẫu, áp'} dụng cho mọi tháng. Bản này chưa cho sửa hạn mức.`,
           body: UI.rows(limits.map((limit) => this._limitRow(limit)))
         })}
         <div class="nv-stack">
           ${this._advice(limits)}
           ${others.length ? UI.section({
             title: 'Chưa đặt hạn mức',
-            note: 'Vẫn tính vào tổng đã tiêu.',
+            note: 'Tính vào chi tiêu cả tháng, không tính vào ngân sách.',
             body: UI.rows(others.map((c) => UI.row({ icon: c.icon, title: c.label, note: `${c.count} giao dịch`, value: UI.money(c.amount), valueClass: 'nv-num' })))
           }) : ''}
         </div>
@@ -114,6 +123,7 @@ const SpendingPage = {
       e.currentTarget.textContent = 'Đang tải…';
       if (state.isLiveSession()) await state.refreshTransactions();
       else await state.initData();
+      await state.refreshBudgets();
       if (state.currentPage === 'spending') this._draw();
     });
   }
