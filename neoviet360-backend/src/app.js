@@ -21,6 +21,8 @@ const { createRateLimiter, getClientIp } = require("./middleware/rateLimit");
 const { checkDbAvailability, triggerSupabaseRestore } = require("./utils/dbHealth");
 const { isProductionRuntime } = require("./config/jwt");
 const { isPaymentsCryptoConfigured } = require("./payments/crypto");
+const { requestObservability, metricsHandler, logger } = require("./observability");
+const { fingerprint } = require("./observability/redact");
 
 const app = express();
 
@@ -33,6 +35,8 @@ app.use((req, _res, next) => {
   req.startedAt = Date.now();
   next();
 });
+// Observability first: request id + W3C traceparent, JSON access log, RED metrics, optional OTLP span.
+app.use(requestObservability());
 
 // Parse allowed origins from env var - support multiple origins for different deployments
 const allowedOrigins = (process.env.FRONTEND_ORIGIN || "http://localhost:5500,http://127.0.0.1:5500")
@@ -65,13 +69,23 @@ app.use(cors({
       return callback(null, true);
     }
 
-    // Log blocked origins for debugging
-    console.warn(`CORS blocked for origin: ${origin}`);
-    return callback(new Error(`CORS blocked for origin: ${origin}`));
+    // The Origin header is client-controlled and can carry phone numbers, account ids or tokens
+    // (even in the host name), so it is never logged: only a fixed reason code, its length and a
+    // keyed fingerprint for correlating repeats. It is also kept out of the error message.
+    logger.warn("CORS origin blocked", {
+      type: "cors",
+      reason: "origin_not_allowed",
+      origin_length: String(origin).length,
+      origin_fingerprint: fingerprint(origin)
+    });
+    const corsError = new Error("CORS origin not allowed");
+    corsError.code = "CORS_ORIGIN_NOT_ALLOWED";
+    return callback(corsError);
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Idempotency-Key", "X-SePay-Signature", "X-SePay-Timestamp", "X-Step-Up-Token"]
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Idempotency-Key", "X-SePay-Signature", "X-SePay-Timestamp", "X-Step-Up-Token", "X-Request-Id", "traceparent"],
+  exposedHeaders: ["X-Request-Id", "traceparent"]
 }));
 
 // Handle preflight OPTIONS requests
@@ -180,6 +194,9 @@ const healthHandler = async (req, res, next) => {
     return next(err);
   }
 };
+
+// Prometheus text exposition; bearer METRICS_TOKEN required (503 when unset, 401 when wrong).
+app.get("/api/metrics", metricsHandler());
 
 app.get("/health", healthRateLimiter, healthHandler);
 app.get("/api/health", healthRateLimiter, healthHandler);

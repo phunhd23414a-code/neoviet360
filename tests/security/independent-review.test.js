@@ -264,7 +264,11 @@ test('production import does not crash without PAYMENTS_ENCRYPTION_KEY, crypto f
   };
   const result = spawnSync(process.execPath, ['-e', script], { env, encoding: 'utf8' });
   assert.equal(result.status, 0, `App must not crash on import in production: ${result.stderr}`);
-  const out = JSON.parse(result.stdout.trim());
+  // stdout also carries one-line JSON access logs (observability); pick the result line.
+  const out = result.stdout.trim().split('\n')
+    .map((line) => { try { return JSON.parse(line); } catch { return null; } })
+    .find((o) => o && 'encErr' in o);
+  assert.ok(out, `result line missing from stdout: ${result.stdout}`);
   assert.match(out.encErr, /PAYMENTS_ENCRYPTION_KEY/);
   assert.match(out.decErr, /PAYMENTS_ENCRYPTION_KEY/);
   assert.equal(out.h.status, 200);

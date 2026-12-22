@@ -1,4 +1,31 @@
 const { HttpError } = require("../utils/httpError");
+const { logger } = require("../observability/logger");
+const { redactStrict } = require("../observability/redact");
+const { routeTemplate } = require("../observability/middleware");
+
+const MALFORMED_JSON_MESSAGE = "Malformed JSON request body";
+// Express puts the undecodable raw path parameter into URIError.message: never echo or log it.
+const MALFORMED_URL_PARAM_MESSAGE = "Malformed URL parameter";
+// Only short, code-like values are logged as `code` (never free text from a driver or client).
+const SAFE_CODE_RE = /^[A-Za-z0-9_.-]{1,40}$/;
+const SAFE_NAME_RE = /^[A-Za-z0-9_.]{1,60}$/;
+
+// body-parser / express.json() failures: their message (and err.body) can echo request body data.
+const isBodyParseError = (err) =>
+  Boolean(err) &&
+  (err.type === "entity.parse.failed" ||
+    (err instanceof SyntaxError && (err.status === 400 || err.statusCode === 400)));
+
+// Other body-parser client errors (too large, bad charset/encoding...): fixed messages per type.
+const BODY_PARSER_MESSAGES = {
+  "entity.too.large": "Request body too large",
+  "encoding.unsupported": "Unsupported request body encoding",
+  "charset.unsupported": "Unsupported request body charset",
+  "request.aborted": "Request aborted",
+  "request.size.invalid": "Invalid request body size",
+  "stream.encoding.set": "Invalid request body stream",
+  "parameters.too.many": "Too many parameters"
+};
 
 // Prisma error codes that indicate database connectivity / timeout issues
 const DB_CONNECTION_CODES = new Set(["P1001", "P1002", "P1008", "P1017"]);
@@ -113,47 +140,56 @@ const sanitizeError = (err) => {
     }
   }
 
-  return maskCardLikeDigits(message);
+  return redactStrict(message);
 };
 
-const errorHandler = (err, req, res, next) => {
-  const bodyError = getBodyParserError(err);
-  if (bodyError) {
-    // Nothing from the raw body or the parser's message: type and route only.
-    console.error("[Error Handler]", {
-      name: "BodyParserError",
-      type: typeof err.type === "string" ? err.type : "entity.parse.failed",
-      path: maskCardLikeDigits(req.path),
-      method: req.method
-    });
-    return res.status(bodyError.status).json({ message: bodyError.message, code: "INVALID_REQUEST_BODY" });
+// Express (router/layer.js) raises a URIError with status 400 when a path parameter cannot be
+// percent-decoded; its message contains the raw parameter.
+const isUrlDecodeError = (err) =>
+  err instanceof URIError && Number(err.status || err.statusCode) === 400;
+
+// name / code / type are only logged when they look like identifiers and carry nothing that
+// strict redaction would remove (no digit runs, account ids, tokens...).
+const safeLabel = (value, re) => {
+  if (typeof value !== "string" || !re.test(value)) return undefined;
+  return redactStrict(value) === value ? value : undefined;
+};
+
+/** Decide the HTTP status and client-facing body for an error. */
+function buildResponse(err, parseError) {
+  if (parseError) {
+    return { status: 400, body: { message: MALFORMED_JSON_MESSAGE, code: "INVALID_REQUEST_BODY" } };
   }
 
-  console.error("[Error Handler]", {
-    name: err.name,
-    message: maskCardLikeDigits(err.message),
-    code: err.code || err.errorCode,
-    path: maskCardLikeDigits(req.path),
-    method: req.method
-  });
+  if (isUrlDecodeError(err)) {
+    return { status: 400, body: { message: MALFORMED_URL_PARAM_MESSAGE } };
+  }
+
+  const bodyParserStatus = Number(err.status || err.statusCode);
+  if (err.type && BODY_PARSER_MESSAGES[err.type] && bodyParserStatus >= 400 && bodyParserStatus < 500) {
+    return { status: bodyParserStatus, body: { message: BODY_PARSER_MESSAGES[err.type], code: "INVALID_REQUEST_BODY" } };
+  }
 
   if (err instanceof HttpError) {
-    return res.status(err.statusCode).json({
-      message: maskCardLikeDigits(err.message),
-      ...(err.code ? { code: err.code } : {}),
-      details: err.details
-    });
+    return {
+      status: err.statusCode,
+      body: {
+        message: redactStrict(err.message),
+        ...(err.code ? { code: err.code } : {}),
+        details: err.details
+      }
+    };
   }
 
   if (err.name === "JsonWebTokenError" || err.name === "TokenExpiredError") {
-    return res.status(401).json({ message: "Invalid or expired token" });
+    return { status: 401, body: { message: "Invalid or expired token" } };
   }
 
   if (isDbConnectionError(err)) {
-    return res.status(503).json({
-      message: "Database service temporarily unavailable",
-      code: "DB_UNAVAILABLE"
-    });
+    return {
+      status: 503,
+      body: { message: "Database service temporarily unavailable", code: "DB_UNAVAILABLE" }
+    };
   }
 
   // Prisma query/validation errors
@@ -161,20 +197,46 @@ const errorHandler = (err, req, res, next) => {
   if (prismaCode) {
     const mapped = PRISMA_ERROR_MAP[prismaCode];
     if (mapped) {
-      return res.status(mapped.status).json({
-        message: mapped.message,
-        code: prismaCode
-      });
+      return { status: mapped.status, body: { message: mapped.message, code: prismaCode } };
     }
-    return res.status(400).json({
-      message: process.env.NODE_ENV === "production" ? "Invalid request" : sanitizeError(err),
-      code: prismaCode
-    });
+    return {
+      status: 400,
+      body: {
+        message: process.env.NODE_ENV === "production" ? "Invalid request" : sanitizeError(err),
+        code: prismaCode
+      }
+    };
   }
 
-  return res.status(500).json({
-    message: sanitizeError(err)
-  });
+  return { status: 500, body: { message: sanitizeError(err) } };
+}
+
+const errorHandler = (err, req, res, next) => {
+  err = err || new Error("Unknown error");
+  const parseError = isBodyParseError(err);
+  const { status, body } = buildResponse(err, parseError);
+
+  try {
+    const code = safeLabel(err.code || err.errorCode, SAFE_CODE_RE);
+    const type = safeLabel(err.type, SAFE_CODE_RE);
+    logger.error(parseError ? MALFORMED_JSON_MESSAGE : "Request failed", {
+      type: "error",
+      error_name: safeLabel(err.name, SAFE_NAME_RE) || "Error",
+      ...(code ? { error_code: code } : {}),
+      ...(type ? { error_type: type } : {}),
+      status,
+      // 4xx messages describe the client's own input (validation errors interpolate body/query
+      // values, Express echoes path params): never log them. 5xx messages are internal and
+      // useful for debugging, so they are logged after strict redaction.
+      ...(status >= 500 && !err.type ? { error_message: redactStrict(err.message || "", 300) } : {}),
+      route: routeTemplate(req),
+      method: req.method
+    });
+  } catch {
+    // logging must never break error handling
+  }
+
+  return res.status(status).json(body);
 };
 
 module.exports = {
@@ -182,5 +244,8 @@ module.exports = {
   isDbConnectionError,
   maskCardLikeDigits,
   DB_CONNECTION_CODES,
-  DB_CONNECTION_PATTERNS
+  DB_CONNECTION_PATTERNS,
+  isBodyParseError,
+  MALFORMED_JSON_MESSAGE,
+  MALFORMED_URL_PARAM_MESSAGE
 };
