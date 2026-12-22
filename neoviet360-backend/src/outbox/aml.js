@@ -123,13 +123,17 @@ function acknowledged(body, rowsSent) {
  * acknowledgement; anything else fails the event for a retry with backoff. After a transport error or a
  * retryable status the rest of the lease is failed too, instead of hammering an unavailable service.
  */
-function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 8_000, budgetMs = 18_000, now = Date.now, onResult } = {}) {
+function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 8_000, budgetMs = 18_000, deadline, now = Date.now, onResult } = {}) {
   if (!apiUrl || !apiKey) throw new Error("AML link is not configured (AML_API_URL, AML_API_KEY)");
   async function sendOne(e, limitMs) {
     const idempotencyKey = uuidv5(`event:${e.idempotency_key}`);
     const controller = new AbortController();
+    // The timer covers the whole exchange, body included: a server that sends headers and then stalls the body
+    // must not hold the request past its limit.
     const timer = setTimeout(() => controller.abort(), limitMs);
     let resp;
+    let body = null;
+    let text = "";
     try {
       resp = await fetchFn(`${apiUrl}/api/v1/transactions`, {
         method: "POST",
@@ -138,30 +142,32 @@ function makeAmlHandler({ apiUrl, apiKey, fetchFn = fetch, timeoutMs = 8_000, bu
         redirect: "manual", // a redirect is never an acknowledgement
         signal: controller.signal,
       });
+      if (resp.status === 200 || resp.status === 201) body = await resp.json().catch(() => null);
+      else text = await resp.text().catch(() => "");
     } finally {
       clearTimeout(timer);
     }
     if (resp.status === 200 || resp.status === 201) {
-      const body = await resp.json().catch(() => null);
       if (!acknowledged(body, 1)) {
         return { ok: false, retryable: true, error: new Error(`AML answered HTTP ${resp.status} without a valid ingest acknowledgement`) };
       }
       if (onResult) await onResult({ event: e, body, idempotencyKey });
       return { ok: true };
     }
-    const text = await resp.text().catch(() => "");
     const retryable = RETRYABLE.has(resp.status) || (resp.status >= 300 && resp.status < 400);
     return { ok: false, retryable, error: new Error(`AML ${retryable ? "retryable" : "rejected"} HTTP ${resp.status}: ${text.slice(0, 300)}`) };
   }
   // The whole call must fit in the serverless limit (30 s on Vercel): stop starting new requests once the
   // budget is spent and give the rest back untried (deferred, no attempt spent).
   return async function deliver(events) {
-    const deadline = now() + budgetMs;
+    // `deadline()` is the dispatcher's overall limit (shared with the other topics), when given.
+    const until = Math.min(now() + budgetMs, typeof deadline === "function" ? deadline() : Infinity);
     const delivered = [];
     const failed = [];
     const deferred = [];
     for (let i = 0; i < events.length; i += 1) {
-      const remaining = deadline - now();
+      // Measured right before each request (nothing is awaited between this and the call), never reused.
+      const remaining = until - now();
       if (remaining < 1_000) { deferred.push(...events.slice(i).map((e) => e.id)); break; }
       let out;
       try {

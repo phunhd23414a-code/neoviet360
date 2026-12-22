@@ -506,3 +506,41 @@ func TestStrictBodyTrailingData(t *testing.T) {
 		t.Fatalf("held %d after clean reversal", held)
 	}
 }
+
+// A PAN-less reversal needs the key to be absent; "" or null must be refused
+// and must leave the hold untouched (README "Recovery without the PAN").
+func TestReverseEmptyOrNullPANIsNotPANless(t *testing.T) {
+	iss := issuer.New(issuer.Config{Seed: 1})
+	srv := httptest.NewServer((&Gateway{Issuer: iss}).Handler())
+	defer srv.Close()
+	resp, raw := post(t, srv, "/authorize", body(testPAN, 1_000_000, "71", "E71"))
+	if resp != 200 {
+		t.Fatalf("authorize: %d %s", resp, raw)
+	}
+	_, heldBefore, _ := iss.CardSnapshot(testPAN)
+	base := panless(1_000_000, "71", "E71", nil)
+	for name, b := range map[string]string{
+		"empty": strings.Replace(base, "{", `{"pan":"",`, 1),
+		"null":  strings.Replace(base, "{", `{"pan":null,`, 1),
+	} {
+		resp, raw := post(t, srv, "/reverse", b)
+		if resp != http.StatusBadRequest {
+			t.Fatalf("%s pan: want 400, got %d %s", name, resp, raw)
+		}
+		if _, held, _ := iss.CardSnapshot(testPAN); held != heldBefore {
+			t.Fatalf("%s pan changed the hold: %d -> %d", name, heldBefore, held)
+		}
+	}
+	if strings.Contains(base, `"pan"`) {
+		t.Fatalf("PAN-less helper must omit the key: %s", base)
+	}
+	resp, raw = post(t, srv, "/reverse", base)
+	var out TxnResponse
+	_ = json.Unmarshal(raw, &out)
+	if resp != 200 || out.ResponseCode != "00" {
+		t.Fatalf("absent pan reversal: %d %s", resp, raw)
+	}
+	if _, held, _ := iss.CardSnapshot(testPAN); held != heldBefore-1_000_000 {
+		t.Fatalf("absent-pan reversal did not release the hold")
+	}
+}

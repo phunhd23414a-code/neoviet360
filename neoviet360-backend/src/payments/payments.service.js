@@ -1,5 +1,6 @@
 const { fromPrisma } = require("../outbox/outbox");
 const { enqueueReceipt: enqueueAmlReceipt } = require("../outbox/aml");
+const { enqueueIntentStatus: enqueueIntentWebhook } = require("../outbox/webhooks");
 const prisma = require("../config/prisma");
 const { getPrismaTransactionOptions } = require("../utils/prismaTx");
 const { httpError } = require("../utils/httpError");
@@ -1234,6 +1235,14 @@ async function processSepayWebhook({
           throw httpError(409, "Concurrent payment intent update conflict");
         }
 
+        // Merchant webhook, committed with the status change (transactional outbox).
+        if (newStatus !== intent.status) {
+          await enqueueIntentWebhook(fromPrisma(tx), {
+            merchantId: merchant.id, intent, status: newStatus, receivedAmountVnd: newReceived, paidAt,
+            webhookUrl: merchant.outboundWebhookUrl ?? null
+          });
+        }
+
         const ledgerLines = [
           { accountId: ledgerAccounts[LEDGER_ACCOUNT_CODES.BANK_INFLOW].id, amountVnd: amountVnd }
         ];
@@ -1579,6 +1588,12 @@ async function manualMatchUnmatchedEvent({
       });
       if (updatedIntentRes.count !== 1) {
         throw httpError(409, "Concurrent payment intent update conflict");
+      }
+
+      if (newStatus !== intent.status) {
+        await enqueueIntentWebhook(fromPrisma(tx), {
+          merchantId, intent, status: newStatus, receivedAmountVnd: newReceived, paidAt: nextPaidAt
+        });
       }
 
       const updatedIntent = {

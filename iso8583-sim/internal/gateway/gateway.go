@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,7 +35,7 @@ type Gateway struct {
 
 // TxnRequest is the JSON body of POST /authorize and POST /reverse.
 type TxnRequest struct {
-	PAN          string `json:"pan"`
+	PAN          string `json:"pan,omitempty"`
 	AmountMinor  int64  `json:"amount_minor"`
 	Currency     string `json:"currency"`
 	STAN         string `json:"stan"`
@@ -43,6 +44,30 @@ type TxnRequest struct {
 	MerchantID   string `json:"merchant_id"`
 	Expiry       string `json:"expiry"`
 	OriginalSTAN string `json:"original_stan,omitempty"` // reversal only; defaults to stan
+
+	// panSet records whether the body contained a "pan" key at all. Only an
+	// absent key means a PAN-less reversal; "" or null is an invalid PAN.
+	panSet bool
+}
+
+// UnmarshalJSON decodes strictly (unknown fields rejected) and remembers
+// whether "pan" was present, so an empty or null pan is never mistaken for an
+// intentionally omitted one.
+func (t *TxnRequest) UnmarshalJSON(b []byte) error {
+	type plain TxnRequest
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(b, &keys); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var p plain
+	if err := dec.Decode(&p); err != nil {
+		return err
+	}
+	*t = TxnRequest(p)
+	_, t.panSet = keys["pan"]
+	return nil
 }
 
 // TxnResponse is the JSON answer.
@@ -320,8 +345,11 @@ func (g *Gateway) build(mti string, in TxnRequest) (*iso8583.Message, error) {
 		{49, currency, "currency"},
 	}
 	for _, s := range steps {
-		if s.n == 2 && s.v == "" && mti == "0400" {
+		if s.n == 2 && mti == "0400" && !in.panSet {
 			continue // PAN-less reversal for recovery: identified by RRN + STAN
+		}
+		if s.n == 2 && in.panSet && s.v == "" {
+			return nil, errors.New("pan: must not be empty or null (omit the key for a PAN-less reversal)")
 		}
 		if err := set(s.n, s.v, s.name); err != nil {
 			return nil, err

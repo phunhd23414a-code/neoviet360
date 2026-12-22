@@ -57,7 +57,7 @@ describe("runDispatch runs card authorization recovery", () => {
       });
       assert.deepEqual(result.card_recovery, { ran: false, reason: "error" });
       assert.ok(prisma.sql.length >= 1, "outbox delivery still ran");
-      assert.ok(result.totals["aml.transaction"]);
+      assert.deepEqual(result.topics, ["aml.transaction"]);
       assert.ok(errs.some((l) => l.includes("card recovery failed")));
     } finally {
       console.error = origError;
