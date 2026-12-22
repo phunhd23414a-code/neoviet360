@@ -1,10 +1,11 @@
-const CACHE_NAME = 'neoviet360-v6';
+const CACHE_NAME = 'neoviet360-v7';
 const ASSETS = [
   './',
   './index.html',
   './styles/tokens.css',
   './styles/components.css',
   './styles/shell.css',
+  './styles/pages/pay.css',
   './styles/legacy.css',
   './styles/tailwind.css',
   './config.js',
