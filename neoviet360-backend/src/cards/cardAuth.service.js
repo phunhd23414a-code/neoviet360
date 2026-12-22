@@ -75,6 +75,17 @@ function luhnValid(pan) {
   return sum % 10 === 0;
 }
 
+// A description is refused when, once Unicode-normalised (NFKC: full-width digits ->
+// ASCII) and stripped of every separator a PAN can be written with (spaces, dashes,
+// dots, slashes, underscores, invisible format characters, any punctuation), it holds
+// a run of 12 or more digits, Luhn-valid or not. The check runs before the value is
+// hashed or stored, so a refused description never reaches the DB or a log.
+function containsCardNumberLike(text) {
+  const folded = String(text).normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "");
+  // \p{Nd}: decimal digits of any script count too.
+  return /\p{Nd}{12,}/u.test(folded);
+}
+
 // Validation messages are fixed strings: never echo the submitted values.
 function validateAuthorizeBody(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -102,7 +113,7 @@ function validateAuthorizeBody(body) {
       throw httpError(400, "description must be a string of at most 140 characters");
     }
     description = body.description.trim() || null;
-    if (description && /[0-9]{12,19}/.test(description.replace(/[\s-]/g, ""))) {
+    if (description && containsCardNumberLike(description)) {
       throw httpError(400, "description must not contain card numbers");
     }
   }
@@ -192,6 +203,17 @@ function resolveTiming(env = process.env) {
   };
 }
 
+// Time the auth middleware may spend looking the user up for a card authorization:
+// what is left of the request deadline once the service's own minimum needs (DB reserve,
+// one network call, two DB transactions) are kept back, capped by CARD_AUTH_LOOKUP_MS
+// (default 5 s). Below the guard's minimum the request is refused with 503.
+function authLookupBudgetMs(startedAt, now = Date.now(), env = process.env) {
+  const t = resolveTiming(env);
+  const start = Number.isFinite(startedAt) ? Math.min(startedAt, now) : now;
+  const left = start + t.deadlineMs - now - (t.dbReserveMs + t.minNetworkMs + 2 * t.minDbTxMs);
+  return Math.min(left, parseNonNegInt(env.CARD_AUTH_LOOKUP_MS, 5_000) || 5_000);
+}
+
 const defaultLogger = {
   info: (msg, meta) => console.log(`[card-auth] ${msg}`, JSON.stringify(meta || {})),
   warn: (msg, meta) => console.warn(`[card-auth] ${msg}`, JSON.stringify(meta || {})),
@@ -242,6 +264,15 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
       }
       throw err;
     }
+  }
+
+  // Terminal (field 41) and merchant (field 42) ids the authorization was sent with,
+  // stored on the row: a reversal must repeat them or the network refuses it (12).
+  // Rows written before those columns existed (NULL) fall back to the current config.
+  function originalIds(row) {
+    if (row.terminal_id && row.merchant_id) return { terminalId: row.terminal_id, merchantId: row.merchant_id };
+    log.warn("authorization row has no stored terminal/merchant id; using the current config", { id: row.id, rrn: row.rrn });
+    return {};
   }
 
   function publicBody(row, extra = {}) {
@@ -338,7 +369,8 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
       const row = rows[0];
       if (row.http_status == null) return { moved: true, row, result: null };
       const prevMessage = row.response_body && row.response_body.message;
-      const body = publicBody(row, { message: message ?? prevMessage ?? null });
+      const extra = message && typeof message === "object" ? message : { message };
+      const body = publicBody(row, { ...extra, message: extra.message ?? prevMessage ?? null });
       await tx.query(
         `UPDATE card_authorizations SET response_body = $2::jsonb WHERE id = $1::text`,
         [id, JSON.stringify(body)]
@@ -417,6 +449,7 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
       stan: claimedRow.stan,
       rrn: claimedRow.rrn,
       expiry,
+      ...originalIds(claimedRow),
       deadline: networkDeadline
     });
     const status = rev.reversed ? "REVERSED" : "REVERSAL_PENDING";
@@ -544,6 +577,8 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
       deadline
     ));
     const card = cards[0];
+    // These refusals depend only on the card itself (not on money a concurrent request
+    // with the same key could move), so they are answered before the key is claimed.
     if (!card) throw httpError(404, "Card not found");
     if (card.is_frozen) throw httpError(403, "Card is frozen");
     if (card.last4 && card.last4 !== panLast4) throw httpError(422, "Card number does not match this card");
@@ -551,28 +586,29 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
     if (card.account_currency !== "VND") {
       throw httpError(422, "Card payments are only supported on VND accounts", { code: "ACCOUNT_CURRENCY" });
     }
-    // Pre-checks avoid placing a network hold we already know we cannot settle.
-    // They are re-checked atomically after approval (commitApproval).
-    if (Number(card.balance) < v.amountVnd) throw httpError(402, "Insufficient balance", { code: "LOCAL_INSUFFICIENT_FUNDS" });
-    const limit = Number(card.limit_amount);
-    if (limit > 0 && Number(card.spent) + v.amountVnd > limit) {
-      throw httpError(402, "Card spending limit exceeded", { code: "CARD_LIMIT" });
-    }
 
     // Not enough time left to write the PENDING row, call the network and still write
     // the result: refuse now, before anything is held.
     if (networkDeadline - clock() < t.minNetworkMs + t.minDbTxMs) throw deadlineError();
 
-    // Write-ahead record (PENDING) before contacting the network.
+    // Claim the Idempotency-Key atomically (write-ahead PENDING row) BEFORE the balance
+    // and limit pre-checks: a request that loses the claim replays the winner's stored
+    // result (409 while it is in flight) and never answers from balances the winner may
+    // already have debited. The terminal and merchant ids sent to the network are
+    // stored with the row so a reversal (also by recovery) matches the original.
+    const terminalId = (issuer.config && issuer.config.terminalId) || null;
+    const merchantId = (issuer.config && issuer.config.merchantId) || null;
     let row = null;
     for (let attempt = 0; attempt < 3 && !row; attempt++) {
       let inserted;
       try {
         inserted = await preNetwork(deadline, () => q(
           `INSERT INTO card_authorizations
-             (id, user_id, card_id, account_id, rrn, stan, amount_vnd, currency, status, pan_last4, idempotency_key, request_hash)
-           VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::bigint, 'VND', 'PENDING', $8::text, $9::text, $10::text)
-           ON CONFLICT DO NOTHING
+             (id, user_id, card_id, account_id, rrn, stan, amount_vnd, currency, status, pan_last4, idempotency_key, request_hash,
+              terminal_id, merchant_id)
+           VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::bigint, 'VND', 'PENDING', $8::text, $9::text, $10::text,
+                   $11::text, $12::text)
+           ON CONFLICT ON CONSTRAINT card_authorizations_user_idem_key DO NOTHING
            RETURNING *`,
           [
             `cauth_${crypto.randomUUID()}`,
@@ -584,11 +620,14 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
             String(v.amountVnd),
             panLast4,
             keyHash,
-            requestHash
+            requestHash,
+            terminalId,
+            merchantId
           ],
           deadline
         ));
       } catch (err) {
+        // RRN collision (the only other unique constraint): retry with a new RRN.
         if (!isUniqueViolation(err)) throw err;
         inserted = [];
       }
@@ -596,11 +635,24 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
         row = inserted[0];
         break;
       }
-      // Conflict: a concurrent request with the same key won, or an RRN collision.
+      // The key is taken: a concurrent request with the same key won the claim.
       const raced = await preNetwork(deadline, () => findByIdempotencyKey(userId, keyHash, deadline));
       if (raced) return replayOrConflict(raced, requestHash);
     }
     if (!row) throw httpError(503, "Could not allocate a unique RRN; retry");
+
+    // Pre-checks avoid placing a network hold we already know we cannot settle (they
+    // are re-checked atomically after approval, commitApproval). They run only for the
+    // request that owns the key; a refusal is stored on the claimed row and replayed.
+    const limit = Number(card.limit_amount);
+    const precheck = Number(card.balance) < v.amountVnd
+      ? { code: "LOCAL_INSUFFICIENT_FUNDS", message: "Insufficient balance" }
+      : limit > 0 && Number(card.spent) + v.amountVnd > limit
+        ? { code: "CARD_LIMIT", message: "Card spending limit exceeded" }
+        : null;
+    if (precheck) {
+      return finalize(row.id, { status: "ERROR", error: precheck.code }, 402, precheck, "PENDING", deadline);
+    }
 
     log.info("authorization start", {
       id: row.id,
@@ -622,6 +674,7 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
         stan: row.stan,
         rrn: row.rrn,
         expiry: v.expiry,
+        ...originalIds(row),
         deadline: networkDeadline
       });
 
@@ -803,7 +856,13 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
     // held (release the hold) or unknown (the network never saw this RRN: a PAN-less
     // reversal makes it remember the RRN, 25, so a late copy of the authorization is
     // refused). PAN-less: same RRN/STAN/amount/currency/terminal/merchant.
-    const rev = await issuer.reverse({ amountMinor: amount, stan: row.stan, rrn: row.rrn, deadline: networkDeadline });
+    const rev = await issuer.reverse({
+      amountMinor: amount,
+      stan: row.stan,
+      rrn: row.rrn,
+      ...originalIds(row),
+      deadline: networkDeadline
+    });
     const fields = {
       reversalAttempts: rev.attempts,
       reversalResponseCode: rev.responseCode || null,
@@ -978,12 +1037,14 @@ module.exports = {
   isDbTimeout,
   declineMessage,
   luhnValid,
+  containsCardNumberLike,
   validateAuthorizeBody,
   validateCardIdempotencyKey,
   hashIdempotencyKey,
   txIdFor,
   boundTxOptions,
   resolveTiming,
+  authLookupBudgetMs,
   createCardAuthService,
   prismaDbAdapter,
   pgliteDbAdapter

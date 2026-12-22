@@ -5,7 +5,6 @@ const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const { extractIdempotencyKey } = require("../utils/idempotency");
 const { getPrismaTransactionOptions } = require("../utils/prismaTx");
-const { shouldUseDemoFallback } = require("../utils/dbHealth");
 const { createIssuerClient } = require("../cards/issuerClient");
 const { createCardAuthService, prismaDbAdapter, MIN_RECOVERY_AGE_MS } = require("../cards/cardAuth.service");
 
@@ -30,8 +29,10 @@ const authorizeCardPayment = asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
   const service = getService();
   if (!service.enabled) throw httpError(503, "card network unavailable");
-  // Card payments move real money: never serve them from the demo fallback.
-  if (req.isMockToken || (await shouldUseDemoFallback(req))) {
+  // Card payments move real money: never serve them from the demo fallback. The route's
+  // deadline-bound guard already looked the user up in the DB (fail closed), so the
+  // health probe (up to 8 s, outside the request budget) is not consulted here.
+  if (req.isMockToken || !req.user || req.user.mock) {
     throw httpError(503, "Card payments are not available in demo mode");
   }
   const idempotencyKey = extractIdempotencyKey(req, { required: true });

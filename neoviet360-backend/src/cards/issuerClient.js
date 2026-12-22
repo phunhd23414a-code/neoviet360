@@ -138,16 +138,19 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
 
   const remaining = (deadline) => (deadline == null ? Infinity : deadline - clock());
 
-  // A PAN-less body (pan undefined) is a reversal matched by RRN + STAN + the other fields.
-  function body({ pan, amountMinor, stan, rrn, expiry }) {
+  // A PAN-less body is a reversal matched by RRN + STAN + the other fields. The gateway
+  // treats only an ABSENT `pan` key as PAN-less ("" or null are refused), so the key
+  // is left out entirely, never sent empty. terminalId / merchantId default to the
+  // config; reversals pass the ids stored with the original authorization.
+  function body({ pan, amountMinor, stan, rrn, expiry, terminalId, merchantId }) {
     const out = {};
-    if (pan) out.pan = pan;
+    if (typeof pan === "string" && pan !== "") out.pan = pan;
     out.amount_minor = Number(amountMinor);
     out.currency = CURRENCY_VND;
     out.stan = stan;
     out.rrn = rrn;
-    out.terminal_id = cfg.terminalId;
-    out.merchant_id = cfg.merchantId;
+    out.terminal_id = terminalId || cfg.terminalId;
+    out.merchant_id = merchantId || cfg.merchantId;
     if (expiry) out.expiry = expiry;
     return out;
   }
@@ -246,8 +249,8 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
    * SAME body (same RRN/STAN; the issuer is idempotent per RRN) while time is left.
    * `sent: false` means nothing ever left this process (deadline reached first).
    */
-  async function authorize({ pan, amountMinor, stan, rrn, expiry, deadline }) {
-    const payload = body({ pan, amountMinor, stan, rrn, expiry });
+  async function authorize({ pan, amountMinor, stan, rrn, expiry, terminalId, merchantId, deadline }) {
+    const payload = body({ pan, amountMinor, stan, rrn, expiry, terminalId, merchantId });
     let result;
     let sent = false;
     for (let attempt = 0; attempt <= cfg.authRetriesOn91; attempt++) {
@@ -278,8 +281,8 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
    * early (deadlineExceeded) when the next attempt would not fit before `deadline`.
    * Without `pan` the reversal is PAN-less (matched by RRN + STAN + other fields).
    */
-  async function reverse({ pan, amountMinor, stan, rrn, expiry, deadline }) {
-    const payload = { ...body({ pan, amountMinor, stan, rrn, expiry }), original_stan: stan };
+  async function reverse({ pan, amountMinor, stan, rrn, expiry, terminalId, merchantId, deadline }) {
+    const payload = { ...body({ pan, amountMinor, stan, rrn, expiry, terminalId, merchantId }), original_stan: stan };
     let last = null;
     let attempts = 0;
     let deadlineExceeded = false;

@@ -33,6 +33,7 @@ const MIGRATIONS = path.resolve(__dirname, "../../neoviet360-backend/prisma/migr
 const readMigration = (name) => fs.readFileSync(path.join(MIGRATIONS, name, "migration.sql"), "utf8");
 const CARD_AUTH_MIGRATION = "20261222020000_card_authorizations";
 const CARD_AUTH_LEASE_MIGRATION = "20261222030000_card_authorizations_recovery_lease";
+const CARD_AUTH_IDS_MIGRATION = "20261222050000_card_authorizations_terminal_merchant";
 
 const PAN_VISA = "4111111111111111"; // card c1 (user u1), last4 1111
 const PAN_MC = "5555555555554444"; // card c3 (user u1, small account), last4 4444
@@ -190,7 +191,8 @@ before(async () => {
     "20261213000000_ledger_posting_boundaries",
     "20261213010000_card_metadata_only",
     CARD_AUTH_MIGRATION,
-    CARD_AUTH_LEASE_MIGRATION
+    CARD_AUTH_LEASE_MIGRATION,
+    CARD_AUTH_IDS_MIGRATION
   ]) {
     await pg.exec(readMigration(name));
   }
@@ -225,6 +227,7 @@ describe("card_authorizations migration (PGlite)", () => {
   it("is idempotent, enables RLS and enforces its constraints", async () => {
     await pg.exec(readMigration(CARD_AUTH_MIGRATION)); // second run must be a no-op
     await pg.exec(readMigration(CARD_AUTH_LEASE_MIGRATION));
+    await pg.exec(readMigration(CARD_AUTH_IDS_MIGRATION));
     const rls = await pg.query(`SELECT relrowsecurity FROM pg_class WHERE relname='card_authorizations'`);
     assert.equal(rls.rows[0].relrowsecurity, true);
     const policies = await pg.query(`SELECT count(*)::int AS n FROM pg_policies WHERE tablename='card_authorizations'`);
@@ -240,6 +243,18 @@ describe("card_authorizations migration (PGlite)", () => {
     await assert.rejects(insert(base({ stan: "12" })), /stan_format/);
     // RECOVERING is allowed only together with its lease (token, expiry, status to restore).
     await assert.rejects(insert(base({ status: "RECOVERING" })), /recovering_lease_check/);
+    // terminal_id / merchant_id: nullable (legacy rows), bounded like ISO fields 41 / 42.
+    const cols = await pg.query(`SELECT column_name, is_nullable FROM information_schema.columns
+                                  WHERE table_name='card_authorizations' AND column_name IN ('terminal_id','merchant_id')
+                                  ORDER BY column_name`);
+    assert.deepEqual(cols.rows, [{ column_name: "merchant_id", is_nullable: "YES" }, { column_name: "terminal_id", is_nullable: "YES" }]);
+    const legacy = base();
+    await insert(legacy);
+    await assert.rejects(
+      pg.query(`UPDATE card_authorizations SET terminal_id='TOO-LONG-ID' WHERE id=$1`, [legacy.id]),
+      /terminal_id_check/
+    );
+    await pg.query(`DELETE FROM card_authorizations WHERE id=$1`, [legacy.id]);
     const dupRrn = generateRrn();
     const dupKey = crypto.randomUUID();
     await insert(base({ rrn: dupRrn, key: dupKey }));
@@ -467,9 +482,25 @@ describe("card authorization service", () => {
   });
 
   it("local pre-check: insufficient balance or card limit -> 402 without contacting the network", async () => {
-    await expectHttpError(authorize({ pan: PAN_MC, expiry: "2812", amount_vnd: 100001 }, { cardId: "c3" }), 402);
+    const k1 = crypto.randomUUID();
+    const body1 = { pan: PAN_MC, expiry: "2812", amount_vnd: 100001 };
+    const r1 = await authorize(body1, { cardId: "c3", key: k1 });
+    assert.equal(r1.httpStatus, 402);
+    assert.equal(r1.body.code, "LOCAL_INSUFFICIENT_FUNDS");
+    assert.equal(r1.body.status, "ERROR");
+    assert.equal(r1.body.approved, false);
+    // The refusal is stored on the claimed row and replayed for the same key.
+    const row1 = await authRow(r1.body.id);
+    assert.equal(row1.status, "ERROR");
+    assert.equal(row1.http_status, 402);
+    assert.equal(row1.error, "LOCAL_INSUFFICIENT_FUNDS");
+    const again = await authorize(body1, { cardId: "c3", key: k1 });
+    assert.equal(again.replayed, true);
+    assert.deepEqual(again.body, r1.body);
     await pg.query(`UPDATE cards SET limit_amount=1000, spent=900 WHERE id='c3'`);
-    await expectHttpError(authorize({ pan: PAN_MC, expiry: "2812", amount_vnd: 200 }, { cardId: "c3" }), 402);
+    const r2 = await authorize({ pan: PAN_MC, expiry: "2812", amount_vnd: 200 }, { cardId: "c3" });
+    assert.equal(r2.httpStatus, 402);
+    assert.equal(r2.body.code, "CARD_LIMIT");
     await pg.query(`UPDATE cards SET limit_amount=0, spent=0 WHERE id='c3'`);
     assert.equal(sim.calls.length, 0);
   });
@@ -1400,6 +1431,264 @@ describe("card authorization hardening", () => {
 });
 
 // ---------------------------------------------------------------- HTTP route
+// ---------------------------------------------------------------- review round 3
+describe("card authorization review round 3", () => {
+  async function closeOpen() {
+    await pg.query(`UPDATE card_authorizations SET status='ERROR', http_status=COALESCE(http_status,500),
+                            recovery_token=NULL, recovery_lease_until=NULL, recovery_prev_status=NULL
+                     WHERE status IN ('PENDING','REVERSAL_PENDING','RECOVERING')`);
+  }
+
+  // A db adapter that pauses ONE request right after the statement matching `pattern`
+  // returned, until `release()` is called: lets a test interleave two requests.
+  function pausingDb(pattern) {
+    let release;
+    const gate = new Promise((r) => (release = r));
+    let reached;
+    const atPause = new Promise((r) => (reached = r));
+    let used = false;
+    return {
+      release: () => release(),
+      atPause,
+      query: async (sql, params, opts) => {
+        const rows = await db.query(sql, params, opts);
+        if (!used && pattern.test(sql)) {
+          used = true;
+          reached();
+          await gate;
+        }
+        return rows;
+      },
+      transaction: (fn, opts) => db.transaction(fn, opts)
+    };
+  }
+
+  describe("r3 finding 1: the Idempotency-Key is claimed before the balance/limit pre-checks", () => {
+    beforeEach(async () => {
+      await closeOpen();
+      // Just enough for ONE payment of 60 000.
+      await pg.query(`UPDATE accounts SET balance=100000 WHERE id='a3'`);
+      await pg.query(`UPDATE cards SET limit_amount=0, spent=0 WHERE id='c3'`);
+    });
+
+    async function race(pattern) {
+      const key = crypto.randomUUID();
+      const body = { pan: PAN_MC, expiry: "2812", amount_vnd: 60000 };
+      const gated = pausingDb(pattern);
+      const loserSvc = createCardAuthService({ db: gated, issuer, logger });
+      const loser = loserSvc.authorize({ userId: "u1", cardId: "c3", idempotencyKey: key, body });
+      await gated.atPause;
+      const winner = await authorize(body, { cardId: "c3", key });
+      gated.release();
+      const lost = await loser;
+      responses.push(JSON.stringify(lost));
+      return { winner, lost };
+    }
+
+    it("the loser missed the key, then the winner debited: the loser replays 201 (never 402)", async () => {
+      const { winner, lost } = await race(/idempotency_key = \$2/);
+      assert.equal(winner.httpStatus, 201);
+      assert.equal(lost.httpStatus, 201);
+      assert.equal(lost.replayed, true);
+      assert.deepEqual(lost.body, winner.body);
+      assert.equal(await balance("a3"), 40000);
+      assert.equal(sim.calls.filter((c) => c.path === "/authorize").length, 1);
+    });
+
+    it("the loser read the balance before the winner debited: still a replay of the winner", async () => {
+      const { winner, lost } = await race(/FROM cards c JOIN accounts/);
+      assert.equal(winner.httpStatus, 201);
+      assert.equal(lost.httpStatus, 201);
+      assert.equal(lost.replayed, true);
+      assert.equal(lost.body.id, winner.body.id);
+      assert.equal(await balance("a3"), 40000);
+      assert.equal(sim.calls.filter((c) => c.path === "/authorize").length, 1);
+    });
+
+    it("the winner still in flight: the loser gets 409, then a retry replays the approval", async () => {
+      const key = crypto.randomUUID();
+      const body = { pan: PAN_MC, expiry: "2812", amount_vnd: 60000 };
+      let releaseNet;
+      const net = new Promise((r) => (releaseNet = r));
+      sim.handler = async (p) => {
+        if (p === "/authorize") await net;
+        return p === "/authorize" ? iso("00") : revIso("00");
+      };
+      service = makeService({ timeoutMs: 5000 });
+      const gated = pausingDb(/idempotency_key = \$2/);
+      const loserSvc = createCardAuthService({ db: gated, issuer, logger });
+      const loser = loserSvc.authorize({ userId: "u1", cardId: "c3", idempotencyKey: key, body }).then(() => null, (e) => e);
+      await gated.atPause;
+      const winner = authorize(body, { cardId: "c3", key });
+      while (!sim.calls.some((c) => c.path === "/authorize" && c.body.amount_minor === 60000)) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      gated.release();
+      const err = await loser;
+      assert.ok(err, "expected the loser to be refused");
+      assert.equal(err.statusCode, 409);
+      releaseNet();
+      assert.equal((await winner).httpStatus, 201);
+      const retry = await authorize(body, { cardId: "c3", key });
+      assert.equal(retry.replayed, true);
+      assert.equal(retry.httpStatus, 201);
+      assert.equal(await balance("a3"), 40000);
+    });
+
+    it("a stored pre-check refusal replays as 402 even after the balance was topped up", async () => {
+      const key = crypto.randomUUID();
+      const body = { pan: PAN_MC, expiry: "2812", amount_vnd: 150000 };
+      const r1 = await authorize(body, { cardId: "c3", key });
+      assert.equal(r1.httpStatus, 402);
+      await pg.query(`UPDATE accounts SET balance=1000000 WHERE id='a3'`);
+      const r2 = await authorize(body, { cardId: "c3", key });
+      assert.equal(r2.httpStatus, 402);
+      assert.equal(r2.replayed, true);
+      assert.equal(sim.calls.length, 0);
+      await pg.query(`UPDATE accounts SET balance=100000 WHERE id='a3'`);
+    });
+  });
+
+  describe("r3 finding 3: card numbers hidden behind separators in the description", () => {
+    const { containsCardNumberLike } = require("../../neoviet360-backend/src/cards/cardAuth.service");
+    const spaced = (pan) => pan.replace(/(\d{4})(?=\d)/g, "$1 ");
+    const dashed = (pan) => pan.replace(/(\d{4})(?=\d)/g, "$1-");
+    const dotted = (pan) => pan.replace(/(\d{4})(?=\d)/g, "$1.");
+    const fullWidth = (pan) => pan.replace(/\d/g, (d) => String.fromCharCode(0xff10 + Number(d)));
+    const variants = [
+      ["spaces", spaced(PAN_VISA)],
+      ["dashes", dashed(PAN_MC)],
+      ["dots", dotted(PAN_VISA)],
+      ["mixed / and _", "4111/1111_1111.1111"],
+      ["zero-width spaces", PAN_MC.split("").join("\u200b")],
+      ["full-width digits", fullWidth(PAN_VISA)],
+      ["not Luhn-valid, 13 digits", "1234 5678 9012 3"]
+    ];
+
+    for (const [name, value] of variants) {
+      it(`refuses a description carrying a card number with ${name}; nothing stored or hashed`, async () => {
+        const before = (await pg.query(`SELECT count(*)::int AS n FROM card_authorizations`)).rows[0].n;
+        const txBefore = await txCount();
+        const err = await expectHttpError(
+          authorize({ pan: PAN_VISA, expiry: "2912", amount_vnd: 1000, description: `Thanh toan ${value}` }),
+          400
+        );
+        assert.equal(err.message, "description must not contain card numbers");
+        assert.ok(!err.message.includes(value));
+        assert.equal((await pg.query(`SELECT count(*)::int AS n FROM card_authorizations`)).rows[0].n, before);
+        assert.equal(await txCount(), txBefore);
+        assert.equal(sim.calls.length, 0);
+      });
+    }
+
+    it("the check itself: separators and Unicode folding, short numbers allowed", () => {
+      for (const [, value] of variants) assert.equal(containsCardNumberLike(value), true, value);
+      assert.equal(containsCardNumberLike("Hoa don 2026-12 so 4471"), false);
+      assert.equal(containsCardNumberLike("Ca phe x2"), false);
+      assert.equal(containsCardNumberLike("Ref 1234-5678-901"), false); // 11 digits
+    });
+
+    it("an ordinary description is stored on the Transaction as sent (trimmed)", async () => {
+      const r = await authorize({ pan: PAN_VISA, expiry: "2912", amount_vnd: 1000, description: "  Hoa don 2026-12 so 4471 " });
+      assert.equal(r.httpStatus, 201);
+      const tx = (await pg.query(`SELECT description FROM transactions WHERE id=$1`, [r.body.transaction_id])).rows[0];
+      assert.equal(tx.description, "Hoa don 2026-12 so 4471");
+    });
+  });
+
+  describe("r3 finding 4: reversals repeat the original terminal and merchant ids", () => {
+    beforeEach(closeOpen);
+
+    const ORIGINAL = { terminalId: "NVTERM01", merchantId: "NEOVIET-SHOP-A" };
+    const CHANGED = { terminalId: "NVTERM99", merchantId: "NEOVIET-SHOP-Z" };
+
+    // Like the gateway: a reversal whose terminal/merchant differ from the original is refused with 12.
+    function simRemembering() {
+      const originals = new Map();
+      sim.handler = async (p, b) => {
+        if (p === "/authorize") {
+          originals.set(b.rrn, { t: b.terminal_id, m: b.merchant_id, amount: b.amount_minor });
+          return iso("00");
+        }
+        if (p === "/status") {
+          const held = originals.get(b.rrn);
+          return { status: 200, json: { state: "held", response_code: "00", amount_minor: held ? held.amount : 1, currency: "704" } };
+        }
+        const o = originals.get(b.rrn);
+        return revIso(o && o.t === b.terminal_id && o.m === b.merchant_id ? "00" : "12");
+      };
+      return originals;
+    }
+
+    async function strand(cfg, amount) {
+      makeService(cfg);
+      const failingTx = { query: db.query, transaction: async () => { throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" }); } };
+      const svc = createCardAuthService({ db: failingTx, issuer, logger });
+      const err = await svc.authorize({
+        userId: "u1", cardId: "c1", idempotencyKey: crypto.randomUUID(), body: { pan: PAN_VISA, expiry: "2912", amount_vnd: amount }
+      }).then(() => null, (e) => e);
+      assert.equal(err && err.statusCode, 503);
+      responses.push(JSON.stringify({ message: err.message, details: err.details }));
+      return authRow(err.details.id);
+    }
+
+    async function sweepWith(cfg) {
+      await pg.query(`UPDATE card_authorizations SET updated_at = now() - interval '10 minutes'
+                       WHERE status IN ('PENDING','REVERSAL_PENDING')`);
+      return makeAndRecover(cfg);
+    }
+    function makeAndRecover(cfg) {
+      makeService(cfg);
+      return createCardAuthService({ db, issuer, logger }).recoverCardAuthorizations({});
+    }
+
+    it("the PENDING row stores the ids it was sent with", async () => {
+      const originals = simRemembering();
+      const row = await strand(ORIGINAL, 5100);
+      assert.equal(row.terminal_id, ORIGINAL.terminalId);
+      assert.equal(row.merchant_id, ORIGINAL.merchantId);
+      assert.deepEqual(originals.get(row.rrn), { t: ORIGINAL.terminalId, m: ORIGINAL.merchantId, amount: 5100 });
+    });
+
+    it("config changed between authorize and recovery: the sweeper reverses with the stored ids -> REVERSED", async () => {
+      simRemembering();
+      const row = await strand(ORIGINAL, 5200);
+      sim.calls.length = 0;
+      const summary = await sweepWith(CHANGED);
+      assert.equal(summary.reversed, 1);
+      const rev = sim.calls.find((c) => c.path === "/reverse");
+      assert.equal(rev.body.terminal_id, ORIGINAL.terminalId);
+      assert.equal(rev.body.merchant_id, ORIGINAL.merchantId);
+      assert.ok(!("pan" in rev.body), "PAN-less reversal omits the pan key");
+      assert.equal((await authRow(row.id)).status, "REVERSED");
+    });
+
+    it("a request-time reversal (timeout) also uses the stored ids", async () => {
+      service = makeService(ORIGINAL);
+      sim.handler = async (p) => (p === "/authorize" ? { hang: true } : revIso("00"));
+      const r = await authorize({ pan: PAN_VISA, expiry: "2912", amount_vnd: 5300 });
+      assert.equal(r.body.status, "REVERSED");
+      const rev = sim.calls.find((c) => c.path === "/reverse");
+      assert.equal(rev.body.terminal_id, ORIGINAL.terminalId);
+      assert.equal(rev.body.merchant_id, ORIGINAL.merchantId);
+    });
+
+    it("legacy rows without stored ids fall back to the current config, and say so in the log", async () => {
+      simRemembering();
+      const row = await strand(ORIGINAL, 5400);
+      await pg.query(`UPDATE card_authorizations SET terminal_id=NULL, merchant_id=NULL WHERE id=$1`, [row.id]);
+      const mark = captured.length;
+      sim.calls.length = 0;
+      await sweepWith(CHANGED);
+      const rev = sim.calls.find((c) => c.path === "/reverse");
+      assert.equal(rev.body.terminal_id, CHANGED.terminalId);
+      assert.ok(captured.slice(mark).some((l) => l.includes("no stored terminal/merchant id")));
+      // The network refused (12): the hold is kept open for the next sweep, never closed.
+      assert.equal((await authRow(row.id)).status, "REVERSAL_PENDING");
+    });
+  });
+});
+
 describe("POST /api/cards/:id/authorize (Express)", () => {
   let server;
   let prisma;
@@ -1438,7 +1727,13 @@ describe("POST /api/cards/:id/authorize (Express)", () => {
     controller = require("../../neoviet360-backend/src/controllers/cardAuth.controller");
     saved.$queryRaw = prisma.$queryRaw;
     saved.userFindUnique = prisma.user.findUnique;
+    saved.$transaction = prisma.$transaction;
     prisma.$queryRaw = async () => [{ "?column?": 1 }];
+    // The card route's guard looks the user up in a bounded interactive transaction.
+    prisma.$transaction = async (fn) => fn({
+      $executeRawUnsafe: async () => 0,
+      user: { findUnique: (args) => prisma.user.findUnique(args) }
+    });
     prisma.user.findUnique = async ({ where }) => ({ id: where.id, email: `${where.id}@t`, name: where.id });
     require("../../neoviet360-backend/src/utils/dbHealth").resetDbHealthCache();
     const app = require("../../neoviet360-backend/src/app");
@@ -1451,6 +1746,7 @@ describe("POST /api/cards/:id/authorize (Express)", () => {
     controller._setCardAuthServiceForTests(null);
     prisma.$queryRaw = saved.$queryRaw;
     prisma.user.findUnique = saved.userFindUnique;
+    prisma.$transaction = saved.$transaction;
     require("../../neoviet360-backend/src/utils/dbHealth").resetDbHealthCache();
     if (server) await new Promise((r) => server.close(r));
   });
@@ -1518,6 +1814,78 @@ describe("POST /api/cards/:id/authorize (Express)", () => {
     assert.equal(typeof seenArgs[0].startedAt, "number");
     assert.ok(seenArgs[0].startedAt >= t0 - 5 && seenArgs[0].startedAt <= Date.now());
     controller._setCardAuthServiceForTests(service);
+  });
+
+  it("r3 finding 2: a hanging user lookup is cut at the auth budget -> 503 CARD_AUTH_DEADLINE, service never called", async () => {
+    const seenArgs = [];
+    controller._setCardAuthServiceForTests({
+      enabled: true,
+      authorize: async (a) => { seenArgs.push(a); return { httpStatus: 201, body: {}, replayed: false }; }
+    });
+    const savedFind = prisma.user.findUnique;
+    const savedLookup = process.env.CARD_AUTH_LOOKUP_MS;
+    process.env.CARD_AUTH_LOOKUP_MS = "200";
+    prisma.user.findUnique = () => new Promise(() => {}); // never answers
+    try {
+      const t0 = Date.now();
+      const r = await post("/api/cards/c1/authorize", { pan: PAN_VISA, expiry: "2912", amount_vnd: 1000 }, {
+        Authorization: `Bearer ${token("u1")}`, "Idempotency-Key": crypto.randomUUID()
+      });
+      const took = Date.now() - t0;
+      assert.equal(r.status, 503);
+      assert.equal(r.json.details.code, "CARD_AUTH_DEADLINE");
+      assert.ok(took < 2_000, `answered after ${took} ms`);
+      assert.equal(seenArgs.length, 0);
+      // A lookup that fails (not slow) is a 503 too: never the demo fallback user.
+      prisma.user.findUnique = async () => { throw Object.assign(new Error("Connection refused"), { code: "ECONNREFUSED" }); };
+      const failed = await post("/api/cards/c1/authorize", { pan: PAN_VISA, expiry: "2912", amount_vnd: 1000 }, {
+        Authorization: `Bearer ${token("u1")}`, "Idempotency-Key": crypto.randomUUID()
+      });
+      assert.equal(failed.status, 503);
+      assert.equal(seenArgs.length, 0);
+      assert.equal(sim.calls.length, 0);
+    } finally {
+      prisma.user.findUnique = savedFind;
+      if (savedLookup === undefined) delete process.env.CARD_AUTH_LOOKUP_MS;
+      else process.env.CARD_AUTH_LOOKUP_MS = savedLookup;
+      controller._setCardAuthServiceForTests(service);
+    }
+  });
+
+  it("r3 finding 2: the guard refuses without a lookup when the request deadline is already spent; lookups are bounded on the DB side", async () => {
+    const { createDeadlineAuthGuard, boundedFindUser } = require("../../neoviet360-backend/src/middleware/authGuard");
+    const { authLookupBudgetMs, resolveTiming } = require("../../neoviet360-backend/src/cards/cardAuth.service");
+    const t = resolveTiming({});
+    // Budget: what is left of the deadline after the service's own minimum, capped.
+    assert.equal(authLookupBudgetMs(1_000_000, 1_000_000, {}), 5_000);
+    assert.ok(authLookupBudgetMs(1_000_000, 1_000_000 + t.deadlineMs - 1_000, {}) < 0);
+    let looked = 0;
+    const guard = createDeadlineAuthGuard({
+      budgetMs: (req, now) => authLookupBudgetMs(req.startedAt, now, {}),
+      lookupUser: async () => { looked++; return { id: "u1" }; },
+      logger: { warn: () => {} }
+    });
+    const req = { headers: { authorization: `Bearer ${token("u1")}` }, startedAt: Date.now() - t.deadlineMs };
+    const err = await new Promise((resolve) => guard(req, {}, resolve));
+    assert.equal(err.statusCode, 503);
+    assert.equal(err.details.code, "CARD_AUTH_DEADLINE");
+    assert.equal(looked, 0);
+    const okReq = { headers: { authorization: `Bearer ${token("u1")}` }, startedAt: Date.now() };
+    const none = await new Promise((resolve) => guard(okReq, {}, resolve));
+    assert.equal(none, undefined);
+    assert.equal(okReq.userId, "u1");
+    // boundedFindUser: one interactive transaction with maxWait + timeout inside the
+    // budget and SET LOCAL statement_timeout at the transaction's timeout.
+    const seen = [];
+    const client = {
+      $transaction: async (fn, opts) => {
+        seen.push(opts);
+        return fn({ $executeRawUnsafe: async (sql) => { seen.push(sql); return 0; }, user: { findUnique: async () => ({ id: "u1" }) } });
+      }
+    };
+    assert.deepEqual(await boundedFindUser("u1", 900, client), { id: "u1" });
+    assert.ok(seen[0].maxWait + seen[0].timeout <= 900);
+    assert.equal(seen[1], `SET LOCAL statement_timeout = ${seen[0].timeout}`);
   });
 
   it("refuses demo (mock) tokens", async () => {
