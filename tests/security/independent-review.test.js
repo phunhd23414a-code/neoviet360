@@ -159,6 +159,20 @@ test('legacy transfer requires Idempotency-Key even in demo', async () => {
   assert.equal(status(r), 400);
   assert.match(r.error.message, /Idempotency-Key/);
 });
+test('a real session gets 503, never a simulated 201, when it transfers during an outage', async () => {
+  const { transfer } = require('../../neoviet360-backend/src/controllers/transfer.controller');
+  const req = (isMockToken) => ({
+    isMockToken, method: 'POST', userId: 'u', user: { mock: true },
+    headers: { 'idempotency-key': 'outage-transfer-key-0001' },
+    body: { fromAccountId: 'a', toAccountId: 'b', amount: 1000 }
+  });
+  const real = await invoke(transfer, req(false));
+  assert.equal(status(real), 503);
+  assert.equal(real.body, undefined);
+  const demo = await invoke(transfer, req(true));
+  assert.equal(status(demo), 201);
+  assert.equal(demo.body.mode, 'demo');
+});
 const legacyCases = [
   ['createTopup', { phone: '0900000000', amount: 100 }],
   ['createEwalletTransaction', { toWallet: 'wallet', amount: 100 }],
