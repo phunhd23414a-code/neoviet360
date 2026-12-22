@@ -587,7 +587,8 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
     // with the same key could move), so they are answered before the key is claimed.
     if (!card) throw httpError(404, "Card not found");
     if (card.is_frozen) throw httpError(403, "Card is frozen");
-    if (card.last4 && card.last4 !== panLast4) throw httpError(422, "Card number does not match this card");
+    // A card row without last4 (nullable legacy column) matches no PAN: refuse instead of accepting any card.
+    if (card.last4 !== panLast4) throw httpError(422, "Card number does not match this card");
     // Amounts are VND and the Transaction row is VND: refuse before any network hold.
     if (card.account_currency !== "VND") {
       throw httpError(422, "Card payments are only supported on VND accounts", { code: "ACCOUNT_CURRENCY" });
