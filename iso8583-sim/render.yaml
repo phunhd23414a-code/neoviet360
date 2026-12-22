@@ -1,0 +1,18 @@
+# Render Blueprint for the ISO 8583 simulator (free web service, HTTP only).
+# Render free web services expose a single HTTP port, so the raw TCP listener
+# is disabled; NeoViet talks to the HTTP gateway (/authorize, /reverse).
+services:
+  - type: web
+    name: neoviet360-iso8583-sim
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./iso8583-sim/Dockerfile
+    dockerContext: ./iso8583-sim
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: ISO_TCP_ADDR
+        value: "off"
+      - key: ISSUER_CHAOS_RATE
+        value: "0"

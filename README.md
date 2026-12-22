@@ -243,3 +243,22 @@ using the shared demo merchant. Real merchant ledgers cannot use this endpoint.
 Bank callbacks must contain the merchant's exact receiving `accountNumber`;
 when `bankBin` is supplied, it must also match. Amounts must be integer VND values,
 provided as digit strings or safe JavaScript integers.
+
+## ISO 8583 card-network simulator (`iso8583-sim/`)
+
+A standard-library Go service that simulates a card network and test issuer.
+It encodes and decodes ASCII ISO 8583:1987-style messages: an MTI, binary
+bitmaps, and fields 2–49 plus 70 and 90. It speaks TCP with 2-byte length
+framing. It also has an HTTP gateway (`POST /authorize`, `POST /reverse`,
+`GET /health`) for HTTP-only hosts such as Render. The simulator holds funds on
+approval and releases them on reversal. Authorizations are idempotent by RRN.
+It returns response codes 00/05/14/25/51/54/61/91/94 and masks PANs everywhere.
+The simulator only knows public test cards. If a call times out, NeoViet sends
+a reversal with the same RRN.
+
+```bash
+cd iso8583-sim && go test ./... && go run ./cmd/iso8583-sim
+```
+
+Details, test cards and the call contract are in `iso8583-sim/README.md`.
+Deployment uses `iso8583-sim/Dockerfile` and `iso8583-sim/render.yaml`.
