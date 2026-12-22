@@ -24,9 +24,16 @@ const SENSITIVE_KEY_PARTS = [
   "signature",
   "credential",
   "cardnumber",
-  "accountnumber"
+  "accountnumber",
+  // Personal data (customer identity): phone / phoneNumber / mobilePhone, fullName, address /
+  // homeAddress / ipAddress, dateOfBirth / birthDate.
+  "phone",
+  "fullname",
+  "address",
+  "dateofbirth",
+  "birthdate"
 ];
-const SENSITIVE_KEYS_EXACT = new Set(["pin", "cvv", "cvc", "cvv2", "pan", "jwt", "session", "sessionid", "key", "otp", "otpcode"]);
+const SENSITIVE_KEYS_EXACT = new Set(["pin", "cvv", "cvc", "cvv2", "pan", "jwt", "session", "sessionid", "key", "otp", "otpcode", "dob"]);
 
 function isSensitiveKey(key) {
   const k = String(key).toLowerCase().replace(/[^a-z0-9]/g, "");

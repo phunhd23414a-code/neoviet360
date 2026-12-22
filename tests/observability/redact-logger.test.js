@@ -109,3 +109,29 @@ describe("logger", () => {
     assert.doesNotThrow(() => logger.warn(undefined, 10n));
   });
 });
+
+describe("redaction of personal-data keys", () => {
+  const { isSensitiveKey } = require("../../neoviet360-backend/src/observability/redact");
+
+  it("treats phone, full name, address and date of birth keys as sensitive in any casing", () => {
+    for (const k of ["phone", "phoneNumber", "phone_number", "mobilePhone", "fullName", "full_name", "FULLNAME",
+      "address", "homeAddress", "billing_address", "dob", "DOB", "dateOfBirth", "date_of_birth", "birthDate"]) {
+      assert.equal(isSensitiveKey(k), true, k);
+    }
+    for (const k of ["name", "merchantName", "status", "doBefore", "amount", "rrn"]) {
+      assert.equal(isSensitiveKey(k), false, k);
+    }
+  });
+
+  it("removes those values from log payloads at any depth", () => {
+    const out = redactValue({
+      user: { id: "u1", fullName: "Nguyen Van A", phoneNumber: "0912345678", address: "1 Le Loi, Q1", dob: "1990-01-02" },
+      list: [{ dateOfBirth: "1990-01-02", phone: "+84912345678" }]
+    });
+    assert.equal(out.user.id, "u1");
+    for (const k of ["fullName", "phoneNumber", "address", "dob"]) assert.equal(out.user[k], "[REDACTED]");
+    assert.deepEqual(out.list[0], { dateOfBirth: "[REDACTED]", phone: "[REDACTED]" });
+    const text = JSON.stringify(out);
+    for (const leaked of ["Nguyen Van A", "0912345678", "Le Loi", "1990-01-02"]) assert.ok(!text.includes(leaked), leaked);
+  });
+});
