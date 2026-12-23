@@ -14,6 +14,9 @@ const CONFIG = {
     API_URL: defaultApiBase
   },
   
+  STORAGE_KEYS: {
+    BUDGETS: 'neoviet_budgets'
+  },
   MOCK_DELAY_MS: 0, // Giảm độ trễ mạng để UI phản hồi nhanh và mượt mà hơn
   APP_NAME: "NeoViet 360",
   DEFAULT_CURRENCY: "VND"
