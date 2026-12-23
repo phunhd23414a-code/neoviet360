@@ -6,6 +6,7 @@ body { margin: 0; min-height: 100dvh; background: var(--nv-page); color: var(--n
 ::selection { background: var(--nv-avatar); color: var(--nv-ink); }
 button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 3px solid var(--nv-green); outline-offset: 2px; }
+.nv p { text-wrap: pretty; } /* no single word on the last line */
 #main-content:focus { outline: 0; } /* focused by the router, not a control */
 
 /* ---- Base ---- */
