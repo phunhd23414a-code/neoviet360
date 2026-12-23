@@ -307,8 +307,12 @@ const UI = {
 
   /** Marks one button of a UI.tabs group as chosen. */
   setTab(button) {
-    button.closest('.nv-tabs').querySelectorAll('.nv-tab').forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
-    button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    const row = button.closest('.nv-tabs');
+    row.querySelectorAll('.nv-tab').forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+    // Sideways only: scrollIntoView would also move the page when a tab further down is set while drawing.
+    const [box, tab] = [row.getBoundingClientRect(), button.getBoundingClientRect()];
+    if (tab.left < box.left) row.scrollLeft -= box.left - tab.left;
+    else if (tab.right > box.right) row.scrollLeft += tab.right - box.right;
   },
 
   // ---- States ----
