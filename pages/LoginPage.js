@@ -65,7 +65,7 @@ const LoginPage = {
             <form id="register-form" class="nv-form">
               ${UI.field({ id: 'register-name', label: 'Họ và tên', placeholder: 'Ví dụ: Nguyễn Văn A', required: true, attrs: 'autocomplete="name"' })}
               ${UI.field({ id: 'register-email', label: 'Email', type: 'email', required: true, attrs: 'autocomplete="email"' })}
-              ${UI.field({ id: 'register-password', label: 'Mật khẩu', type: 'password', required: true, help: 'Từ 6 ký tự trở lên', attrs: 'autocomplete="new-password"', suffix: `<button type="button" class="nv-tool" data-show-password="register-password" aria-label="Hiện mật khẩu">${UI.icon('eye')}</button>` })}
+              ${UI.field({ id: 'register-password', label: 'Mật khẩu', type: 'password', required: true, help: 'Từ 8 ký tự trở lên', attrs: 'autocomplete="new-password"', suffix: `<button type="button" class="nv-tool" data-show-password="register-password" aria-label="Hiện mật khẩu">${UI.icon('eye')}</button>` })}
               <div id="register-error" hidden></div>
               ${UI.button('Tạo tài khoản', { kind: 'main', type: 'submit', id: 'btn-submit-register', block: true })}
             </form>
@@ -239,8 +239,8 @@ const LoginPage = {
       const email = document.getElementById('register-email').value.trim();
       const password = document.getElementById('register-password').value;
 
-      if (password.length < 6) {
-        UI.fieldError('register-password', 'Mật khẩu cần tối thiểu 6 ký tự.');
+      if (password.length < 8) {
+        UI.fieldError('register-password', 'Mật khẩu cần tối thiểu 8 ký tự.');
         document.getElementById('register-password').focus();
         return;
       }

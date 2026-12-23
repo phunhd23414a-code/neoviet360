@@ -70,11 +70,11 @@ const SecurityPage = {
       note: 'Đây là mô phỏng. Đừng nhập mật khẩu bạn đang dùng ở nơi khác.',
       fields: [
         { id: 'current-password', label: 'Mật khẩu hiện tại', attrs: 'minlength="6" autocomplete="off"' },
-        { id: 'new-password', label: 'Mật khẩu mới', help: 'Ít nhất 6 ký tự', attrs: 'minlength="6" autocomplete="off"' }
+        { id: 'new-password', label: 'Mật khẩu mới', help: 'Ít nhất 8 ký tự', attrs: 'minlength="8" autocomplete="off"' }
       ],
       action: 'Cập nhật mật khẩu',
       check: (v) => (v['current-password'].length < 6 ? ['current-password', 'Mật khẩu có ít nhất 6 ký tự.']
-        : v['new-password'].length < 6 ? ['new-password', 'Mật khẩu mới cần ít nhất 6 ký tự.'] : null),
+        : v['new-password'].length < 8 ? ['new-password', 'Mật khẩu mới cần ít nhất 8 ký tự.'] : null),
       onDone: () => SecurityPage.done('Đã đổi mật khẩu (mô phỏng)', 'Mật khẩu đăng nhập thật của bạn vẫn như cũ.')
     }));
 

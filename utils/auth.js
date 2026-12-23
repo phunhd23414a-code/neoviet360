@@ -14,8 +14,8 @@ const DEMO_CREDENTIALS = {
     user: {
       id: 'mock-001',
       email: 'admin@neoviet360.vn',
-      name: 'Nguyễn Minh Phú',
-      fullName: 'Nguyễn Minh Phú',
+      name: 'NeoViet Admin',
+      fullName: 'NeoViet Admin',
       phone: '0909123456',
       kycStatus: 'VERIFIED',
       tier: 'VIP',
@@ -28,8 +28,8 @@ const DEMO_CREDENTIALS = {
     user: {
       id: 'mock-002',
       email: 'demo@neoviet360.vn',
-      name: 'Demo User',
-      fullName: 'Demo User',
+      name: 'Nguyễn Hoàng Đức Phú', // as data/user.json
+      fullName: 'Nguyễn Hoàng Đức Phú',
       phone: '0909123457',
       kycStatus: 'VERIFIED',
       tier: 'Thành viên',
