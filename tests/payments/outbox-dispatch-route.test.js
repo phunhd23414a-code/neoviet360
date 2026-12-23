@@ -11,6 +11,10 @@ test('dispatch auth fails closed without a secret and rejects a wrong one', () =
   assert.equal(authorize('', env).status, 401);
   assert.equal(authorize(`Bearer ${'s'.repeat(32)}`, env).ok, true);
   assert.equal(authorize(`Bearer ${'c'.repeat(20)}`, { CRON_SECRET: 'c'.repeat(20) }).ok, true);
+  const both = { ...env, CRON_SECRET: 'c'.repeat(20) }; // Vercel's own cron must work next to pg_cron
+  assert.equal(authorize(`Bearer ${'c'.repeat(20)}`, both).ok, true);
+  assert.equal(authorize(`Bearer ${'s'.repeat(32)}`, both).ok, true);
+  assert.equal(authorize('Bearer short', { ...env, CRON_SECRET: 'short' }).status, 401);
 });
 
 test('only configured integrations get a handler, so unconfigured events wait instead of failing', () => {

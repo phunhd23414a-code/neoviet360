@@ -466,7 +466,7 @@ Set in Vercel (backend) unless noted. None of these values belong in the reposit
 | `AML_API_URL` | AML link | base URL of the AML API; AML topic disabled when this or the key is unset |
 | `AML_API_KEY` | AML link | tenant API key, sent as `X-API-Key` |
 | `OUTBOX_DISPATCH_SECRET` | dispatch route, card recovery route (fallback) | ≥ 16 chars, else 503 |
-| `CRON_SECRET` | dispatch route | used when `OUTBOX_DISPATCH_SECRET` is unset (Vercel cron convention) |
+| `CRON_SECRET` | dispatch route | accepted next to `OUTBOX_DISPATCH_SECRET`: Vercel sends it with its own cron calls |
 | `CARD_RECOVERY_SECRET` | `/api/internal/cards/recover` | optional; falls back to `OUTBOX_DISPATCH_SECRET`; ≥ 16 chars |
 | `PAYMENTS_ENCRYPTION_KEY` | webhook signing secrets (and SePay secrets) | ≥ 32 chars; webhook topic disabled without it |
 | `ISO8583_SIM_URL` | card payments, recovery | simulator base URL; feature off when unset; must be https in production |

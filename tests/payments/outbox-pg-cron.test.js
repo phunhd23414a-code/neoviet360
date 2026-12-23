@@ -36,6 +36,9 @@ before(async () => {
       $$ INSERT INTO net.calls (url, headers, ms) VALUES ($1, $4, $5) RETURNING id $$;`);
   await pg.exec(sqlOf(NAME));
   await pg.exec(sqlOf(NAME));
+  await pg.exec(`CREATE TABLE cron.job_run_details (end_time timestamptz)`);
+  await pg.exec(sqlOf('20261223123000_cron_housekeeping'));
+  await pg.exec(sqlOf('20261223123000_cron_housekeeping'));
 });
 after(async () => { if (pg) await pg.close(); });
 beforeEach(async () => {
@@ -44,7 +47,7 @@ beforeEach(async () => {
 });
 
 test('schedules one job per minute, also when applied twice', async () => {
-  const { rows } = await pg.query('SELECT * FROM cron.job');
+  const { rows } = await pg.query("SELECT * FROM cron.job WHERE jobname = 'outbox-dispatch'");
   assert.deepEqual(rows, [{ jobname: 'outbox-dispatch', schedule: '* * * * *', command: 'SELECT ops.dispatch_outbox_if_due()' }]);
 });
 
@@ -81,4 +84,13 @@ test('waits for backoff and live leases, retries expired leases, ignores finishe
 test('fails loudly when the Vault secret is missing', async () => {
   await pg.exec('DELETE FROM vault.decrypted_secrets');
   await assert.rejects(() => fire(TENTH), /outbox_dispatch_secret is missing/);
+});
+test('daily jobs trim the run log and finished attempt counters, and nothing newer', async () => {
+  await pg.exec(`INSERT INTO cron.job_run_details VALUES (now()), (now() - interval '4 days');
+    INSERT INTO auth_rate_limits VALUES ('open', 3, now() + interval '5 minutes'), ('over', 3, now() - interval '1 minute')`);
+  const { rows } = await pg.query("SELECT command FROM cron.job WHERE jobname LIKE 'trim-%' ORDER BY jobname");
+  assert.equal(rows.length, 2);
+  for (const { command } of rows) await pg.exec(command);
+  assert.equal((await pg.query('SELECT 1 FROM cron.job_run_details')).rows.length, 1);
+  assert.deepEqual((await pg.query('SELECT key FROM auth_rate_limits')).rows, [{ key: 'open' }]);
 });
