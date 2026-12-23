@@ -29,8 +29,10 @@ const ASSETS = [
   './data/bills.json',
   './data/budgets.json',
   './data/crypto.json',
+  './data/customer-bills.json',
   './data/fx-rates.json',
   './data/products.json',
+  './data/rewards.json',
   './data/savings-goals.json',
   './data/transactions.json',
   './data/user.json',
@@ -87,6 +89,7 @@ const ASSETS = [
   './utils/money-input.js',
   './utils/monthly.js',
   './utils/router.js',
+  './utils/start.js',
   './utils/state.js',
   './utils/toast.js'
 ];

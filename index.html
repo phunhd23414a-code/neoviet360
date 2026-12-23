@@ -112,22 +112,7 @@
 <script src="./pages/RewardsPage.js"></script>
 <script src="./pages/CarbonPage.js"></script>
 
-    <script>
-      document.addEventListener('DOMContentLoaded', () => {
-        // Khởi tạo luồng kiểm tra session và chuyển hướng trang
-        router.init();
-
-        // Register Service Worker for PWA
-        if ('serviceWorker' in navigator) {
-          window.addEventListener('load', () => {
-            navigator.serviceWorker.register('./sw.js').then(reg => {
-              console.log('SW registered:', reg);
-            }).catch(err => {
-              console.log('SW registration failed:', err);
-            });
-          });
-        }
-      });
-    </script>
+    <!-- A file, not an inline script: the content security policy allows only our own files. -->
+    <script src="utils/start.js"></script>
 </body>
 </html>
