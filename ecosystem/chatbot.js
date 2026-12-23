@@ -178,7 +178,9 @@ const ChatbotPage = {
     ChatbotPage.append();
     ChatbotPage.showBusy();
 
-    const answer = await ChatbotPage.fetchAnswer(text, run.abort.signal);
+    // What was said before, so that "còn tháng trước?" is understood. Answers written in advance are not the assistant's.
+    const before = history.slice(-9, -1).filter((m) => !m.retry && !m.note).map((m) => ({ role: m.role, text: m.parts?.[0]?.text || '' }));
+    const answer = await ChatbotPage.fetchAnswer(text, run.abort.signal, before);
 
     // Stopped, or signed out meanwhile (sign-out starts a new history): the answer belongs to nobody.
     const mine = ChatbotPage._run === run;
@@ -192,12 +194,12 @@ const ChatbotPage = {
   },
 
   /** The server answers; without it, an answer written in advance that says so. Never throws. */
-  fetchAnswer: async (text, signal) => {
+  fetchAnswer: async (text, signal, before = []) => {
     const reply = (value, extra = {}) => ({ role: 'model', parts: [{ text: value }], ...extra });
     try {
-      const result = await api.external.chat(text, { signal });
+      const result = await api.external.chat(text, { signal, history: before });
       if (result?.reply) {
-        return reply(result.reply, result.source === 'smart_assistant' ? { note: 'Câu trả lời theo mẫu có sẵn, không phải do AI viết.' } : {});
+        return reply(result.reply, result.source === 'smart_assistant' ? { note: 'AI đang quá tải nên câu này được tính từ số liệu của bạn, không phải do AI viết.', retry: text } : {});
       }
     } catch (error) {
       if (signal?.aborted) return null;

@@ -3,15 +3,17 @@
  * Reads GEMINI_API_KEY from environment variables only (never logs or exposes secrets).
  */
 
+// Tried in this order. Free quotas and overloads differ per model, so more models means fewer missing answers.
 export const DEFAULT_GEMINI_MODELS = [
   "gemini-flash-lite-latest",
+  "gemini-3.5-flash-lite",
   "gemini-flash-latest",
-  "gemini-3.5-flash",
+  "gemini-3.6-flash",
 ] as const;
 
 export const AI_BUDGETS = {
   nl2sqlTotalMs: 25_000,
-  perCallTimeoutMs: 12_000,
+  perCallTimeoutMs: 9_000,
   sqlStatementTimeoutMs: 3_000,
   maxSqlRows: 200,
   maxRepairAttempts: 1,

@@ -99,4 +99,4 @@ async function getUserSpending({ userId, demo, startDate, endDate }) {
   };
 }
 
-module.exports = { getUserSpending, recentMonths, vnDate };
+module.exports = { getUserSpending, recentMonths, vnDate, CATEGORY_LABELS_VI };

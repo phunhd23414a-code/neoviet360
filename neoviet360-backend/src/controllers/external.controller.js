@@ -1,4 +1,3 @@
-const axios = require("axios");
 const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
@@ -13,7 +12,8 @@ const {
   getDemoBills,
   getDemoCarbonTracks
 } = require("../utils/dbHealth");
-const { getUserSpending, recentMonths } = require("../utils/userSpending");
+const { getUserSpending, recentMonths, CATEGORY_LABELS_VI } = require("../utils/userSpending");
+const { generateText } = require("../utils/geminiText");
 const { buildRuleBasedReply } = require("../utils/chatReply");
 
 /** Compiled AI modules (npm run build:ai); null when missing, and then no message is sent to the model. */
@@ -34,14 +34,7 @@ function loadAi() {
   return cachedAi;
 }
 
-function resolveDefaultGeminiModel() {
-  const models = loadAi()?.config.DEFAULT_GEMINI_MODELS;
-  return Array.isArray(models) && models.length > 0 ? models[0] : "gemini-flash-lite-latest";
-}
-
-function getGeminiChatModel() {
-  return String(process.env.GEMINI_MODEL || "").trim() || resolveDefaultGeminiModel();
-}
+const categoryName = (code) => CATEGORY_LABELS_VI[code] || code;
 
 /** Balances per currency. Amounts in different currencies are never added together. */
 const sumByCurrency = (accounts) => {
@@ -63,6 +56,21 @@ const describeForeign = (totals) =>
 
 const MAX_CHAT_CHARS = 1000;
 const CHAT_MONTHS_BACK = 11;
+const MAX_HISTORY_TURNS = 8;
+
+/** The turns before this question, as sent by the page: cleaned, shortened, starting with the user and alternating. */
+function previousTurns(history, ai) {
+  const turns = [];
+  for (const turn of (Array.isArray(history) ? history : []).slice(-MAX_HISTORY_TURNS)) {
+    const role = turn?.role === "user" ? "user" : turn?.role === "model" ? "model" : null;
+    const text = typeof turn?.text === "string" ? turn.text.trim().slice(0, MAX_CHAT_CHARS) : "";
+    if (!role || !text || role === (turns.at(-1)?.role ?? "model")) continue;
+    if (!ai.inspectPrompt(text).safe) continue;
+    turns.push({ role, parts: [{ text: ai.redactText(text).redacted }] });
+  }
+  if (turns.at(-1)?.role === "user") turns.pop(); // it never got an answer
+  return turns;
+}
 
 // AI Chat with Gemini, or a reply computed from the user's figures when the model is not available
 const chat = asyncHandler(async (req, res) => {
@@ -116,41 +124,41 @@ const chat = asyncHandler(async (req, res) => {
 
   let reply = null;
   let source = "smart_assistant";
+  let model;
 
   if (ai && process.env.GEMINI_API_KEY) {
     const spendingLines = spending
       ? spending.by_month_and_category
-          .map((r) => `${r.month} ${r.kind} ${r.category} (${r.label_vi}): ${r.amount.toLocaleString("vi-VN")} ${r.currency}, ${r.transactions} transactions`)
+          .map((r) => `${r.month} ${r.kind} ${r.label_vi}: ${r.amount.toLocaleString("vi-VN")} ${r.currency}, ${r.transactions} transactions`)
           .join("\n") || "no transactions"
       : "could not be read";
     // No name, email or account number: the model does not need to know who is asking.
     const context = `Today: ${recentMonths().endDate} (Vietnam)
 Accounts: ${accounts.length} accounts, Total VND Balance: ${totalBalance.toLocaleString("vi-VN")} VND
 Foreign currency balances (not included in the VND total, do not add them): ${foreign || "none"}
-Budgets: ${budgets.map((b) => `${b.category} ${Number(b.limitAmount).toLocaleString("vi-VN")} VND`).join(", ") || "none"}; Total: ${totalBudget.toLocaleString("vi-VN")} VND
+Budgets: ${budgets.map((b) => `${categoryName(b.category)} ${Number(b.limitAmount).toLocaleString("vi-VN")} VND`).join(", ") || "none"}; Total: ${totalBudget.toLocaleString("vi-VN")} VND
 Savings Goals: ${savingsGoals.length} goals, Total Saved: ${totalSavings.toLocaleString("vi-VN")} VND
 Unpaid bills: ${bills.map((b) => `${b.name} ${Number(b.amount).toLocaleString("vi-VN")} VND`).join(", ") || "none"}
 Completed transactions of the last 12 months, by month and category (transfers between accounts are left out):
 ${spendingLines}`;
 
-    const systemPrompt = `You are the NeoViet 360 personal finance assistant.${useDemo ? " The figures below are sample data of a demo account: say so when you quote them." : ""} User context:
+    const systemPrompt = (model) => `You are NeoViet AI, the personal finance assistant inside the NeoViet 360 app. You run on Google's Gemini (API model "${model}"); say so when asked which model or AI you are.${useDemo ? " The figures below are sample data of a demo account: say so when you quote them." : ""} User context:
 ${ai.redactText(context).redacted}
 
-Every figure you state about the user must come from this context. If it is not there, say you do not have it. Never add different currencies together. You cannot carry out transactions. Answer in ${lang === "en" ? "English" : "Vietnamese"}, short and concrete.`;
+Every figure you state about the user must come from this context. If it is not there, say you do not have it. Never add different currencies together. You cannot carry out transactions. Greetings, questions about you and general finance questions need no figures: just answer them. Answer in ${lang === "en" ? "English" : "Vietnamese"}, short and concrete, naming categories by their ${lang === "en" ? "English" : "Vietnamese"} name.`;
 
-    try {
-      const model = getGeminiChatModel();
-      const { data } = await axios.post(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-        {
-          contents: [{ parts: [{ text: `${systemPrompt}\n\nUser: ${ai.redactText(message).redacted}` }] }]
-        },
-        { headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY }, timeout: 8000 }
-      );
-      reply = data.candidates?.[0]?.content?.parts?.[0]?.text || null;
-      if (reply) source = "gemini";
-    } catch (geminiError) {
-      console.warn("[AI Chat] Gemini request failed, using the computed reply:", geminiError.message);
+    const turns = [...previousTurns(req.body.history, ai), { role: "user", parts: [{ text: ai.redactText(message).redacted }] }];
+    const answer = await generateText({
+      models: ai.config.getGeminiModelChain(),
+      apiKey: process.env.GEMINI_API_KEY,
+      buildBody: (name) => ({ systemInstruction: { parts: [{ text: systemPrompt(name) }] }, contents: turns })
+    });
+    if (answer.text) {
+      reply = answer.text;
+      model = answer.model;
+      source = "gemini";
+    } else {
+      console.warn("[AI Chat] No Gemini model answered, using the computed reply:", answer.errors.join("; ") || "out of time");
     }
   }
 
@@ -174,6 +182,7 @@ Every figure you state about the user must come from this context. If it is not 
   res.json({
     reply,
     source,
+    model,
     mode,
     context: { totalBalance, totalBudget, totalSavings }
   });
@@ -213,6 +222,5 @@ module.exports = {
   getCryptoPrices,
   chat,
   getCarbonTracks,
-  addCarbonTrack,
-  getGeminiChatModel
+  addCarbonTrack
 };
