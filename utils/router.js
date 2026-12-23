@@ -37,6 +37,8 @@ const router = {
     }
   },
 
+  _title: document.title,
+
   /** Lấy trang trước đó trong lịch sử */
   getPreviousPage() {
     return this._history[this._history.length - 1] || 'dashboard';
@@ -65,6 +67,7 @@ const router = {
         router._pushHistory(state.currentPage);
       }
     }
+    const moved = Boolean(state.currentPage);
     state.currentPage = page;
 
     // Cập nhật URL hash cho mọi trang — tạo "địa chỉ" riêng cho từng trang
@@ -89,6 +92,7 @@ const router = {
       if (window.location.hash !== '#/login') {
         window.location.hash = '#/login';
       }
+      document.title = router._title;
 
       appContainer.classList.add('hidden');
       authContainer.classList.remove('hidden');
@@ -172,6 +176,10 @@ const router = {
         mainContent.innerHTML = UI.page(UI.empty('Không tìm thấy trang này', { icon: 'search', action: UI.button('Về trang chủ', { kind: 'main', go: 'dashboard' }) }));
       }
 
+      const heading = mainContent.querySelector('h1')?.textContent.trim();
+      document.title = page === 'dashboard' || !heading ? router._title : `${heading} - NeoViet 360`;
+      // The clicked link is gone after the redraw: keyboard and screen reader users go on from the new page.
+      if (moved) mainContent.focus({ preventScroll: true });
     }
   },
 
