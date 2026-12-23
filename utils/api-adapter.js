@@ -2,6 +2,7 @@
 // Thay thế tất cả fetch('./data') bằng gọi API thực
 
 const DEFAULT_TIMEOUT_MS = 8000;
+const CARD_TIMEOUT_MS = 25000; // the simulated card network may have to wake up first
 
 function getStorage(type) {
   if (typeof window === 'undefined') return null;
@@ -467,17 +468,17 @@ class APIAdapter {
 
   // Cards APIs
   cards = {
-    list: () => this.request('GET', '/api/cards'),
+    list: () => this.request('GET', '/api/cards', null, { timeoutMs: CARD_TIMEOUT_MS }),
 
-    get: (id) => this.request('GET', `/api/cards/${id}`),
+    get: (id) => this.request('GET', `/api/cards/${id}`, null, { timeoutMs: CARD_TIMEOUT_MS }),
 
-    create: (data) => this.request('POST', '/api/cards', data),
+    create: (data) => this.request('POST', '/api/cards', data, { timeoutMs: CARD_TIMEOUT_MS }),
 
-    update: (id, data) => this.request('PUT', `/api/cards/${id}`, data),
+    update: (id, data) => this.request('PUT', `/api/cards/${id}`, data, { timeoutMs: CARD_TIMEOUT_MS }),
 
-    freeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`),
+    freeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`, null, { timeoutMs: CARD_TIMEOUT_MS }),
 
-    unfreeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`),
+    unfreeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`, null, { timeoutMs: CARD_TIMEOUT_MS }),
   };
 
   // Bills APIs
