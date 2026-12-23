@@ -1,5 +1,5 @@
 /** Replies of /api/chat that need no model: computed from the user's own figures, in the language of the question. */
-const { vnDate } = require("./userSpending");
+const { vnDate, CATEGORY_LABELS_VI } = require("./userSpending");
 
 const INTENTS = [
   ["bills", /hóa đơn|hoá đơn|tiền điện|tiền nước|điện nước|tiền mạng|internet|\bbills?\b|electricity|utilit/],
@@ -99,7 +99,7 @@ function buildRuleBasedReply(message, { lang, totalBalance, foreign, totalBudget
       const category = (Object.entries(CATEGORY_WORDS).find(([, re]) => re.test(text)) || [])[0];
       const total = spent(category);
       if (total === null) return noSpending;
-      const of = category ? say(` cho nhóm ${category}`, ` on ${category}`) : "";
+      const of = category ? say(` cho nhóm ${CATEGORY_LABELS_VI[category]}`, ` on ${category.toLowerCase()}`) : "";
       return say(
         `${monthLabel} bạn đã chi ${total}${of} (chỉ tính giao dịch hoàn tất, không tính chuyển khoản).`,
         `${monthLabel} you spent ${total}${of} (completed transactions only, transfers not counted).`) + sample;

@@ -63,7 +63,7 @@ it("gives the model the same separated figures", async () => {
   process.env.GEMINI_API_KEY = "test-key";
   let prompt = "";
   axios.post = async (url, payload) => {
-    prompt = payload.contents[0].parts[0].text;
+    prompt = payload.systemInstruction.parts[0].text;
     return { data: { candidates: [{ content: { parts: [{ text: "ok" }] } }] } };
   };
   assert.equal((await ask("số dư")).source, "gemini");

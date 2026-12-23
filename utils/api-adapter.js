@@ -549,7 +549,7 @@ class APIAdapter {
     getCryptoPrices: () => this.request('GET', '/api/crypto'),
 
     // Longer than the default: the server itself waits up to 8 s for the model, plus its database reads.
-    chat: (message, opts = {}) => this.request('POST', '/api/chat', { message }, { timeoutMs: 20000, ...opts }),
+    chat: (message, { history = [], ...opts } = {}) => this.request('POST', '/api/chat', { message, history }, { timeoutMs: 27000, ...opts }),
 
     getCarbonTracks: () => this.request('GET', '/api/carbon'),
 
