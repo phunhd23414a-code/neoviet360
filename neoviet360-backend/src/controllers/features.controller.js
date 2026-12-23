@@ -2,7 +2,7 @@ const prisma = require("../config/prisma");
 const { tokenizeCard, maskCard } = require("../utils/cardMetadata");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
-const { DAY, withSpending } = require("../utils/budgetSpending");
+const { DAY, startOfVnDay, withSpending } = require("../utils/budgetSpending");
 const { monthlyLoanPayment } = require("../utils/loan");
 const {
   shouldUseDemoFallback,
@@ -310,12 +310,26 @@ const toggleCardFreeze = asyncHandler(async (req, res) => {
 });
 
 // Bills
+const nextDue = (bill, now = new Date()) => {
+  if (!bill.isRecurring || bill.status !== "PENDING") return bill;
+  const first = new Date(bill.dueDate);
+  const due = new Date(first);
+  // Counted from the first date, and never past the end of a short month.
+  for (let months = 1; startOfVnDay(due).getTime() + DAY <= now.getTime(); months += 1) {
+    const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + months + 1, 0)).getUTCDate();
+    due.setTime(first.getTime());
+    due.setUTCMonth(first.getUTCMonth() + months, Math.min(first.getUTCDate(), lastDay));
+  }
+  return { ...bill, dueDate: due };
+};
 const getBills = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
     return res.json(getDemoBills(req.userId));
   }
-  res.json(await prisma.bill.findMany({ where: { userId: req.userId } }));
+  const bills = await prisma.bill.findMany({ where: { userId: req.userId } });
+  // Nobody pays the monthly sample bills of the shared account, so they show their next due date, not months of arrears.
+  res.json(isSharedAccount(req.user) ? bills.map((bill) => nextDue(bill)) : bills);
 });
 
 const createBill = asyncHandler(async (req, res) => {
