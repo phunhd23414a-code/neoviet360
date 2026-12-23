@@ -1,0 +1,85 @@
+/* Every design value of the app. Pages and components use these names, never a hex. Described in DESIGN.md. */
+
+@font-face {
+  font-family: 'Reddit Sans'; font-weight: 400 800; font-display: swap;
+  src: url(../public/fonts/reddit-sans-vietnamese.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+@font-face {
+  font-family: 'Reddit Sans'; font-weight: 400 800; font-display: swap;
+  src: url(../public/fonts/reddit-sans-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AA, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Reddit Sans'; font-weight: 400 800; font-display: swap;
+  src: url(../public/fonts/reddit-sans-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  /* Surfaces and text */
+  --nv-page: #ffffff;
+  --nv-band: #ebfbf1;         /* pale mint, only behind the one figure a page is about */
+  --nv-ink: #05080c;
+  --nv-ink-2: #4a4e51;        /* secondary text, field borders */
+  --nv-line: #e3e6e8;         /* hairlines */
+  --nv-line-green: #dcede3;   /* outline of buttons */
+  --nv-hover: #f3faf6;
+  --nv-tag: #d8e9e0;          /* "Mô phỏng" and neutral labels */
+  --nv-ring: #e7fbec;         /* icon circles, "ok" labels */
+  --nv-avatar: #cbf6d5;
+
+  /* The one brand colour */
+  --nv-green: #05653f;        /* main button, focus ring */
+  --nv-green-hover: #04532f;
+  --nv-green-ink: #00441e;    /* green text and icons, money in */
+  --nv-green-line: #0a4420;   /* underline of the current page */
+  --nv-dot: #0c693e;
+
+  /* Status only, never decoration */
+  --nv-warn: #8a4b00;
+  --nv-warn-bg: #fff2df;
+  --nv-bad: #b3261e;
+  --nv-bad-hover: #8f1d17;
+  --nv-bad-bg: #fdeceb;
+
+  /* Charts, in this order. The palette passes the colour-blind check on white. */
+  --nv-chart-1: #0b7a4d;
+  --nv-chart-2: #c77700;
+  --nv-chart-3: #2f6fb3;
+  --nv-chart-4: #a8456b;
+  --nv-chart-5: #7a8b1f;
+  --nv-chart-6: #6f5aa8;
+  --nv-chart-rest: #8b9296;   /* "Khác", comparison period */
+
+  --nv-veil: rgb(5 20 12 / .38);
+  --nv-shadow: 0 12px 32px rgb(5 40 22 / .14); /* only for what floats: panels, dialogs, toasts */
+
+  /* Shape */
+  --nv-r-tag: 6px;
+  --nv-r: 10px;               /* buttons, fields, rows under the pointer */
+  --nv-r-box: 14px;           /* panels, notices, the few framed areas */
+  --nv-r-sheet: 18px;
+
+  /* Type. Pages use these steps; the home page has its own larger scale in shell.css. */
+  --nv-font: 'Reddit Sans', system-ui, 'Segoe UI', sans-serif;
+  --nv-t-small: 14px;
+  --nv-t-body: 16px;
+  --nv-t-row: 16.6px;
+  --nv-t-section: 20px;
+  --nv-t-title: 26px;
+  --nv-t-figure: 34px;
+
+  /* Space */
+  --nv-gutter: 17px;          /* page edge */
+  --nv-gap: 32px;             /* between sections */
+
+  --nv-ease: cubic-bezier(.2, .7, .3, 1);
+}
+
+@media (min-width: 600px) {
+  :root { --nv-gutter: 32px; --nv-t-title: 30px; --nv-t-section: 22px; --nv-t-figure: 44px; }
+}
+@media (min-width: 1000px) {
+  :root { --nv-t-small: 15px; --nv-t-body: 17px; --nv-t-row: 18px; --nv-t-section: 25px; --nv-t-title: 36px; --nv-t-figure: 56px; --nv-gutter: 44px; --nv-gap: 44px; }
+}

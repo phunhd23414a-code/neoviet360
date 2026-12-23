@@ -3,7 +3,7 @@ const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const { getJwtSecret, JWT_ALGORITHM } = require("../config/jwt");
-const { DEMO_USER, checkDbAvailability } = require("../utils/dbHealth");
+const { DEMO_USER, DEFAULT_DB_HEALTH_TIMEOUT_MS, cachedDbStatus, noteDbStatus } = require("../utils/dbHealth");
 
 const buildMockUserFromPayload = (payload = {}) => ({
   id: payload.sub || DEMO_USER.id,
@@ -14,7 +14,7 @@ const buildMockUserFromPayload = (payload = {}) => ({
   provider: "LOCAL",
   phone: DEMO_USER.phone,
   kycStatus: "VERIFIED",
-  tier: payload.email === "demo@neoviet360.vn" ? "Thành viên" : "VIP",
+  tier: DEMO_USER.tier,
   mock: true,
   createdAt: DEMO_USER.createdAt
 });
@@ -45,16 +45,17 @@ const authGuard = asyncHandler(async (req, res, next) => {
     return next();
   }
 
-  const dbStatus = await checkDbAvailability();
-  if (!dbStatus.available) {
+  if (cachedDbStatus()?.available === false) {
     const mockUser = buildMockUserFromPayload(payload);
     req.user = mockUser;
     req.userId = mockUser.id;
     return next();
   }
 
+  // The user lookup is also the health check: no separate round trip, here or in the handlers.
   try {
-    const user = await prisma.user.findUnique({ where: { id: payload.sub } });
+    const user = await raceTimeout(prisma.user.findUnique({ where: { id: payload.sub } }), DEFAULT_DB_HEALTH_TIMEOUT_MS);
+    noteDbStatus(true);
     if (!user) throw httpError(401, "User no longer exists");
 
     req.user = user;
@@ -62,6 +63,7 @@ const authGuard = asyncHandler(async (req, res, next) => {
     return next();
   } catch (error) {
     if (error.statusCode === 401) throw error;
+    noteDbStatus(false, error?.code || error?.name);
     const mockUser = buildMockUserFromPayload(payload);
     req.user = mockUser;
     req.userId = mockUser.id;

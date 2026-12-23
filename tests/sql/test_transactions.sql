@@ -10,6 +10,15 @@ FROM analytics.fact_transaction
 WHERE amount IS NULL OR amount <= 0
 HAVING COUNT(*) > 0;
 
+-- Test 1b: "amount" is in "currency" and "amount_vnd" is its VND value (a USD amount is far below its VND value)
+SELECT 'FAIL: amount_vnd_inconsistent' AS test_name, COUNT(*) AS violation_count
+FROM analytics.fact_transaction
+WHERE amount_vnd IS NULL
+   OR amount_vnd <= 0
+   OR (currency = 'VND' AND amount_vnd <> amount)
+   OR (currency <> 'VND' AND amount_vnd <= amount * 10)
+HAVING COUNT(*) > 0;
+
 -- Test 2: No duplicate transaction_id primary business keys
 SELECT 'FAIL: duplicate_transaction_id' AS test_name, COUNT(*) AS violation_count
 FROM (

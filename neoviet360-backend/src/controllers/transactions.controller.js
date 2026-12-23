@@ -1,10 +1,13 @@
 const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
-const { shouldUseDemoFallback, getDemoTransactions } = require("../utils/dbHealth");
+const { validateBody, listTransactionsSchema } = require("../validation/schemas");
+const { shouldUseDemoFallback, getDemoTransactions, findDemo } = require("../utils/dbHealth");
 
 const getTransactions = asyncHandler(async (req, res) => {
-  const { accountId, startDate, endDate, category, limit = 50, offset = 0 } = req.query;
+  // An empty filter ("?category=") means no filter.
+  const query = Object.fromEntries(Object.entries(req.query).filter(([, value]) => value !== ""));
+  const { accountId, startDate, endDate, category, limit, offset } = validateBody(listTransactionsSchema, query);
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
@@ -16,16 +19,12 @@ const getTransactions = asyncHandler(async (req, res) => {
       txs = txs.filter((t) => t.category === category);
     }
     if (startDate) {
-      const start = new Date(startDate).getTime();
-      txs = txs.filter((t) => new Date(t.createdAt).getTime() >= start);
+      txs = txs.filter((t) => new Date(t.createdAt) >= startDate);
     }
     if (endDate) {
-      const end = new Date(endDate).getTime();
-      txs = txs.filter((t) => new Date(t.createdAt).getTime() <= end);
+      txs = txs.filter((t) => new Date(t.createdAt) <= endDate);
     }
-    const skip = parseInt(offset, 10) || 0;
-    const take = parseInt(limit, 10) || 50;
-    return res.json(txs.slice(skip, skip + take));
+    return res.json(txs.slice(offset, offset + limit));
   }
 
   const where = { userId: req.userId };
@@ -35,16 +34,16 @@ const getTransactions = asyncHandler(async (req, res) => {
   ];
   if (startDate || endDate) {
     where.createdAt = {};
-    if (startDate) where.createdAt.gte = new Date(startDate);
-    if (endDate) where.createdAt.lte = new Date(endDate);
+    if (startDate) where.createdAt.gte = startDate;
+    if (endDate) where.createdAt.lte = endDate;
   }
   if (category) where.category = category;
 
   const transactions = await prisma.transaction.findMany({
     where,
     orderBy: { createdAt: "desc" },
-    take: parseInt(limit, 10),
-    skip: parseInt(offset, 10)
+    take: limit,
+    skip: offset
   });
   res.json(transactions);
 });
@@ -52,8 +51,7 @@ const getTransactions = asyncHandler(async (req, res) => {
 const getTransaction = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
-    const txs = getDemoTransactions(req.userId);
-    const found = txs.find((t) => t.id === req.params.id) || txs[0];
+    const found = findDemo(getDemoTransactions(req.userId), req.params.id, "Transaction not found");
     return res.json({ ...found, mode: "demo" });
   }
 

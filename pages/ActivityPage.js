@@ -1,225 +1,223 @@
 // neoviet360/pages/ActivityPage.js
+// Lịch sử: find one transaction fast. Search, month, category and kind work together; the result is grouped by day (Vietnam time).
 const ActivityPage = {
-  render: async (container) => {
-    container.innerHTML = `
-      <div class="max-w-6xl mx-auto w-full animate__animated animate__fadeIn space-y-6">
-        <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/5 pb-6">
-          <div class="animate-pulse">
-            <div class="w-48 h-8 bg-white/5 rounded-lg mb-2"></div>
-            <div class="w-64 h-4 bg-white/5 rounded-md"></div>
-          </div>
-          <div class="w-64 h-10 bg-white/5 rounded-xl animate-pulse"></div>
-        </div>
-        <div class="layer-primary rounded-3xl p-4 sm:p-6">
-          ${SkeletonLoader.transactionRow(8)}
-        </div>
-      </div>
-    `;
-    
-    // Dùng trực tiếp data từ state, không fetch lại và bỏ mockDelay
-    const transactions = state.transactions || [];
+  PAGE_SIZE: 60,
+  LARGE: 500000,
+  KINDS: [
+    ['all', 'Tất cả'],
+    ['income', 'Thu nhập'],
+    ['expense', 'Chi tiêu'],
+    ['transfer', 'Chuyển khoản'],
+    ['investment', 'Đầu tư']
+  ],
 
-    const renderLogs = (filterType = 'all') => {
-      const filtered = transactions.filter(tx => {
-        if (filterType === 'all') return true;
-        if (filterType === 'income') return tx.type === 'credit';
-        if (filterType === 'expense') return tx.type === 'debit' && tx.category !== 'transfer' && tx.category !== 'investment';
-        return tx.category === filterType;
-      });
+  _filter: null,
+  _preset: null,
+  _shown: 60,
 
-      return filtered.map(tx => {
-        let bgGlow, textColor, iconName, sign;
-        if (tx.type === 'credit') {
-          bgGlow = 'bg-status-success/10 border-status-success/20 text-status-success'; textColor = 'text-status-success'; iconName = 'arrow-down-left'; sign = '+';
-        } else if (tx.category === 'transfer') {
-          bgGlow = 'bg-status-highlight/10 border-status-highlight/20 text-status-highlight'; textColor = 'text-white'; iconName = 'send'; sign = '-';
-        } else if (tx.category === 'investment' || tx.category === 'crypto') {
-          bgGlow = 'bg-status-premium/10 border-status-premium/20 text-status-premium'; textColor = 'text-white'; iconName = 'trending-up'; sign = '-';
-        } else {
-          bgGlow = 'bg-status-alert/10 border-status-alert/20 text-status-alert'; textColor = 'text-white'; iconName = 'shopping-bag'; sign = '-';
-        }
+  /** Opens the page already filtered, for example from Phân tích: { month: '2026-06', category: 'Ăn uống' }. */
+  show(preset) {
+    this._preset = preset;
+    router.navigate('activity');
+  },
 
-        // AI Coaching for specific transactions
-        let coachingHtml = '';
-        if (tx.type === 'debit' && tx.amount > 500000) {
-          coachingHtml = `
-            <div class="mt-2 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-status-highlight/5 border border-status-highlight/10 cursor-pointer hover:bg-status-highlight/10 transition-colors" onclick="event.stopPropagation(); AICoachModal.open()">
-              <i data-lucide="sparkles" class="w-3 h-3 text-status-highlight"></i>
-              <span class="text-[11px] text-status-highlight font-medium">AI: Giao dịch lớn, xem phân tích ngân sách</span>
-            </div>
-          `;
-        }
+  render(container) {
+    this._filter = { kind: 'all', query: '', month: '', category: '', ...this._preset };
+    this._preset = null;
+    this._shown = this.PAGE_SIZE;
 
-        const encodedTx = encodeURIComponent(JSON.stringify(tx));
-        return `
-          <div onclick="TransactionDetailModal.open(JSON.parse(decodeURIComponent('${encodedTx}')))" class="flex flex-col p-4 hover:bg-white/5 rounded-2xl transition-all duration-200 cursor-pointer border border-transparent hover:border-white/5 group" role="button" tabindex="0" aria-label="Giao dịch ${tx.merchant}, số tiền ${sign}${formatUtils.currency(tx.amount, tx.currency)}">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-4">
-                <div class="w-10 h-10 rounded-xl ${bgGlow} border flex items-center justify-center shrink-0" aria-hidden="true">
-                  <i data-lucide="${iconName}" class="w-4 h-4"></i>
-                </div>
-                <div>
-                  <div class="font-semibold text-white text-[15px]">${tx.merchant}</div>
-                  <div class="text-[13px] text-ai-muted font-medium mt-0.5">${formatUtils.relativeTime(tx.timestamp)}</div>
-                </div>
-              </div>
-              <div class="text-right">
-                <div class="font-bold text-[15px] ${textColor} tracking-wide">${sign}${formatUtils.currency(tx.amount, tx.currency)}</div>
-                <div class="text-[12px] text-ai-muted font-medium mt-0.5 capitalize">${tx.category}</div>
-              </div>
-            </div>
-            ${coachingHtml}
-          </div>
-        `;
-      }).join('');
+    const all = state.transactions || [];
+    const head = UI.pageHead({
+      title: 'Lịch sử giao dịch',
+      actions: all.length ? `
+        ${UI.button('Xu hướng', { icon: 'trending-up', id: 'btn-view-trends', attrs: 'aria-label="Xem xu hướng chi tiêu"' })}
+        ${UI.button('Xuất CSV', { icon: 'download', id: 'btn-export-statement', attrs: 'aria-label="Xuất CSV: tải toàn bộ lịch sử giao dịch"' })}` : ''
+    });
+
+    if (!all.length) {
+      container.innerHTML = UI.page(`${head}${state.loadError?.transactions
+        ? UI.problem('Chưa tải được giao dịch.', { retryId: 'btn-activity-retry' })
+        : UI.empty('Chưa có giao dịch nào', { text: 'Giao dịch mới sẽ hiện ở đây.', icon: 'receipt-text', action: UI.button('Chuyển tiền', { kind: 'main', go: 'transfer' }) })}`);
+      this.bindRetry(container);
+      return;
+    }
+
+    const months = [...new Set(all.map((tx) => Monthly.day(tx).slice(0, 7)).filter(Boolean))].sort().reverse();
+    const categories = [...new Set(all.map((tx) => UI.category(tx)[0]))].sort((a, b) => a.localeCompare(b, 'vi'));
+
+    container.innerHTML = UI.page(`${head}
+      ${state.loadError?.transactions ? UI.problem('Danh sách này có thể chưa phải mới nhất.', { retryId: 'btn-activity-retry' }) : ''}
+      <form class="nvi-find" role="search" onsubmit="return false">
+        ${UI.field({ id: 'activity-search', type: 'search', label: 'Tìm giao dịch', icon: 'search', placeholder: 'Tên, số tiền, ghi chú hoặc mã', attrs: 'autocomplete="off" enterkeyhint="search"' })}
+        ${UI.field({ id: 'activity-month', type: 'select', label: 'Tháng', value: this._filter.month, options: [['', 'Mọi tháng'], ...months.map((m) => [m, this.capital(Monthly.name(m))])] })}
+        ${UI.field({ id: 'activity-category', type: 'select', label: 'Danh mục', value: this._filter.category, options: [['', 'Mọi danh mục'], ...categories.map((c) => [c, c])] })}
+      </form>
+      ${UI.tabs({ label: 'Loại giao dịch', items: this.KINDS, active: this._filter.kind, attr: 'data-filter' })}
+      <div id="activity-summary" class="nvi-sum" role="status"></div>
+      <div id="log-container"></div>`);
+
+    this.bind(container);
+    this.draw();
+  },
+
+  bindRetry(container) {
+    container.querySelector('#btn-activity-retry')?.addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      e.currentTarget.textContent = 'Đang tải…';
+      if (state.isLiveSession()) await state.refreshTransactions();
+      else await state.initData();
+      if (state.currentPage === 'activity') this.render(container);
+    });
+  },
+
+  bind(container) {
+    const change = (part) => {
+      Object.assign(this._filter, part);
+      this._shown = this.PAGE_SIZE;
+      this.draw();
     };
+    this.bindRetry(container);
+    container.querySelector('#activity-search').addEventListener('input', (e) => change({ query: e.target.value }));
+    container.querySelector('#activity-month').addEventListener('change', (e) => change({ month: e.target.value }));
+    container.querySelector('#activity-category').addEventListener('change', (e) => change({ category: e.target.value }));
+    container.querySelectorAll('[data-filter]').forEach((button) => button.addEventListener('click', () => {
+      UI.setTab(button);
+      change({ kind: button.dataset.filter });
+    }));
+    container.querySelector('#btn-export-statement').addEventListener('click', () => this.exportCsv());
+    container.querySelector('#btn-view-trends').addEventListener('click', () => TrendAnalysisChart.open());
+    container.querySelector('.nv-page').addEventListener('click', (e) => {
+      if (e.target.closest('[data-activity="clear"]')) this.clear(container);
+      if (e.target.closest('[data-activity="more"]')) this.more();
+    });
+  },
 
-    container.innerHTML = `
-      <div class="max-w-6xl mx-auto w-full animate__animated animate__fadeIn space-y-6">
-        <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/5 pb-6">
-          <div>
-           <div class="flex items-center gap-2">
-              <h2 class="text-xl font-bold text-white tracking-wide">Lịch sử giao dịch</h2>
-              <button id="btn-export-statement" class="bg-status-highlight/10 hover:bg-status-highlight/20 border border-status-highlight/30 text-status-highlight px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all flex items-center gap-2" aria-label="Xuất lịch sử giao dịch ra tệp CSV">
-                <i data-lucide="download" class="w-4 h-4" aria-hidden="true"></i> XUẤT CSV
-              </button>
-              <button id="btn-view-trends" class="bg-status-premium/10 hover:bg-status-premium/20 border border-status-premium/30 text-status-premium px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all flex items-center gap-2" aria-label="Xem xu hướng chi tiêu">
-                <i data-lucide="trending-up" class="w-4 h-4" aria-hidden="true"></i> XU HƯỚNG
-              </button>
-            </div>
-            <p class="text-[13px] text-ai-muted mt-1">Toàn bộ lịch sử luồng tiền của bạn trong hệ sinh thái</p>
-          </div>
-          
-          <div class="flex flex-wrap gap-2 bg-white/5 p-1 rounded-xl border border-white/5 backdrop-blur-md">
-            ${[
-              { id: 'all', label: 'Tất cả' },
-              { id: 'income', label: 'Thu nhập' },
-              { id: 'expense', label: 'Chi tiêu' },
-              { id: 'transfer', label: 'Chuyển khoản' },
-              { id: 'investment', label: 'Đầu tư' }
-            ].map((tab, idx) => `
-              <button data-filter="${tab.id}" class="filter-tab px-4 py-1.5 text-[13px] font-medium rounded-lg transition-all ${idx === 0 ? 'bg-white/10 text-white border border-white/10 shadow-sm' : 'text-ai-muted hover:text-white'}" aria-label="Lọc theo ${tab.label}">
-                ${tab.label}
-              </button>
-            `).join('')}
-          </div>
-        </div>
+  clear(container) {
+    ['search', 'month', 'category'].forEach((name) => { container.querySelector(`#activity-${name}`).value = ''; });
+    UI.setTab(container.querySelector('[data-filter="all"]'));
+    this._filter = { kind: 'all', query: '', month: '', category: '' };
+    this._shown = this.PAGE_SIZE;
+    this.draw();
+    container.querySelector('#activity-search').focus();
+  },
 
-        <div class="layer-primary rounded-3xl p-4 sm:p-6">
-          <div id="log-container" class="space-y-1">
-            ${renderLogs('all')}
-          </div>
-        </div>
-      </div>
-    `;
-    lucide.createIcons();
+  more() {
+    const first = this._shown;
+    this._shown += this.PAGE_SIZE;
+    this.draw();
+    document.querySelectorAll('#log-container .nv-row')[first]?.focus();
+  },
 
-    // Xử lý chuyển đổi tab bộ lọc mượt mà
-    document.querySelectorAll('.filter-tab').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        document.querySelectorAll('.filter-tab').forEach(b => {
-          b.classList.remove('bg-white/10', 'text-white', 'border', 'border-white/10', 'shadow-sm');
-          b.classList.add('text-ai-muted');
-        });
-        const target = e.currentTarget;
-        target.classList.add('bg-white/10', 'text-white', 'border', 'border-white/10', 'shadow-sm');
-        target.classList.remove('text-ai-muted');
-        
-        const logBox = document.getElementById('log-container');
-        logBox.innerHTML = renderLogs(target.dataset.filter);
-        lucide.createIcons();
+  // ---- Finding ----
+  capital: (text) => text.charAt(0).toUpperCase() + text.slice(1),
+
+  /** Lower case without Vietnamese marks, so "dien" finds "điện". */
+  plain: (text) => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().trim(),
+
+  matches(tx) {
+    const { kind, query, month, category } = this._filter;
+    if (kind === 'income' && tx.type !== 'credit') return false;
+    if (kind === 'expense' && (tx.type !== 'debit' || tx.category === 'transfer' || tx.category === 'investment')) return false;
+    if (!['all', 'income', 'expense'].includes(kind) && tx.category !== kind) return false;
+    if (month && !Monthly.day(tx).startsWith(month)) return false;
+    if (category && UI.category(tx)[0] !== category) return false;
+
+    const q = this.plain(query);
+    if (!q) return true;
+    const text = this.plain(`${tx.merchant || ''} ${tx.note || ''} ${tx.category || ''} ${UI.category(tx)[0]} ${tx.id || ''}`);
+    if (text.includes(q) || q.split(/\s+/).every((word) => ` ${text}`.includes(` ${word}`))) return true;
+    // "1.250.000", "1250000 đ" and "1250" all find 1.250.000 ₫
+    return /^[\d.,\s]+(d|vnd|₫)?$/.test(q) && String(tx.amount).includes(q.replace(/\D/g, ''));
+  },
+
+  // ---- Drawing ----
+  dayTitle(day) {
+    if (!day) return 'Không rõ ngày';
+    const [y, m, d] = day.split('-').map(Number);
+    const weekday = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('vi-VN', { weekday: 'long', timeZone: 'UTC' });
+    return `${this.capital(weekday)}, ${d}/${m}/${y}`;
+  },
+
+  row(tx) {
+    const [category] = UI.category(tx);
+    const status = tx.status && tx.status !== 'success' ? ` · ${UI.TX_STATUS[tx.status] || 'Thất bại'}` : '';
+    const date = new Date(UI.time(tx));
+    const time = Number.isNaN(date.getTime()) ? '' : `${date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })} · `;
+    const name = tx.merchant || 'Giao dịch';
+    return UI.row({
+      icon: UI.txIcon(tx), title: name, note: `${time}${category}${status}`,
+      value: UI.signed(tx), valueClass: `nv-num ${tx.type === 'credit' ? 'nv-in-money' : ''}`,
+      tap: true,
+      attrs: `data-tx="${state.transactions.indexOf(tx)}" aria-haspopup="dialog" aria-label="Giao dịch ${UI.esc(name)}, ${category}${status}, số tiền ${UI.esc(UI.signed(tx))}"`
+    });
+  },
+
+  draw() {
+    const list = document.getElementById('log-container');
+    if (!list) return;
+    const found = UI.newest().filter((tx) => this.matches(tx));
+    const sum = (txs, test) => txs.filter((tx) => Monthly[test](tx)).reduce((total, tx) => total + tx.amount, 0);
+    const { kind, query, month, category } = this._filter;
+    const filtered = kind !== 'all' || query.trim() || month || category;
+
+    const income = sum(found, 'isIncome');
+    const spent = sum(found, 'isSpending');
+    const large = found.filter((tx) => tx.type === 'debit' && (tx.currency || 'VND') === 'VND' && tx.amount > this.LARGE).length;
+    document.getElementById('activity-summary').innerHTML = `
+      <span><b>${found.length.toLocaleString('vi-VN')}</b> giao dịch</span>
+      ${income ? `<span>Thu <b class="nv-num nv-in-money">${UI.money(income)}</b></span>` : ''}
+      ${spent ? `<span title="Chỉ tính tiền đồng, không gồm tiền chuyển vào tiết kiệm">Chi <b class="nv-num">${UI.money(spent)}</b></span>` : ''}
+      ${filtered && found.length ? '<button type="button" class="nv-link" data-activity="clear">Xóa bộ lọc</button>' : ''}`;
+
+    if (!found.length) {
+      list.innerHTML = UI.empty('Không tìm thấy giao dịch nào', {
+        icon: 'search', text: 'Thử từ khóa ngắn hơn hoặc bỏ bớt bộ lọc.',
+        action: UI.button('Xóa bộ lọc', { attrs: 'data-activity="clear"' })
       });
+      return;
+    }
+
+    const days = new Map();
+    found.forEach((tx) => {
+      const day = Monthly.day(tx);
+      if (!days.has(day)) days.set(day, []);
+      days.get(day).push(tx);
     });
 
-    // Tính năng xuất sao kê CSV thực tế
-    document.getElementById('btn-export-statement').addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      const originalHTML = btn.innerHTML;
-      
-      btn.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin"></i> ĐANG TẠO CSV...`;
-      btn.classList.add('opacity-50', 'pointer-events-none');
-      lucide.createIcons();
-      
-      await mockDelay(600);
+    let left = this._shown;
+    const groups = [];
+    for (const [day, txs] of days) {
+      if (left <= 0) break;
+      const spentThatDay = txs.filter((tx) => Monthly.isSpending(tx)).length > 1 ? sum(txs, 'isSpending') : 0;
+      groups.push(`<section aria-label="${this.dayTitle(day)}">
+        <div class="nvi-day"><h2>${this.dayTitle(day)}</h2>${spentThatDay ? `<span>Chi ${UI.money(spentThatDay)}</span>` : ''}</div>
+        ${UI.rows(txs.slice(0, left).map((tx) => this.row(tx)))}
+      </section>`);
+      left -= txs.length;
+    }
 
-      const headers = ['Ma giao dich', 'Thoi gian', 'Nguoi nhan/Don vi', 'Danh muc', 'Loai', 'So tien', 'Tien te', 'Trang thai'];
-      const rows = transactions.map(tx => [
-        tx.id || '',
-        new Date(tx.timestamp).toLocaleString('vi-VN'),
-        tx.merchant || '',
-        tx.category || '',
-        tx.type || '',
-        tx.amount || 0,
-        tx.currency || 'VND',
-        tx.status || ''
-      ]);
+    list.innerHTML = `${groups.join('')}
+      ${found.length > this._shown ? UI.button(`Xem thêm (còn ${(found.length - this._shown).toLocaleString('vi-VN')})`, { block: true, attrs: 'data-activity="more"' }) : ''}
+      <p class="nvi-note">Tổng thu và chi chỉ tính tiền đồng, không gồm tiền chuyển vào tiết kiệm.${large ? ` Có ${large} khoản tiền ra trên ${UI.money(this.LARGE)}. <button type="button" class="nv-link" data-do="coach">Xem gợi ý ngân sách từ AI Coach</button>` : ''}</p>`;
+  },
 
-      const escapeCsv = (value) => `"${String(value).replace(/"/g, '""')}"`;
-      const csvContent = [headers, ...rows].map(row => row.map(escapeCsv).join(',')).join('\n');
-      const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
-      const downloadUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = downloadUrl;
-      link.download = `NeoViet_Statement_${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(downloadUrl);
-      
-      btn.innerHTML = `<i data-lucide="check" class="w-4 h-4"></i> ĐÃ TẢI XUỐNG`;
-      btn.classList.replace('text-status-highlight', 'text-status-success');
-      btn.classList.replace('border-status-highlight/30', 'border-status-success/30');
-      btn.classList.replace('bg-status-highlight/10', 'bg-status-success/10');
-      lucide.createIcons();
-      
-      const modalHtml = `
-        <div class="p-6 text-center border-b border-white/5 relative">
-          <button onclick="Modal.close()" class="absolute top-6 left-6 text-ai-muted hover:text-white transition-colors">
-              <i data-lucide="x" class="w-5 h-5"></i>
-          </button>
-          <div class="w-16 h-16 rounded-full bg-status-success/20 border border-status-success/30 flex items-center justify-center mx-auto mb-4">
-              <i data-lucide="file-check" class="w-8 h-8 text-status-success"></i>
-          </div>
-          <h3 class="text-white text-lg font-bold mb-1">Xuất sao kê thành công!</h3>
-          <p class="text-[14px] text-ai-muted">Tệp <b>NeoViet_Statement.csv</b> đã được tạo và tải xuống thiết bị của bạn.</p>
-        </div>
-        <div class="p-6 bg-white/5">
-          <button onclick="Modal.close()" class="w-full bg-white/10 hover:bg-white/20 border border-white/10 text-white py-3 rounded-xl font-bold transition-all">
-            ĐÓNG
-          </button>
-        </div>
-      `;
-      Modal.open(modalHtml);
-      lucide.createIcons();
-      
-      setTimeout(() => {
-        btn.innerHTML = originalHTML;
-        btn.classList.replace('text-status-success', 'text-status-highlight');
-        btn.classList.replace('border-status-success/30', 'border-status-highlight/30');
-        btn.classList.replace('bg-status-success/10', 'bg-status-highlight/10');
-        btn.classList.remove('opacity-50', 'pointer-events-none');
-        lucide.createIcons();
-      }, 3000);
-    });
-
-    // View trends button
-    document.getElementById('btn-view-trends').addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      const originalHTML = btn.innerHTML;
-      
-      btn.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin"></i> ĐANG TẢI...`;
-      btn.classList.add('opacity-50', 'pointer-events-none');
-      lucide.createIcons();
-      
-      try {
-        await TrendAnalysisChart.open();
-      } catch (error) {
-        console.error('Error opening trends:', error);
-      } finally {
-        btn.innerHTML = originalHTML;
-        btn.classList.remove('opacity-50', 'pointer-events-none');
-        lucide.createIcons();
-      }
-    });
+  // ---- CSV: always the whole history, whatever the filters show ----
+  exportCsv() {
+    const transactions = state.transactions || [];
+    const headers = ['Ma giao dich', 'Thoi gian', 'Nguoi nhan/Don vi', 'Danh muc', 'Loai', 'So tien', 'Tien te', 'Trang thai'];
+    const rows = transactions.map((tx) => [
+      tx.id || '',
+      new Date(tx.timestamp).toLocaleString('vi-VN'),
+      tx.merchant || '',
+      tx.category || '',
+      tx.type || '',
+      tx.amount || 0,
+      tx.currency || 'VND',
+      tx.status || ''
+    ]);
+    advancedAnalytics.exportToCSV(headers, rows, `NeoViet_Statement_${new Date().toISOString().slice(0, 10)}.csv`);
+    Toast.success(`Đã tải tệp CSV gồm toàn bộ ${transactions.length.toLocaleString('vi-VN')} giao dịch`);
   }
 };
+
+window.ActivityPage = ActivityPage;

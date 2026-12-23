@@ -1,115 +1,132 @@
 // neoviet360/analytics/spending.js
+// Budget: what is left this month, then each limit with what was spent.
+// Limits come from the server (live) or the demo file; spending comes from the same transactions as every other page.
 const SpendingPage = {
-  render: (container) => {
-    // Mock dữ liệu ngân sách tháng
-    const budgetData = {
-      totalBudget: 20000000,
-      totalSpent: 14500000,
-      categories: [
-        { id: 'food', name: 'Ăn uống', icon: 'coffee', color: 'text-status-warning', bg: 'bg-status-warning', spent: 6500000, budget: 8000000 },
-        { id: 'shopping', name: 'Mua sắm', icon: 'shopping-bag', color: 'text-status-premium', bg: 'bg-status-premium', spent: 4200000, budget: 5000000 },
-        { id: 'transport', name: 'Di chuyển', icon: 'car', color: 'text-status-highlight', bg: 'bg-status-highlight', spent: 1800000, budget: 3000000 },
-        { id: 'bills', name: 'Hóa đơn', icon: 'receipt', color: 'text-status-alert', bg: 'bg-status-alert', spent: 2000000, budget: 2000000 }
-      ]
-    };
+  _container: null,
 
-    const totalProgress = Math.min((budgetData.totalSpent / budgetData.totalBudget) * 100, 100);
-    const isOverBudget = budgetData.totalSpent > budgetData.totalBudget;
+  async render(container) {
+    this._container = container;
+    container.innerHTML = UI.page(`${this._head()}${UI.loading(4, 'Đang tải ngân sách…')}`);
+    await state.refreshBudgets();
+    if (state.currentPage === 'spending' && container.isConnected) this._draw();
+  },
 
-    const catHtml = budgetData.categories.map(c => {
-      const progress = Math.min((c.spent / c.budget) * 100, 100);
-      const isDanger = progress >= 90; // Cảnh báo khi dùng quá 90%
-      const barColor = isDanger ? 'bg-status-alert' : c.bg;
-      
-      return `
-        <div class="mb-6 last:mb-0 group cursor-pointer p-2 -mx-2 rounded-xl hover:bg-white/5 transition-colors">
-          <div class="flex justify-between items-center mb-2">
-            <div class="flex items-center gap-3">
-              <div class="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center border border-white/10 group-hover:scale-110 transition-transform">
-                <i data-lucide="${c.icon}" class="w-5 h-5 ${c.color}"></i>
-              </div>
-              <div>
-                <div class="text-white font-medium text-[14px]">${c.name}</div>
-                <div class="text-ai-muted text-[12px]">${formatUtils.currency(c.spent, 'VND')} / ${formatUtils.currency(c.budget, 'VND')}</div>
-              </div>
-            </div>
-            <div class="text-right">
-              <div class="font-bold text-[14px] ${isDanger ? 'text-status-alert' : 'text-white'}">${progress.toFixed(0)}%</div>
-              <div class="text-ai-muted text-[12px]">Đã dùng</div>
-            </div>
-          </div>
-          <div class="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <div class="h-full ${barColor} rounded-full transition-all duration-1000" style="width: 0%; animation: slideIn 1s ease-out forwards; --target-width: ${progress}%"></div>
-          </div>
+  _head: () => UI.pageHead({ title: 'Ngân sách', back: 'dashboard', actions: UI.simulated() }),
+
+  /** How a limit stands, in words, so that it never depends on colour. Same steps as UI.meter: over 80% and over 100%. */
+  _standing(spent, budget) {
+    const left = budget - spent;
+    const used = budget > 0 ? (spent / budget) * 100 : 0;
+    const status = left < 0 ? UI.status('Vượt hạn mức', 'bad', { icon: 'circle-alert' })
+      : left === 0 ? UI.status('Hết hạn mức', 'warn', { icon: 'triangle-alert' })
+        : used > 80 ? UI.status('Sắp hết', 'warn', { icon: 'triangle-alert' })
+          : UI.status('Trong hạn mức', 'ok', { icon: 'check' });
+    return { left, used, status, leftText: `${left < 0 ? 'Vượt' : 'Còn'} ${UI.money(Math.abs(left))}` };
+  },
+
+  /** 99,9% must not read as 100%, nor 100,2%. */
+  _percent: (used) => UI.percent(used, used > 99 && used < 101 ? 1 : 0),
+
+  _limitRow(limit) {
+    const { used, status, leftText } = this._standing(limit.spent, limit.budget);
+    return `<div class="nv-row"><span class="nv-ring">${UI.icon(limit.icon)}</span>
+      <div class="nv-row-text">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4"><b>${UI.esc(limit.label)}</b><b class="nv-num">${leftText}</b></div>
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1"><small>Đã tiêu ${UI.money(limit.spent)} trên ${UI.money(limit.budget)} (${this._percent(used)})</small>${status}</div>
+        ${UI.meter(limit.spent, limit.budget, `${limit.label} đã dùng`)}
+      </div></div>`;
+  },
+
+  /** One sentence about the limit closest to running out. limits: fullest first. */
+  _advice(limits) {
+    const top = limits[0];
+    const over = limits.filter((limit) => limit.spent > limit.budget).length;
+    const { left, used } = this._standing(top.spent, top.budget);
+    if (left < 0) return UI.notice(`${top.label} đã vượt hạn mức ${UI.money(-left)}.${over > 1 ? ` ${over - 1} mục khác cũng đã vượt.` : ''} Bạn cân nhắc giảm bớt.`, { tone: 'warn' });
+    if (used > 80) return UI.notice(`${top.label} đã dùng ${this._percent(used)} hạn mức, còn ${UI.money(left)}.`, { tone: 'warn' });
+    if (!top.spent) return UI.notice('Chưa có khoản chi nào trong các mục có hạn mức.');
+    return UI.notice(`Chưa mục nào sắp hết. ${top.label} dùng nhiều nhất, ${this._percent(used)} hạn mức.`);
+  },
+
+  _draw(chosen = '') {
+    const failed = state.loadError?.transactions || state.loadError?.budgets;
+    const months = Monthly.list(state.transactions).slice(-6).reverse();
+    const problem = failed ? UI.problem(state.loadError?.budgets && !state.budgets.length ? 'Chưa tải được hạn mức chi.' : months.length ? 'Số liệu này có thể chưa phải mới nhất.' : 'Chưa tải được giao dịch.', { retryId: 'btn-budget-retry' }) : '';
+
+    if (!months.length) {
+      this._container.innerHTML = UI.page(`${this._head()}${problem || UI.empty('Chưa có khoản chi nào', {
+        icon: 'chart-pie', text: 'Khi có giao dịch, phần đã tiêu và phần còn lại của từng hạn mức sẽ hiện ở đây.'
+      })}`);
+      this._bind();
+      return;
+    }
+
+    if (!state.budgets.length) {
+      this._container.innerHTML = UI.page(`${this._head()}${problem || UI.empty('Chưa có hạn mức chi nào', {
+        icon: 'chart-pie', text: 'Tài khoản này chưa đặt hạn mức cho mục nào.', action: UI.button('Xem chi tiêu', { go: 'insights' })
+      })}`);
+      this._bind();
+      return;
+    }
+
+    const month = months.find((m) => m.month === chosen) || months[0];
+    const limits = state.budgets
+      .map(({ category, limit }) => {
+        const [label, icon] = UI.category({ category, type: 'debit' });
+        return { label, icon, budget: limit, spent: month.categories.find((c) => c.label === label)?.amount || 0 };
+      })
+      .sort((a, b) => b.spent / b.budget - a.spent / a.budget);
+    const others = month.categories.filter((c) => !limits.some((limit) => limit.label === c.label));
+    const sum = (rows, key) => rows.reduce((total, row) => total + row[key], 0);
+    const spent = sum(limits, 'spent');
+    const budget = sum(limits, 'budget');
+    const total = this._standing(spent, budget);
+
+    this._container.innerHTML = UI.page(`
+      ${this._head()}
+      ${problem}
+      ${UI.tabs({ label: 'Chọn tháng', attr: 'data-month', active: month.month, items: months.map((m) => [m.month, m.name.replace('tháng', 'Tháng')]) })}
+      <section class="nv-mint nv-stack mt-4" aria-label="Ngân sách ${month.name}">
+        <div>
+          <div class="nv-fig-head">${total.left < 0 ? 'Đã vượt ngân sách' : 'Còn được tiêu'} ${month.name} ${total.status}</div>
+          ${UI.amount(Math.abs(total.left), { size: 'lg' })}
         </div>
-      `;
-    }).join('');
-
-    container.innerHTML = `
-      <style>
-        @keyframes slideIn { from { width: 0%; } to { width: var(--target-width); } }
-      </style>
-      <div class="max-w-5xl mx-auto w-full pt-4 animate__animated animate__fadeIn pb-24 md:pb-8">
-        <div class="flex items-center justify-between mb-8">
-          <div class="flex items-center gap-3">
-            ${BackButton.render()}
-            <h2 class="text-xl font-bold text-white tracking-wide">Quản lý Ngân sách</h2>
-          </div>
-          <button class="bg-white/10 hover:bg-white/20 text-white px-4 py-2 rounded-xl text-[13px] font-medium transition-colors flex items-center gap-2 border border-white/10">
-            <i data-lucide="calendar" class="w-4 h-4"></i> Tháng hiện tại
-          </button>
-        </div>
-
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          
-          <!-- Box Tổng quan ngân sách -->
-          <div class="lg:col-span-1 space-y-6">
-            <div class="layer-primary rounded-3xl p-6 md:p-8 text-center relative overflow-hidden">
-              <div class="absolute top-0 left-0 w-full h-1 ${isOverBudget ? 'bg-status-alert' : 'bg-status-success'}"></div>
-              <div class="w-16 h-16 rounded-full ${isOverBudget ? 'bg-status-alert/20 text-status-alert' : 'bg-status-success/20 text-status-success'} flex items-center justify-center mx-auto mb-4 border ${isOverBudget ? 'border-status-alert/30' : 'border-status-success/30'}">
-                <i data-lucide="${isOverBudget ? 'alert-triangle' : 'check-circle'}" class="w-8 h-8"></i>
-              </div>
-              <h3 class="text-white font-bold text-[16px] mb-1">Ngân sách tháng</h3>
-              <p class="text-ai-muted text-[13px] mb-6">Đã tiêu thụ ${totalProgress.toFixed(0)}% hạn mức</p>
-              
-              <div class="text-[32px] font-extrabold text-white leading-none mb-2">${formatUtils.currency(budgetData.totalSpent, 'VND')}</div>
-              <div class="text-ai-muted text-[13px]">Tổng: ${formatUtils.currency(budgetData.totalBudget, 'VND')}</div>
-              
-              <button class="w-full mt-8 bg-status-highlight text-black py-3 rounded-xl font-bold transition-all shadow-[0_0_15px_rgba(0,245,255,0.3)] hover:shadow-[0_0_25px_rgba(0,245,255,0.5)] flex justify-center items-center gap-2">
-                <i data-lucide="sliders" class="w-4 h-4"></i> Điều chỉnh
-              </button>
-            </div>
-            
-            <!-- Box AI Insight -->
-            <div class="layer-secondary rounded-3xl p-6 border border-status-insight/30 bg-status-insight/5 relative overflow-hidden">
-              <div class="absolute -right-6 -top-6 w-24 h-24 bg-status-insight/20 blur-2xl rounded-full"></div>
-              <div class="flex gap-3 relative z-10">
-                <div class="w-8 h-8 rounded-full bg-status-insight/20 flex items-center justify-center shrink-0">
-                  <i data-lucide="sparkles" class="w-4 h-4 text-status-insight"></i>
-                </div>
-                <div>
-                  <h4 class="text-white font-bold text-[14px] mb-1">AI Financial Coach</h4>
-                  <p class="text-ai-muted text-[13px] leading-relaxed">Hóa đơn tháng này đã chạm mức <span class="text-status-alert font-bold">100%</span> ngân sách. Bạn hãy chú ý cắt giảm bớt chi phí ăn uống tuần cuối tháng nhé!</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Box Chi tiết danh mục -->
-          <div class="lg:col-span-2 layer-secondary rounded-3xl p-6 md:p-8">
-            <div class="flex justify-between items-center mb-8 pb-4 border-b border-white/5">
-              <h3 class="text-white font-bold text-[16px]">Chi tiết danh mục</h3>
-              <button class="text-status-highlight text-[13px] font-medium hover:bg-status-highlight/10 px-3 py-1.5 rounded-lg transition-colors">Cấu hình</button>
-            </div>
-            <div>
-              ${catHtml}
-            </div>
-          </div>
-
+        ${UI.meter(spent, budget, 'Ngân sách tháng đã dùng')}
+        <p>${limits.length} mục có hạn mức đã tiêu <b>${UI.money(spent)}</b> trên ${UI.money(budget)} (${this._percent(total.used)}), tính đến ${Monthly.dayName(month.lastDay)}.${others.length ? ` Cả tháng đã tiêu ${UI.money(month.spent)}, gồm ${UI.money(sum(others, 'amount'))} ở mục chưa đặt hạn mức.` : ''}</p>
+      </section>
+      <div class="nv-split">
+        ${UI.section({
+          title: 'Hạn mức từng mục',
+          note: `${state.isLiveSession() ? 'Áp' : 'Hạn mức mẫu, áp'} dụng cho mọi tháng. Bản này chưa cho sửa hạn mức.`,
+          body: UI.rows(limits.map((limit) => this._limitRow(limit)))
+        })}
+        <div class="nv-stack">
+          ${this._advice(limits)}
+          ${others.length ? UI.section({
+            title: 'Chưa đặt hạn mức',
+            note: 'Tính vào chi tiêu cả tháng, không tính vào ngân sách.',
+            body: UI.rows(others.map((c) => UI.row({ icon: c.icon, title: c.label, note: `${c.count} giao dịch`, value: UI.money(c.amount), valueClass: 'nv-num' })))
+          }) : ''}
         </div>
       </div>
-    `;
-    lucide.createIcons();
+    `);
+    this._bind();
+  },
+
+  _bind() {
+    this._container.querySelectorAll('[data-month]').forEach((button) => button.addEventListener('click', () => {
+      this._draw(button.dataset.month);
+      this._container.querySelector(`[data-month="${button.dataset.month}"]`).focus({ preventScroll: true });
+    }));
+    document.getElementById('btn-budget-retry')?.addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      e.currentTarget.textContent = 'Đang tải…';
+      if (state.isLiveSession()) await state.refreshTransactions();
+      else await state.initData();
+      await state.refreshBudgets();
+      if (state.currentPage === 'spending') this._draw();
+    });
   }
 };
+
 window.SpendingPage = SpendingPage;

@@ -1,7 +1,8 @@
 // API Adapter - Kết nối UI với Backend NeoViet 360
-// Thay thế tất cả fetch('./data/xxx.json') bằng gọi API thực
+// Thay thế tất cả fetch('./data') bằng gọi API thực
 
 const DEFAULT_TIMEOUT_MS = 8000;
+const CARD_TIMEOUT_MS = 25000; // the simulated card network may have to wake up first
 
 function getStorage(type) {
   if (typeof window === 'undefined') return null;
@@ -160,6 +161,10 @@ class APIAdapter {
     const url = `${this.getBaseUrl()}${endpoint}`;
     const timeoutMs = requestOptions.timeoutMs || DEFAULT_TIMEOUT_MS;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const callerSignal = requestOptions.signal; // lets a page cancel its own request, for example the chat's Stop button
+    const cancel = () => controller?.abort();
+    if (callerSignal?.aborted) cancel();
+    callerSignal?.addEventListener('abort', cancel, { once: true });
     let timeoutId = null;
 
     const options = {
@@ -235,6 +240,7 @@ class APIAdapter {
       return parsed;
     } catch (error) {
       if (error && error.name === 'AbortError') {
+        if (callerSignal?.aborted) throw error;
         const timeoutErr = new Error('Kết nối máy chủ quá thời gian chờ. Vui lòng thử lại.');
         timeoutErr.isTimeout = true;
         timeoutErr.isNetworkError = true;
@@ -249,6 +255,7 @@ class APIAdapter {
       console.error(`API Error [${method} ${endpoint}]:`, error);
       throw error;
     } finally {
+      callerSignal?.removeEventListener('abort', cancel);
       if (timeoutId) {
         clearTimeout(timeoutId);
       }
@@ -461,17 +468,17 @@ class APIAdapter {
 
   // Cards APIs
   cards = {
-    list: () => this.request('GET', '/api/cards'),
+    list: () => this.request('GET', '/api/cards', null, { timeoutMs: CARD_TIMEOUT_MS }),
 
-    get: (id) => this.request('GET', `/api/cards/${id}`),
+    get: (id) => this.request('GET', `/api/cards/${id}`, null, { timeoutMs: CARD_TIMEOUT_MS }),
 
-    create: (data) => this.request('POST', '/api/cards', data),
+    create: (data) => this.request('POST', '/api/cards', data, { timeoutMs: CARD_TIMEOUT_MS }),
 
-    update: (id, data) => this.request('PUT', `/api/cards/${id}`, data),
+    update: (id, data) => this.request('PUT', `/api/cards/${id}`, data, { timeoutMs: CARD_TIMEOUT_MS }),
 
-    freeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`),
+    freeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`, null, { timeoutMs: CARD_TIMEOUT_MS }),
 
-    unfreeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`),
+    unfreeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`, null, { timeoutMs: CARD_TIMEOUT_MS }),
   };
 
   // Bills APIs
@@ -541,7 +548,8 @@ class APIAdapter {
 
     getCryptoPrices: () => this.request('GET', '/api/crypto'),
 
-    chat: (message) => this.request('POST', '/api/chat', { message }),
+    // Longer than the default: the server itself waits up to 8 s for the model, plus its database reads.
+    chat: (message, opts = {}) => this.request('POST', '/api/chat', { message }, { timeoutMs: 20000, ...opts }),
 
     getCarbonTracks: () => this.request('GET', '/api/carbon'),
 

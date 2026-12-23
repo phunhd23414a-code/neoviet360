@@ -14,7 +14,7 @@ NeoViet 360 separates **transactional banking operations (OLTP)** from **analyti
         ▼
 [Vercel Serverless Function: api/index.js -> neoviet360-backend/src/app.js]
         │
-        ├── Fast DB Probe (2.5s timeout + 30s cache via dbHealth.js)
+        ├── Fast DB Probe (8s timeout; success cached 60s, failure 10s; dbHealth.js)
         │       ├── DB Connected  ──▶ Prisma Client -> Supabase PostgreSQL (public.* & analytics.*)
         │       └── DB Paused     ──▶ Instant Demo Fallback + Async Supabase Restore Trigger
         │
@@ -78,4 +78,4 @@ src/models/train_all.py  (Ridge/RF/GB Forecasting, Isolation Forest Anomaly, K-M
 - **Guardrails**: `piiRedactor.ts` + `injectionGuard.ts` run before every LLM call; `logger.ts` outputs structured JSON with secret-key redaction.
 - **Guarded NL2SQL**: `LangGraph.js StateGraph` (`generate_sql -> validate_ast -> execute_sql`, with 1-turn `repair_sql`) + `Vercel AI SDK` (`generateText` + Zod `Output.object`) + `node-sql-parser` PostgreSQL AST sandbox (`SELECT`-only over 7 `analytics.*` tables, `LIMIT <= 200`, read-only TX `3000ms`).
 - **Banking Regulation & SOP RAG**: 743 chunks (8 official Vietnamese Government Gazette/SBV laws + 4 internal SOPs) embedded with `gemini-embedding-001` (768d), served via Supabase `pgvector` + FTS or committed float16 binary fallback (`data/ai/kb_vectors.f16`, 1.1 MB).
-- **HITL Triage & SSE Streaming**: `POST /api/ai/triage` and `POST /api/ai/stream` (`streamText`) register `PENDING` proposals in `hitlStore.ts`; mutations execute only on JWT-authenticated `POST /api/ai/actions/:actionId/confirm`. Evaluation metrics: `docs/ai-eval-report.md`.
+- **HITL Triage & SSE Streaming**: `POST /api/ai/triage` and `POST /api/ai/stream` (`streamText`) register `PENDING` proposals (`public.ai_action_proposals`; in memory for demo sessions without a database); mutations execute only on JWT-authenticated `POST /api/ai/actions/:actionId/confirm`. Evaluation metrics: `docs/ai-eval-report.md`.

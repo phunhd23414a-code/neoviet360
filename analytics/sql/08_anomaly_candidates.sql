@@ -10,8 +10,8 @@ WITH user_category_stats AS (
         user_key,
         category_key,
         COUNT(*) AS cat_tx_count,
-        AVG(amount) AS mean_amount,
-        NULLIF(STDDEV_POP(amount), 0) AS std_amount
+        AVG(amount_vnd) AS mean_amount,
+        NULLIF(STDDEV_POP(amount_vnd), 0) AS std_amount
     FROM analytics.fact_transaction
     WHERE transaction_type = 'EXPENSE'
       AND transaction_status = 'COMPLETED'
@@ -23,11 +23,12 @@ scored_tx AS (
         u.user_id,
         c.category_name,
         f.amount,
+        f.amount_vnd,
         f.currency,
         f.source_created_at,
         EXTRACT(HOUR FROM f.source_created_at AT TIME ZONE 'UTC')::INTEGER AS tx_hour_utc,
-        ROUND((f.amount - s.mean_amount) / COALESCE(s.std_amount, s.mean_amount * 0.25), 2) AS z_score,
-        ROUND(f.amount / NULLIF(s.mean_amount, 0), 2) AS ratio_to_mean,
+        ROUND((f.amount_vnd - s.mean_amount) / COALESCE(s.std_amount, s.mean_amount * 0.25), 2) AS z_score,
+        ROUND(f.amount_vnd / NULLIF(s.mean_amount, 0), 2) AS ratio_to_mean,
         f.is_anomaly AS model_flagged_anomaly
     FROM analytics.fact_transaction AS f
     JOIN analytics.dim_user AS u ON u.user_key = f.user_key
@@ -44,6 +45,7 @@ SELECT
     user_id,
     category_name,
     amount,
+    amount_vnd,
     currency,
     source_created_at,
     tx_hour_utc,
@@ -60,5 +62,5 @@ FROM scored_tx
 WHERE z_score > 3.0
    OR (tx_hour_utc BETWEEN 1 AND 4 AND ratio_to_mean >= 2.5)
    OR model_flagged_anomaly = TRUE
-ORDER BY z_score DESC NULLS LAST, amount DESC
+ORDER BY z_score DESC NULLS LAST, amount_vnd DESC
 LIMIT 100;

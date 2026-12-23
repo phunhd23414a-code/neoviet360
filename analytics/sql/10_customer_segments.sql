@@ -10,8 +10,8 @@ WITH user_behavior AS (
         u.user_id,
         COUNT(DISTINCT (f.date_key / 100)) AS active_months,
         COUNT(*) AS total_tx,
-        SUM(f.amount) FILTER (WHERE f.transaction_type = 'INCOME' AND f.transaction_status = 'COMPLETED') AS total_income,
-        SUM(f.amount) FILTER (WHERE f.transaction_type = 'EXPENSE' AND f.transaction_status = 'COMPLETED') AS total_expense,
+        SUM(f.amount_vnd) FILTER (WHERE f.transaction_type = 'INCOME' AND f.transaction_status = 'COMPLETED') AS total_income,
+        SUM(f.amount_vnd) FILTER (WHERE f.transaction_type = 'EXPENSE' AND f.transaction_status = 'COMPLETED') AS total_expense,
         COUNT(*) FILTER (WHERE f.currency <> 'VND') AS fx_tx_count
     FROM analytics.dim_user AS u
     JOIN analytics.fact_transaction AS f ON f.user_key = u.user_key

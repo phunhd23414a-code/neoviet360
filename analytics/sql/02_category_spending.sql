@@ -10,9 +10,9 @@ WITH category_agg AS (
         c.category_group,
         COUNT(*) AS transaction_count,
         COUNT(DISTINCT f.user_key) AS unique_users,
-        SUM(f.amount) AS total_expense,
-        AVG(f.amount) AS avg_ticket_size,
-        PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY f.amount) AS median_ticket_size
+        SUM(f.amount_vnd) AS total_expense,
+        AVG(f.amount_vnd) AS avg_ticket_size,
+        PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY f.amount_vnd) AS median_ticket_size
     FROM analytics.fact_transaction AS f
     JOIN analytics.dim_category AS c ON c.category_key = f.category_key
     WHERE f.transaction_type = 'EXPENSE'

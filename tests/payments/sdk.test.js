@@ -55,6 +55,13 @@ describe("@neoviet360/payments-sdk (sdk/js)", () => {
     restorePrisma = fakeDb.installOn(prisma);
   });
 
+  it("talks to the deployed service unless told otherwise", async () => {
+    const urls = [];
+    const client = new NeoVietPayments({ apiKey: "nv_live_x", fetch: async (url) => { urls.push(url); return new Response("{}", { status: 200 }); } });
+    await client.getPaymentIntent("pi_1");
+    assert.equal(new URL(urls[0]).origin, "https://neoviet360.vercel.app");
+  });
+
   it("supports createPaymentIntent, getPaymentIntent, listPaymentIntents, cancelPaymentIntent, getReconciliation, matchUnmatchedEvent", async () => {
     // Provision merchant & API key via JWT
     const mRes = await fetch(`${baseUrl}/api/v1/merchants/me`, {

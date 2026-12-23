@@ -10,7 +10,7 @@ WITH expense_cadence AS (
         f.user_key,
         c.category_name,
         d.full_date,
-        f.amount,
+        f.amount_vnd AS amount,
         f.is_recurring,
         d.full_date - LAG(d.full_date) OVER (
             PARTITION BY f.user_key, c.category_name

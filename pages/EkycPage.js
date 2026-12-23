@@ -1,64 +1,56 @@
 // neoviet360/pages/EkycPage.js
+// A walk through face verification. Simulated: no camera is opened and nothing is stored.
 const EkycPage = {
+  STEPS: ['Quét khuôn mặt', 'Đọc thông tin căn cước', 'Hoàn tất'],
+
   render: (container) => {
-    container.innerHTML = `
-      <div class="max-w-md mx-auto w-full pt-10 animate__animated animate__fadeIn">
-        <div class="text-center mb-8">
-           <div class="inline-flex items-center gap-2 bg-status-highlight/10 px-3 py-1.5 rounded-full border border-status-highlight/20 mb-4" aria-hidden="true">
-             <div class="w-2 h-2 bg-status-highlight rounded-full animate-pulse"></div>
-             <span class="text-[11px] font-mono text-status-highlight tracking-widest uppercase">Identity_Matrix</span>
-           </div>
-           <div class="mb-3">
-             <span data-simulation-badge class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-status-warning/15 text-status-warning border border-status-warning/40">Mô phỏng</span>
-           </div>
-           <h2 class="text-2xl font-bold text-white tracking-wide">Xác thực Sinh trắc học</h2>
-           <p class="text-sm text-ai-muted mt-2">Hệ thống AI cần xác minh danh tính của bạn</p>
+    container.innerHTML = UI.page(`
+      ${UI.pageHead({ title: 'Xác thực khuôn mặt', back: 'settings', actions: `<span data-simulation-badge>${UI.simulated('Mô phỏng')}</span>` })}
+      <div class="nv-form">
+        ${UI.notice('Đây là mô phỏng: máy ảnh không bật, không có hình ảnh hay giấy tờ nào được lưu.')}
+        <div class="nv-mint grid justify-items-center gap-4 text-center !py-9" id="ekyc-scanner">
+          <span class="nv-in-money text-[88px]">${UI.icon('scan-face', '[stroke-width:1.25]')}</span>
+          <div id="ekyc-status" role="status" aria-live="polite"></div>
         </div>
-
-        <div class="layer-primary rounded-3xl p-8 relative overflow-hidden">
-          <div class="absolute inset-0 cyber-grid opacity-20"></div>
-          
-          <div class="relative z-10 flex flex-col items-center justify-center py-10" id="ekyc-scanner">
-            <div class="w-40 h-40 relative flex items-center justify-center">
-               <div class="absolute inset-0 border-2 border-dashed border-ai-muted rounded-2xl animate-[spin_20s_linear_infinite]"></div>
-               <div class="absolute inset-2 border border-status-highlight/40 rounded-2xl"></div>
-               <div class="absolute top-0 left-0 w-full h-1 bg-status-highlight shadow-[0_0_15px_#00F5FF] animate-[scanline_2s_ease-in-out_infinite_alternate]"></div>
-               
-               <i data-lucide="scan-face" class="w-16 h-16 text-status-highlight drop-shadow-[0_0_10px_rgba(0,245,255,0.5)]"></i>
-            </div>
-            
-             <div class="mt-8 text-center" id="ekyc-status" role="status" aria-live="polite">
-               <h3 class="font-bold text-white mb-1">Bước 1: Quét khuôn mặt</h3>
-               <p class="text-xs text-ai-muted">Vui lòng nhìn thẳng vào camera</p>
-             </div>
-           </div>
-
-           <button id="btn-scan" class="w-full relative z-10 bg-white/10 hover:bg-status-highlight/20 text-white border border-status-highlight/30 py-3.5 rounded-xl font-semibold transition-all hover:shadow-[0_0_20px_rgba(0,245,255,0.2)] mt-6" aria-label="Bắt đầu quét sinh trắc học">
-             Bắt đầu quét
-           </button>
-        </div>
-      </div>
-    `;
-    lucide.createIcons();
+        ${UI.button('Bắt đầu quét', { kind: 'main', id: 'btn-scan', block: true, attrs: 'aria-label="Bắt đầu quét khuôn mặt"' })}
+        <ol id="ekyc-steps" class="nv-rows"></ol>
+      </div>`, { narrow: true });
+    EkycPage.show(0, 'Sẵn sàng quét khuôn mặt', 'Bấm nút bên dưới để chạy thử ba bước');
     EkycPage.bindEvents();
   },
 
+  /** done = how many steps are finished. */
+  show: (done, title, text) => {
+    document.getElementById('ekyc-status').innerHTML = `<h2 class="nv-h2">${UI.esc(title)}</h2><p class="nv-muted">${UI.esc(text)}</p>`;
+    document.getElementById('ekyc-steps').innerHTML = EkycPage.STEPS.map((step, i) => `<li>${UI.row({
+      lead: `<span class="nv-ring font-bold">${i < done ? UI.icon('check') : i + 1}</span>`,
+      title: step,
+      end: i < done ? UI.status('Xong', 'ok') : ''
+    })}</li>`).join('');
+  },
+
   bindEvents: () => {
-    document.getElementById('btn-scan').addEventListener('click', async (e) => {
-      const btn = e.target;
-      const status = document.getElementById('ekyc-status');
-      btn.disabled = true;
-      btn.innerText = "Đang xử lý dữ liệu sinh trắc...";
-      
-      // Giả lập quá trình quét AI
+    document.getElementById('btn-scan').addEventListener('click', async (event) => {
+      const btn = event.currentTarget;
+      const here = () => btn.isConnected; // false once the person has left the page
+      UI.busy(btn, 'Đang xử lý…');
+      EkycPage.show(0, 'Đang quét khuôn mặt', 'Bước 1 trên 3');
+
+      // Giả lập quá trình quét
       await mockDelay(1500);
-      status.innerHTML = `<h3 class="font-bold text-status-success mb-1">Khớp dữ liệu: 99.8%</h3><p class="text-xs text-status-success">Đang trích xuất CCCD...</p>`;
-      
+      if (!here()) return;
+      EkycPage.show(1, 'Đang đọc thông tin căn cước', 'Bước 2 trên 3');
+
       await mockDelay(1500);
-      status.innerHTML = `<h3 class="font-bold text-status-success mb-1">Hoàn tất!</h3><p class="text-xs text-ai-muted">Đang thiết lập không gian làm việc...</p>`;
-      
+      if (!here()) return;
+      EkycPage.show(3, 'Hoàn tất', 'Đang về trang chủ');
+
       await mockDelay(1000);
+      if (!here()) return;
+      Toast.success('Đã chạy xong phần xác thực mô phỏng');
       router.navigate('dashboard');
     });
   }
 };
+
+window.EkycPage = EkycPage;

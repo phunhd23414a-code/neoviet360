@@ -1,57 +1,29 @@
-# NeoViet 360 – Card Security & Freeze SOP / Bảo mật thẻ và quy trình khóa thẻ
+# NeoViet 360 – Card Security & Freeze / Bảo mật thẻ và khóa thẻ
 
-Doc ID: card_security_and_freeze_sop · Category: card_rules · Persona: Global Multi-Currency
+## 1. Card data / Dữ liệu thẻ
 
-## 1. Card Types & Baseline Security / Các loại thẻ và bảo mật cơ bản
+NeoViet 360 hỗ trợ thẻ ghi nợ, thẻ tín dụng và thẻ ảo. Hệ thống chỉ lưu 4 số cuối và thương hiệu thẻ, không lưu số thẻ đầy đủ. Không chia sẻ PIN, CVV hoặc OTP với bất kỳ ai; trợ lý AI không bao giờ hỏi các thông tin này.
+Only the last 4 digits and the brand of a card are stored. Never share your PIN, CVV or OTP; the assistant never asks for them.
 
-- Debit card: linked to a checking account; PIN + chip; contactless limit 1,000,000 VND per tap.
-- Credit card: revolving limit; 3-D Secure mandatory for online payments; statement on the 1st of each month.
-- Virtual card: instant issue, single-use or merchant-locked, ideal for online and foreign merchants; can be deleted at any time.
-- Thẻ ghi nợ, thẻ tín dụng và thẻ ảo đều bắt buộc xác thực 3-D Secure cho giao dịch trực tuyến.
+## 2. Freezing a card / Khóa thẻ tạm thời
 
-Baseline rules / Quy tắc chung:
-- Never share PIN, CVV or OTP. NeoViet staff and the AI assistant never ask for them.
-- Enable push alerts for every card transaction.
-- Overseas and online usage can be toggled per card in the app.
-- Không bao giờ chia sẻ PIN, CVV hoặc OTP.
+- Khóa thẻ trong màn hình Thẻ, hoặc yêu cầu trợ lý AI tạo đề xuất khóa thẻ rồi bấm xác nhận. API: `PUT /api/cards/:id/freeze`, chỉ chủ thẻ dùng được.
+- Khi thẻ đang khóa, mọi yêu cầu thanh toán mới bằng thẻ đó bị từ chối với lỗi "Card is frozen".
+- Thẻ bị khóa không bị hủy: 4 số cuối, hạn mức và ngày hết hạn giữ nguyên. Giao dịch đã hoàn tất không bị ảnh hưởng.
+- While a card is frozen, every new card payment is refused. The card is not cancelled and settled payments are not affected.
 
-## 2. Instant Temporary Freeze / Khóa thẻ tạm thời ngay lập tức
+## 3. Unfreezing a card / Mở khóa thẻ và xác minh
 
-Endpoint: `PUT /api/cards/:id/freeze` (authenticated, owner only).
+Chủ thẻ đang đăng nhập có thể mở khóa trong màn hình Thẻ, qua cùng API `PUT /api/cards/:id/freeze` (gọi lại sẽ đổi trạng thái). Ứng dụng hiện không yêu cầu OTP hay sinh trắc học khi mở khóa. Trợ lý AI không mở khóa thẻ.
+The signed-in owner unfreezes the card on the Cards screen. The app does not ask for an OTP or biometrics for this. The assistant cannot unfreeze cards.
 
-- Effect: all new authorizations (POS, ATM, online, contactless) are declined within seconds.
-- Not affected: recurring pre-authorized subscriptions already settled, refunds, and incoming credits.
-- A frozen card keeps its number, limit and expiry; it is not cancelled.
-- Every freeze is written to the audit log with timestamp, actor, reason and source (user or AI-approved).
-- The AI assistant may only recommend a freeze; the user must approve it (see anomaly triage SOP, Human-in-the-Loop).
+## 4. Disputes / Tra soát, khiếu nại giao dịch thẻ
 
-Khóa tạm thời có hiệu lực trong vài giây, không hủy thẻ và có thể mở lại.
+NeoViet 360 chưa có chức năng mở yêu cầu tra soát, tạm hoàn tiền hay cấp lại thẻ. Khi thấy giao dịch lạ, hãy khóa thẻ ngay rồi liên hệ ngân hàng phát hành thẻ. Quyền tra soát và thời hạn xử lý theo pháp luật được quy định tại Thông tư 18/2024/TT-NHNN.
+The app has no dispute, provisional credit or card replacement feature. Freeze the card, then contact the bank that issued it.
 
-## 3. Unfreeze Verification / Xác minh khi mở khóa thẻ
+## 5. Warning signs / Dấu hiệu cần khóa thẻ
 
-Unfreezing requires identity re-verification:
-1. User signs in and confirms via OTP or biometric.
-2. System shows the last 5 declined or suspicious transactions for review.
-3. User explicitly confirms "I recognise all recent activity" or files a dispute.
-4. If a fraud dispute is open on the card, unfreeze is blocked and the card is replaced instead.
-5. After 3 failed verification attempts, unfreeze is locked for 30 minutes and support is notified.
-
-Mở khóa yêu cầu OTP hoặc sinh trắc học, và người dùng phải rà soát các giao dịch gần nhất.
-
-## 4. Disputed Charge Workflow (24/7) / Quy trình khiếu nại giao dịch 24/7
-
-1. Report: via app, hotline or chat at any time, 24/7.
-2. Immediate action: freeze the card first if the charge looks fraudulent.
-3. Case opened: a ticket ID is issued within 15 minutes; the user gives merchant, date, amount and reason.
-4. Provisional credit: for confirmed card-not-present fraud under 20,000,000 VND, provisional credit within 2 business days.
-5. Investigation: 10 business days domestic, up to 45 days for international merchants.
-6. Resolution: charge reversed, or user notified with evidence; replacement card issued free if compromised.
-
-Khiếu nại trong vòng 60 ngày kể từ ngày sao kê để được bảo vệ đầy đủ.
-
-## 5. Escalation & Red Flags / Cảnh báo và leo thang
-
-- Red flags: multiple small online charges in minutes, first-time foreign merchant with a high value, ATM withdrawals in two countries within hours.
-- On a red flag, notify the user immediately and recommend a freeze; do not freeze without approval unless the user triggered it.
-- Lost or stolen card: freeze, then request a replacement; the old card number is permanently retired.
-- Phishing reports go to the security team; the user should change their password and revoke active sessions.
+- Nhiều giao dịch nhỏ liên tiếp trong vài phút, giao dịch giá trị cao ở nơi chưa từng dùng, hoặc giao dịch lúc nửa đêm mà bạn không thực hiện.
+- Khi nghi ngờ, khóa thẻ trước rồi kiểm tra sau. Nếu mật khẩu có thể đã lộ, hãy đổi mật khẩu.
+- Several small charges within minutes, a large charge at an unknown merchant, or a late-night charge you did not make: freeze first, then check.

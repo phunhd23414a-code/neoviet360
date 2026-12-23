@@ -1,5 +1,5 @@
 /**
- * CLI seeder for NeoViet 360's 743-chunk Vietnamese Banking Regulation & SOP corpus
+ * CLI seeder for NeoViet 360's Vietnamese Banking Regulation & SOP corpus
  * (pre-embedded with gemini-embedding-001, 768d) into Supabase PostgreSQL `pgvector`.
  *
  * Usage:

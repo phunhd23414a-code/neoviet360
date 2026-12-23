@@ -223,14 +223,14 @@ async function runDispatch({
   return { topics, totals, expiry, card_recovery: cardRecoveryResult };
 }
 
-/** Bearer secret check (OUTBOX_DISPATCH_SECRET, or Vercel's CRON_SECRET); fails closed when unset. */
+/** Bearer secret check: OUTBOX_DISPATCH_SECRET (pg_cron, GitHub) or CRON_SECRET (Vercel cron); fails closed when neither is set. */
 function authorize(header, env = process.env) {
-  const secret = String(env.OUTBOX_DISPATCH_SECRET || env.CRON_SECRET || "");
-  if (secret.length < 16) return { ok: false, status: 503, error: "Outbox dispatch is not configured." };
+  const secrets = [env.OUTBOX_DISPATCH_SECRET, env.CRON_SECRET].map((s) => String(s || "")).filter((s) => s.length >= 16);
+  if (!secrets.length) return { ok: false, status: 503, error: "Outbox dispatch is not configured." };
   const given = String(header || "").replace(/^Bearer\s+/i, "");
-  const a = crypto.createHash("sha256").update(given).digest();
-  const b = crypto.createHash("sha256").update(secret).digest();
-  return crypto.timingSafeEqual(a, b) && given.length > 0 ? { ok: true } : { ok: false, status: 401, error: "Unauthorized." };
+  const digest = (value) => crypto.createHash("sha256").update(value).digest();
+  const matches = secrets.map((secret) => crypto.timingSafeEqual(digest(given), digest(secret)));
+  return matches.includes(true) ? { ok: true } : { ok: false, status: 401, error: "Unauthorized." };
 }
 
 module.exports = { BATCH_SIZES, CARD_RECOVERY_DEFAULTS, buildHandlers, buildCardRecovery, loadMerchantEndpoints, outcomeReserveMs, nextRunNumber, sweepTxOptions, sweepExpiredIntents, runDispatch, authorize };

@@ -1,183 +1,162 @@
 // neoviet360/global/fx-exchange.js
+// Exchange VND into another currency at the sample rates of data/fx-rates.json. A simulation: only this app's own numbers change.
 const FxExchangePage = {
-  // 1. GẮN THÊM: Biến lưu tỷ giá để hàm tính toán bên dưới có thể dùng chung
-  currentRates: null,
+  FEE: 0.005,
+  NAMES: { USD: 'Đô la Mỹ', EUR: 'Euro', JPY: 'Yên Nhật', GBP: 'Bảng Anh', SGD: 'Đô la Singapore' },
+
+  currentRates: null, // units of the currency for 1 VND
 
   render: async (container) => {
+    const show = (body) => {
+      container.innerHTML = UI.page(`
+        ${UI.pageHead({ title: 'Đổi ngoại tệ', back: 'marketplace', actions: `<span data-simulation-badge>${UI.simulated('Mô phỏng')}</span>` })}
+        ${body}`);
+    };
+
+    show(UI.loading(4, 'Đang tải tỷ giá…'));
     const fxData = await api.fetchJSON('./data/fx-rates.json');
-    const rates = fxData?.rates || { USD: 0.0000393, EUR: 0.0000361 };
-    
-    // Lưu tỷ giá vào biến dùng chung
-    FxExchangePage.currentRates = rates;
-    
-    const rateHtml = Object.keys(rates).map(currency => `
-      <div onclick="FxExchangePage.selectCurrency('${currency}')" class="layer-tertiary p-4 rounded-2xl flex justify-between items-center group cursor-pointer border border-transparent hover:border-status-highlight/50 transition-all">
-        <div class="flex items-center gap-4">
-          <div class="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center font-bold text-white text-[12px] group-hover:bg-status-highlight/10 group-hover:text-status-highlight transition-colors">${currency}</div>
-          <div class="text-white font-bold text-[15px]">${currency}/VND</div>
-        </div>
-        <div class="text-right">
-          <div class="text-white font-bold text-[15px]">${formatUtils.currency(1 / rates[currency], 'VND').replace('VND','₫')}</div>
-        </div>
-      </div>
-    `).join('');
+    if (state.currentPage !== 'fx-exchange') return; // left the page while it was loading
 
-    container.innerHTML = `
-      <div class="max-w-4xl mx-auto w-full pt-4 animate__animated animate__fadeIn">
-        <div class="flex items-center justify-between gap-3 mb-8">
-          <div class="flex items-center gap-3">
-            ${BackButton.render()}
-            <h2 class="text-xl font-bold text-white tracking-wide">Chuyển đổi ngoại tệ</h2>
-          </div>
-          <span data-simulation-badge class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-status-warning/15 text-status-warning border border-status-warning/40">Mô phỏng</span>
-        </div>
-        
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
-          <div class="layer-primary rounded-3xl p-6 flex flex-col justify-between">
-            <div>
-              <h3 class="text-white font-bold mb-4 text-[16px]">Quy Đổi Nhanh (0% Phí)</h3>
-              <div class="space-y-4">
-                <div class="bg-ai-surface border border-white/10 rounded-xl p-4">
-                  <div class="text-ai-muted text-[11px] mb-1 uppercase tracking-widest">Từ (VND)</div>
-                  <input type="number" id="fx-send-amount" value="1000000" oninput="FxExchangePage.calculate()" class="w-full bg-transparent text-2xl font-bold text-white outline-none">
-                </div>
-                <div class="flex justify-center -my-2 relative z-10"><div class="w-8 h-8 rounded-full bg-status-highlight text-black flex items-center justify-center shadow-[0_0_15px_rgba(0,245,255,0.5)]"><i data-lucide="arrow-down" class="w-4 h-4"></i></div></div>
-                <div class="bg-ai-surface border border-white/10 rounded-xl p-4">
-                  <div class="flex justify-between items-center mb-1">
-                    <select id="fx-target-currency" onchange="FxExchangePage.calculate()" class="bg-transparent text-ai-muted text-[11px] uppercase tracking-widest outline-none cursor-pointer">
-                      ${Object.keys(rates).map(cur => `<option value="${cur}">Nhận (${cur})</option>`).join('')}
-                    </select>
-                    <div id="fx-live-rate" class="text-status-success text-[11px] font-bold">Tỷ giá: Đang tải...</div>
-                  </div>
-                  <input type="text" id="fx-receive-amount" readonly class="w-full bg-transparent text-2xl font-bold text-status-success outline-none pointer-events-none">
-                </div>
-              </div>
-            </div>
-            
-            <button onclick="FxExchangePage.confirm()" id="btn-fx-confirm" class="w-full bg-status-highlight hover:bg-status-highlight/90 text-black py-4 rounded-xl font-bold text-[15px] transition-all shadow-[0_0_15px_rgba(0,245,255,0.4)] mt-6 flex items-center justify-center gap-2">
-              XÁC NHẬN CHUYỂN ĐỔI
-            </button>
-          </div>
+    const rates = fxData?.rates;
+    FxExchangePage.currentRates = rates || null;
+    if (!rates) {
+      show(UI.problem('Chưa tải được tỷ giá.', { retryId: 'btn-fx-retry' }));
+      document.getElementById('btn-fx-retry').addEventListener('click', () => FxExchangePage.render(container));
+      return;
+    }
+    const currencies = Object.keys(rates);
+    if (!currencies.length) {
+      show(UI.empty('Chưa có tỷ giá nào', { text: 'Bảng tỷ giá mẫu đang trống.', icon: 'arrow-left-right' }));
+      return;
+    }
 
-          <div class="layer-secondary rounded-3xl p-6">
-            <h3 class="text-white font-bold mb-4 text-[16px]">Bảng Giá Liên Ngân Hàng</h3>
-            <div class="space-y-3">
-              ${rateHtml}
-            </div>
-          </div>
+    const account = FxExchangePage.account();
+    const updated = fxData.updated ? new Date(`${fxData.updated}T00:00:00`).toLocaleDateString('vi-VN') : '';
+
+    show(`<div class="nv-split">
+      <form id="fx-form" class="nv-form content-start" novalidate>
+        ${UI.field({
+          id: 'fx-send-amount', label: 'Số tiền đổi', value: '1000000', money: true,
+          help: account ? `Trừ từ ${account.name || 'tài khoản'}, còn ${UI.money(account.balance, account.currency)}` : 'Bạn chưa có tài khoản để đổi tiền',
+          attrs: 'oninput="FxExchangePage.calculate()"'
+        })}
+        ${UI.field({
+          id: 'fx-target-currency', label: 'Đổi sang', type: 'select', value: currencies[0],
+          options: currencies.map((c) => [c, FxExchangePage.label(c)]), attrs: 'onchange="FxExchangePage.calculate()"'
+        })}
+        <div class="nv-mint">
+          <p id="fx-receive-label">Bạn nhận</p>
+          <output id="fx-receive-amount" for="fx-send-amount fx-target-currency" aria-labelledby="fx-receive-label"></output>
+          <p id="fx-live-rate" class="nv-muted"></p>
         </div>
-      </div>
-    `;
-    lucide.createIcons();
-    
-    // Gọi hàm tính toán lần đầu để tự động render số chuẩn thay vì fix cứng
-    setTimeout(() => FxExchangePage.calculate(), 100);
+        <div id="fx-cost"></div>
+        ${UI.button('Xem lại và đổi', { kind: 'main', type: 'submit', id: 'btn-fx-confirm', block: true })}
+      </form>
+      ${UI.section({
+        title: 'Tỷ giá mẫu',
+        note: `${updated ? `Ngày ${updated}. ` : ''}Không phải tỷ giá ngân hàng đang áp dụng. Chọn một dòng để đổi sang tiền đó.`,
+        body: UI.rows(currencies.map((c) => UI.row({
+          lead: `<span class="nv-ring text-[14px] font-bold">${UI.esc(c)}</span>`,
+          title: FxExchangePage.NAMES[c] || c,
+          note: `1 ${c}`,
+          value: UI.money(1 / rates[c]),
+          valueClass: 'nv-num',
+          tap: true,
+          attrs: `data-fx="${UI.esc(c)}"`
+        })))
+      })}
+    </div>`);
+
+    document.getElementById('fx-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      FxExchangePage.confirm();
+    });
+    container.querySelectorAll('[data-fx]').forEach((row) => row.addEventListener('click', () => FxExchangePage.selectCurrency(row.dataset.fx)));
+    FxExchangePage.calculate();
   },
 
-  // 2. GẮN THÊM: Hàm tính toán tự động dựa trên file JSON của bạn
+  label: (currency) => (FxExchangePage.NAMES[currency] ? `${FxExchangePage.NAMES[currency]} (${currency})` : currency),
+
+  /** The account the money comes from. */
+  account: () => state.accounts.find((a) => a.type === 'payment') || state.accounts[0],
+
+  /** 39,30 USD */
+  foreign: (amount, currency) => `${amount.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+
+  /** What the form says right now. */
+  quote: () => {
+    const amountVND = MoneyInput.read(document.getElementById('fx-send-amount'));
+    const currency = document.getElementById('fx-target-currency').value;
+    const rate = FxExchangePage.currentRates[currency];
+    const fee = amountVND * FxExchangePage.FEE;
+    return { amountVND, currency, rate, receiveAmt: amountVND * rate, fee, totalVND: amountVND + fee };
+  },
+
+  costs: ({ fee, totalVND }) => [
+    [`Phí ${UI.percent(FxExchangePage.FEE * 100)}`, UI.money(fee)],
+    ['Tổng tiền trừ', { html: `<b>${UI.esc(UI.money(totalVND))}</b>` }]
+  ],
+
   calculate: () => {
-    const rates = FxExchangePage.currentRates;
-    if (!rates) return;
-    
-    const sendInput = document.getElementById('fx-send-amount');
-    const receiveInput = document.getElementById('fx-receive-amount');
-    const targetSelect = document.getElementById('fx-target-currency');
-    const ticker = document.getElementById('fx-live-rate');
-    
-    const currency = targetSelect.value;
-    const rateMultiplier = rates[currency]; // Vd: 0.0000393
-    const vndToCurrencyRate = 1 / rateMultiplier; // Vd: ~25445
-    
-    const sendVND = parseFloat(sendInput.value) || 0;
-    const receiveAmt = sendVND * rateMultiplier;
-    
-    const symbol = currency === 'USD' ? '$' : (currency === 'EUR' ? '€' : currency);
-    
-    ticker.innerText = `Tỷ giá: 1 ${currency} = ${formatUtils.currency(vndToCurrencyRate, 'VND').replace('VND','₫')}`;
-    receiveInput.value = `${symbol} ${receiveAmt.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+    if (!FxExchangePage.currentRates || !document.getElementById('fx-send-amount')) return;
+    const quote = FxExchangePage.quote();
+    const text = FxExchangePage.foreign(Math.max(0, quote.receiveAmt), quote.currency);
+    document.getElementById('fx-receive-amount').innerHTML = `<span class="nv-amount nv-amount-lg whitespace-normal" style="--len:${text.length + 3}">${UI.esc(text)}</span>`;
+    document.getElementById('fx-live-rate').textContent = `Tỷ giá: 1 ${quote.currency} = ${UI.money(1 / quote.rate)}`;
+    document.getElementById('fx-cost').innerHTML = UI.facts(FxExchangePage.costs({ fee: Math.max(0, quote.fee), totalVND: Math.max(0, quote.totalVND) }));
+    UI.fieldError('fx-send-amount');
   },
-  // Hàm xử lý khi người dùng bấm vào một đồng tiền bên cột phải
+
+  /** A line of the rate list was chosen. */
   selectCurrency: (currency) => {
     const targetSelect = document.getElementById('fx-target-currency');
-    if (targetSelect) {
-      targetSelect.value = currency; // Tự động đổi dropdown sang đồng tiền tương ứng
-      FxExchangePage.calculate();    // Cập nhật lại số tiền tính toán
-    }
+    if (!targetSelect) return;
+    targetSelect.value = currency;
+    FxExchangePage.calculate();
+    targetSelect.focus({ preventScroll: true });
+    targetSelect.scrollIntoView?.({ block: 'center' }); // on a phone the form is above the list
   },
-  // 3. GẮN THÊM: Hàm xử lý nút Xác nhận mở Modal xác nhận
+
   confirm: async () => {
-    const sendInput = document.getElementById('fx-send-amount');
-    const targetSelect = document.getElementById('fx-target-currency');
-    const rates = FxExchangePage.currentRates;
-
-    const amountVND = parseFloat(sendInput.value) || 0;
-    if (amountVND <= 0) {
-      alert('Vui lòng nhập số tiền hợp lệ');
+    const quote = FxExchangePage.quote();
+    const { amountVND, currency, rate, receiveAmt, fee, totalVND } = quote;
+    const account = FxExchangePage.account();
+    const problem = amountVND <= 0 ? 'Nhập số tiền lớn hơn 0.'
+      : !account ? 'Bạn chưa có tài khoản để đổi tiền.'
+        : account.balance < totalVND ? `Số dư không đủ. Cần ${UI.money(totalVND)}, gồm cả phí ${UI.percent(FxExchangePage.FEE * 100)}.` : '';
+    UI.fieldError('fx-send-amount', problem);
+    if (problem) {
+      const input = document.getElementById('fx-send-amount');
+      input.focus({ preventScroll: true });
+      input.scrollIntoView?.({ block: 'center' }); // clear of the top bar
       return;
     }
 
-    const currency = targetSelect.value;
-    const rate = rates[currency];
-    const receiveAmt = amountVND * rate;
-    const fee = amountVND * 0.005; // 0.5% fee
-    const totalVND = amountVND + fee;
-
-    const account = state.accounts.find(a => a.type === 'payment') || state.accounts[0];
-    if (account.balance < totalVND) {
-      alert('Số dư không đủ để thực hiện giao dịch (bao gồm phí 0.5%)');
-      return;
-    }
-
-    const html = `
-      <div class="p-8 border-b border-white/5">
-        <h3 class="text-white text-xl font-bold mb-6 text-center">Xác nhận quy đổi</h3>
-        
-        <div class="space-y-4">
-          <div class="flex justify-between items-center">
-            <span class="text-ai-muted text-sm">Số tiền gửi</span>
-            <span class="text-white font-bold">${formatUtils.currency(amountVND)}</span>
-          </div>
-          <div class="flex justify-between items-center">
-            <span class="text-ai-muted text-sm">Số tiền nhận</span>
-            <span class="text-status-success font-bold">${receiveAmt.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} ${currency}</span>
-          </div>
-          <div class="flex justify-between items-center">
-            <span class="text-ai-muted text-sm">Tỷ giá áp dụng</span>
-            <span class="text-white font-mono text-xs">1 ${currency} = ${formatUtils.currency(1/rate)}</span>
-          </div>
-          <div class="flex justify-between items-center">
-            <span class="text-ai-muted text-sm">Phí dịch vụ (0.5%)</span>
-            <span class="text-status-alert font-bold">${formatUtils.currency(fee)}</span>
-          </div>
-          <div class="pt-4 border-t border-white/5 flex justify-between items-center">
-            <span class="text-white font-bold">Tổng thanh toán</span>
-            <span class="text-status-highlight text-lg font-black">${formatUtils.currency(totalVND)}</span>
-          </div>
-        </div>
-      </div>
-      <div class="p-6 flex gap-4">
-        <button onclick="Modal.close()" class="flex-1 py-4 rounded-xl bg-white/5 text-white font-bold hover:bg-white/10 transition-all">
-          HỦY
-        </button>
-        <button onclick="FxExchangePage.execute('${currency}', ${amountVND}, ${receiveAmt}, ${fee})" id="btn-fx-execute" class="flex-1 bg-status-highlight text-black py-4 rounded-xl font-bold hover:shadow-[0_0_20px_rgba(0,245,255,0.4)] transition-all">
-          XÁC NHẬN
-        </button>
-      </div>
-    `;
-    Modal.open(html);
-    lucide.createIcons();
+    UI.dialog({
+      title: 'Xác nhận đổi ngoại tệ',
+      body: `
+        ${UI.facts([
+          ['Số tiền đổi', UI.money(amountVND)],
+          ['Bạn nhận', FxExchangePage.foreign(receiveAmt, currency)],
+          ['Tỷ giá', `1 ${currency} = ${UI.money(1 / rate)}`],
+          ...FxExchangePage.costs(quote),
+          ['Trừ từ', account.name || 'Tài khoản']
+        ])}
+        ${UI.notice('Đây là giao dịch mô phỏng. Không có tiền thật được đổi.')}`,
+      actions: `
+        ${UI.button('Huỷ', { attrs: 'data-do="close"' })}
+        ${UI.button('Đổi tiền', { kind: 'main', id: 'btn-fx-execute' })}`
+    });
+    document.getElementById('btn-fx-execute').addEventListener('click', () => FxExchangePage.execute(currency, amountVND, receiveAmt, fee));
   },
 
   execute: async (currency, amountVND, receiveAmt, fee) => {
-    const btn = document.getElementById('btn-fx-execute');
-    btn.disabled = true;
-    btn.innerHTML = '<i class="animate-spin" data-lucide="loader"></i> ĐANG XỬ LÝ...';
-    lucide.createIcons();
+    UI.busy(document.getElementById('btn-fx-execute'), 'Đang đổi…');
 
     await mockDelay(2000);
 
     const totalVND = amountVND + fee;
-    const account = state.accounts.find(a => a.type === 'payment') || state.accounts[0];
+    const account = FxExchangePage.account();
 
     // Cập nhật số dư
     state.updateAccountBalance(account.id, account.balance - totalVND);
@@ -197,27 +176,7 @@ const FxExchangePage = {
     });
 
     Modal.close();
-    
-    // Show success toast
-    const toast = document.createElement('div');
-    toast.className = 'animate__animated animate__fadeInUp glass-layer border-l-4 border-status-success p-4 rounded-xl shadow-2xl flex items-center gap-3 pointer-events-auto';
-    toast.innerHTML = `
-      <div class="w-8 h-8 rounded-full bg-status-success/20 flex items-center justify-center text-status-success">
-        <i data-lucide="check-circle" class="w-5 h-5"></i>
-      </div>
-      <div>
-        <p class="text-white text-sm font-bold">Giao dịch thành công!</p>
-        <p class="text-ai-muted text-xs">Đã đổi thành công sang ${receiveAmt.toFixed(2)} ${currency}</p>
-      </div>
-    `;
-    document.getElementById('toast-container').appendChild(toast);
-    lucide.createIcons();
-    
-    setTimeout(() => {
-      toast.classList.replace('animate__fadeInUp', 'animate__fadeOutDown');
-      setTimeout(() => toast.remove(), 500);
-    }, 3000);
-
+    Toast.success(`Đã đổi sang ${FxExchangePage.foreign(receiveAmt, currency)} (mô phỏng)`);
     router.navigate('dashboard');
   }
 };

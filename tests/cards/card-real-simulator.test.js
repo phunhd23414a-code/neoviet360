@@ -111,8 +111,9 @@ describe("card recovery through the dispatcher and the real simulator", { skip: 
   });
 
   it("closes an authorization the network never received", async () => {
+    // Without the wake-up check, as when the network dies right after it answered: the payment row exists already.
     const start = await balance();
-    const service = createCardAuthService({ db: dyingDb(), issuer: issuer({ baseUrl: "http://127.0.0.1:1" }), logger: quiet });
+    const service = createCardAuthService({ db: dyingDb(), issuer: issuer({ baseUrl: "http://127.0.0.1:1", wakeTimeoutMs: 0 }), logger: quiet });
     const err = await pay(service).then(() => null, (e) => e);
     assert.equal(err?.statusCode, 503);
 

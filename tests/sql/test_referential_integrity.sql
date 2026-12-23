@@ -42,9 +42,10 @@ FROM (
 ) AS m
 CROSS JOIN (
     SELECT
-        COALESCE(SUM(amount), 0) AS raw_expense_sum
+        COALESCE(SUM(amount_vnd), 0) AS raw_expense_sum
     FROM analytics.fact_transaction
     WHERE transaction_type = 'EXPENSE'
       AND transaction_status = 'COMPLETED'
 ) AS raw
-WHERE ABS(m.monthly_expense_sum - raw.raw_expense_sum) > 1.0;
+WHERE ABS(m.monthly_expense_sum - raw.raw_expense_sum) > 1.0
+HAVING COUNT(*) > 0;

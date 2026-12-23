@@ -8,7 +8,8 @@ const {
   getDemoQrPayTransactions,
   getDemoScheduledPayments,
   getDemoBills,
-  getDemoSplitBills
+  getDemoSplitBills,
+  findDemo
 } = require("../utils/dbHealth");
 const {
   validateBody,
@@ -205,7 +206,7 @@ const updateScheduledPayment = asyncHandler(async (req, res) => {
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
-    const base = getDemoScheduledPayments(req.userId).find((p) => p.id === req.params.id) || getDemoScheduledPayments(req.userId)[0];
+    const base = findDemo(getDemoScheduledPayments(req.userId), req.params.id, "Scheduled payment not found");
     return res.json({ ...base, ...updatePayload, mode: "demo" });
   }
   const payment = await prisma.scheduledPayment.findUnique({ where: { id: req.params.id } });
@@ -224,6 +225,7 @@ const updateScheduledPayment = asyncHandler(async (req, res) => {
 const deleteScheduledPayment = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
+    findDemo(getDemoScheduledPayments(req.userId), req.params.id, "Scheduled payment not found");
     return res.json({ message: "Scheduled payment deleted", mode: "demo" });
   }
   const payment = await prisma.scheduledPayment.findUnique({ where: { id: req.params.id } });
@@ -238,7 +240,7 @@ const toggleScheduledPayment = asyncHandler(async (req, res) => {
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
-    const base = getDemoScheduledPayments(req.userId).find((p) => p.id === req.params.id) || getDemoScheduledPayments(req.userId)[0];
+    const base = findDemo(getDemoScheduledPayments(req.userId), req.params.id, "Scheduled payment not found");
     return res.json({ ...base, isActive: !base.isActive, mode: "demo" });
   }
   const payment = await prisma.scheduledPayment.findUnique({ where: { id: req.params.id } });
@@ -261,13 +263,13 @@ const payBill = asyncHandler(async (req, res) => {
 
   res.set("X-NeoViet-Mode", "demo");
   const now = new Date().toISOString();
-  const existing = billId ? getDemoBills(req.userId).find((b) => b.id === billId) : null;
+  const existing = billId ? findDemo(getDemoBills(req.userId), billId, "Bill not found") : null;
   return res.json({
     ...(existing || {
-      id: billId || `bill-demo-${Date.now()}`,
+      id: `bill-demo-${Date.now()}`,
       userId: req.userId,
-      name: billerCode ? `${billerCode} (${customerCode || "KH"})` : "Hóa đơn dịch vụ",
-      amount: amount || 1250000,
+      name: `${billerCode} (${customerCode || "KH"})`,
+      amount,
       category: "UTILITIES",
       dueDate: now,
       isRecurring: Boolean(recurring),
@@ -288,7 +290,7 @@ const settleSplitBill = asyncHandler(async (req, res) => {
   }
 
   res.set("X-NeoViet-Mode", "demo");
-  const base = getDemoSplitBills(req.userId).find((s) => s.id === splitBillId) || getDemoSplitBills(req.userId)[0];
+  const base = findDemo(getDemoSplitBills(req.userId), splitBillId, "Split bill not found");
   return res.json({ ...base, status: "SETTLED", updatedAt: new Date().toISOString(), mode: "demo", simulated: true, label: "Mô phỏng" });
 });
 

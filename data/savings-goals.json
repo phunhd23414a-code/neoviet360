@@ -1,1 +1,26 @@
-[]
+[
+  {
+    "id": "goal-demo-001",
+    "accountId": "ACC-002",
+    "name": "Quỹ mua nhà căn hộ",
+    "targetAmount": 500000000,
+    "currentAmount": 55000000,
+    "deadline": "2027-12-31T00:00:00.000Z"
+  },
+  {
+    "id": "goal-demo-002",
+    "accountId": "ACC-002",
+    "name": "Du lịch Nhật Bản mùa thu",
+    "targetAmount": 80000000,
+    "currentAmount": 20000000,
+    "deadline": "2026-10-15T00:00:00.000Z"
+  },
+  {
+    "id": "goal-demo-003",
+    "accountId": "ACC-002",
+    "name": "Quỹ dự phòng 6 tháng",
+    "targetAmount": 120000000,
+    "currentAmount": 25000000,
+    "deadline": "2026-12-31T00:00:00.000Z"
+  }
+]

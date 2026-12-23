@@ -20,7 +20,8 @@ network simulator written in Go. Full design and runbook: **[docs/PLATFORM.md](d
 ```text
  transfer / SePay receipt / intent status ──(same DB transaction)──▶ outbox_events
                                                                           │
-     GitHub Actions every 10 min ──Bearer──▶ POST /api/internal/outbox/dispatch (20 s budget)
+     pg_cron every minute, if work is due ──Bearer──▶ POST /api/internal/outbox/dispatch (20 s budget)
+     (backstops: GitHub Actions every 10 min, Vercel cron once a day)
                                                                           │
               ┌───────────────────────────────┬───────────────────────────┴──────────────┐
               ▼                               ▼                                          ▼
@@ -48,11 +49,10 @@ JSON logs, W3C trace context and a token-protected `/api/metrics` are live; no O
 has gone through it, and everything runs on free tiers. Known limits:
 [PLATFORM.md §10](docs/PLATFORM.md#10-known-limits).
 
-**Tests (run 2026-12-22 on `431199d`):**
-- `npm test`: **406 tests, 60 suites, 406 pass, 0 fail**. 218 of them are in the 10 test files added by
-  N1–N5 (outbox, dispatcher, AML link, webhooks and SSRF, intent expiry, card authorization and recovery).
+**Tests:**
+- `npm test` (2026-12-23): **520 tests, 518 pass, 0 fail, 2 skipped** (one needs Linux with `jq`, one waits for the new UI).
   The database tests run on in-process PGlite with the real migrations, never against live services.
-- `cd iso8583-sim; go test ./...` (Go 1.27.5): `ok` for `internal/gateway`, `internal/tcpserver`, `iso8583` and
+- `cd iso8583-sim; go test ./...` (2026-12-22, Go 1.27.5): `ok` for `internal/gateway`, `internal/tcpserver`, `iso8583` and
   `issuer`. That is 40 top-level tests, 54 with subtests (`go test -v`), 0 failures.
 
 Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESIGN.md) (VietQR collection) ·
@@ -89,9 +89,9 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
   - **Customer Segmentation:** `StandardScaler + K-Means` (`k = 4`) behavioral clustering.
 - **TypeScript GenAI Layer (`neoviet360-ai/`):**
   - **Guardrails & Observability:** Pre-LLM PII redaction (16-digit cards, `NV/GB/AL` account IDs, emails, VN phone numbers), prompt-injection & exfiltration filter, and structured JSON logging with secret masking.
-  - **Guarded NL2SQL:** `LangGraph.js StateGraph` (`generate_sql → validate_ast → execute_sql` with 1-turn `repair_sql` loop) + Vercel AI SDK `generateText` / Zod `Output.object` + PostgreSQL-only `node-sql-parser` AST validator whitelisting 7 `analytics.*` tables, enforcing `LIMIT <= 200`, and running inside `SET LOCAL TRANSACTION READ ONLY`.
+  - **Guarded NL2SQL:** `LangGraph.js StateGraph` (`generate_sql → validate_ast → execute_sql` with 1-turn `repair_sql` loop) + Vercel AI SDK `generateText` / Zod `Output.object` + PostgreSQL-only `node-sql-parser` AST validator whitelisting 7 `analytics.*` tables, enforcing `LIMIT <= 200`, and running inside `SET LOCAL TRANSACTION READ ONLY`. Every row shown comes from the SQL shown; while the warehouse is empty or offline the answer says there is no data yet. The warehouse holds 200 synthetic users, and answers from it say so.
   - **Banking Regulation & SOP RAG:** 743 chunks embedded with `gemini-embedding-001` (768d) — 719 legal chunks parsed by `Điều / khoản` from 8 official Vietnamese Government Gazette / SBV texts (`32/2024/QH15`, `52/2024/NĐ-CP`, `40/2024/TT-NHNN`, `18/2024/TT-NHNN`, `17/2024/TT-NHNN`, `50/2024/TT-NHNN`, `15/2024/TT-NHNN`, `20/2022/TT-NHNN`, provenance in [`data/ai/sources.json`](data/ai/sources.json)) + 24 internal SOP chunks. Served via Supabase `pgvector` (HNSW cosine) + PostgreSQL `tsvector` FTS RRF, with a compact float16 binary fallback (`data/ai/kb_vectors.f16`, 1.1 MB).
-  - **HITL Anomaly Triage & SSE Copilot:** Structured investigation reports grounded in Isolation Forest alerts and retrieved SOPs. Sensitive actions (`FREEZE_CARD`, `LOWER_BUDGET_LIMIT`) are never auto-executed — they register short-lived `PENDING` proposals requiring JWT-verified owner confirmation. Real-time streaming chat via `POST /api/ai/stream` (`Vercel AI SDK streamText` + tool calling + TTL cache).
+  - **HITL Anomaly Triage & SSE Copilot:** Structured investigation reports grounded in Isolation Forest alerts and retrieved SOPs. Sensitive actions (`FREEZE_CARD`, `LOWER_BUDGET_LIMIT`) are never auto-executed — they register short-lived `PENDING` proposals requiring JWT-verified owner confirmation, stored in PostgreSQL. Questions about the signed-in user's own spending use a tool bound to that user by the server. Real-time streaming chat via `POST /api/ai/stream` (`Vercel AI SDK streamText` + tool calling + TTL cache).
 
 ---
 
@@ -100,7 +100,8 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 ```text
                        ┌─────────────────────────────────────────────┐
                        │   GitHub Actions Keep-Alive (Every 3 Days)  │
-                       │   GET /api/health?force=true&wake=true      │
+                       │   GET /api/health; if the database is away, │
+                       │   POST /api/system/wake and check again     │
                        └─────────────────────┬───────────────────────┘
                                              ▼
 ┌──────────────────────────────┐     ┌────────────────────────────────────────┐
@@ -110,7 +111,7 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 │   • 6-Tab Analytics BI Hub   │     │  /api/ai/* (NL2SQL, RAG, Triage, SSE)  │
 │   • AI Copilot & HITL Panel  │     └───────────┬────────────────┬───────────┘
 └──────────────────────────────┘                 │                │
-                                    2.5s timeout │                │ Fallback
+                                    8 s timeout  │                │ Fallback
                                                  ▼                ▼
                                  ┌───────────────────────┐  ┌──────────────────────────┐
                                  │ Supabase PostgreSQL   │  │ Pre-Computed Snapshots   │
@@ -169,17 +170,17 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /api/health` | DB health, latency, serving mode (`live` / `demo`), and AI module readiness flags |
-| `POST /api/system/wake` | Triggers optional Supabase Management API restore |
+| `GET /api/health` | Database reachable or not (checked at most once a minute), serving mode (`live` / `demo`), and AI module readiness flags |
+| `POST /api/system/wake` | When the database is away: asks the Supabase Management API to restore it (needs `SUPABASE_ACCESS_TOKEN` and `SUPABASE_PROJECT_REF`) |
 | `GET /api/analytics/dashboard` | Full BI Hub + ML summary payload |
 | `GET /api/analytics/{summary,monthly-spending,category-breakdown,cashflow}` | Core KPIs, 18-month cashflow, category variance, FX breakdown |
 | `GET /api/analytics/{cohort-retention,anomalies,forecast,user-segments}` | Retention matrix, Isolation Forest alerts, forecasts, K-Means clusters |
 | `POST /api/ai/sql` | Guarded Text-to-SQL (`LangGraph.js` + PostgreSQL AST sandbox + Chart.js spec) |
 | `GET /api/ai/kb/search` | Hybrid `pgvector` + FTS RAG search (`?q=...&mode=hybrid\|vector\|fts&k=5`) |
 | `POST /api/ai/triage` | HITL Anomaly Triage report + `PENDING` action proposals |
-| `POST /api/ai/stream` | SSE Streaming Copilot with tool calling (`search_banking_kb`, `run_analytics_sql`, `propose_action`) |
+| `POST /api/ai/stream` | SSE Streaming Copilot with tool calling (`get_my_spending`, `search_banking_kb`, `run_analytics_sql`, `propose_action`) |
 | `POST /api/ai/actions/:actionId/{confirm,reject}` | JWT-gated HITL approval / rejection (owner-bound, 5-min TTL, idempotent) |
-| `POST /api/ai/kb/bootstrap` | Admin JWT-gated idempotent `pgvector` DDL + 743-chunk corpus seeder |
+| `POST /api/ai/kb/bootstrap` | Operator-only (`x-operator-secret` header checked against `AI_OPERATOR_SECRET`), idempotent `pgvector` DDL + corpus seeder |
 
 ---
 
@@ -211,13 +212,17 @@ npm install
 npm run build
 node neoviet360-backend/src/server.js
 ```
+`npm install` also compiles Tailwind to `styles/tailwind.css` (git-ignored). After adding Tailwind classes run `npm run build:css` (or `npm run build:css -- --watch`).
+
 Configure `DATABASE_URL`, `JWT_SECRET`, and `GEMINI_API_KEY` in `neoviet360-backend/.env` (see [`neoviet360-backend/.env.example`](neoviet360-backend/.env.example)).
 
 ### 2. Seed `pgvector` Corpus to PostgreSQL / Supabase
 ```bash
 node scripts/seed-pgvector-supabase.js
 ```
-Applies [`analytics/sql/11_pgvector_ai_knowledge.sql`](analytics/sql/11_pgvector_ai_knowledge.sql) and upserts all 743 precomputed 768d vectors into `analytics.ai_knowledge_chunks` without re-calling the embedding API.
+Applies [`analytics/sql/11_pgvector_ai_knowledge.sql`](analytics/sql/11_pgvector_ai_knowledge.sql) and upserts the committed 768d vectors into `analytics.ai_knowledge_chunks` without re-calling the embedding API, then deletes chunks that are no longer in the corpus.
+
+After editing `data/ai/banking_kb` or `data/ai/regulations`, run `node scripts/build-ai-kb-index.js` first (needs `GEMINI_API_KEY`; only new or changed chunks are embedded, `--check` lists what is out of date).
 
 ### 3. Re-run Python ETL & ML Pipeline
 ```bash
@@ -231,7 +236,7 @@ python -m src.pipeline.fetch_public_datasets
 
 ### 4. Run Tests & Evaluations
 ```bash
-# Node API, payments, outbox, webhooks and card suites (406 tests on 2026-12-22, 431199d)
+# Node API, payments, outbox, webhooks and card suites
 npm run build:ai
 npm test
 
@@ -254,6 +259,7 @@ python -m unittest discover -s tests/python -v
 ## Documentation & Notes
 
 - [Architecture](docs/architecture.md) · [AI Evaluation Report](docs/ai-eval-report.md) · [Data Dictionary](docs/data-dictionary.md) · [ML Methodology](docs/ml-methodology.md) · [Business Insights](docs/business-insights.md) · [Deployment Guide](DEPLOY_STEPS.md)
+- **Licence:** [MIT](LICENSE).
 - **Synthetic Data:** Analytical transactions (99,201 rows, `seed=42`) are deterministically generated with realistic Vietnamese/FX spending patterns; no real customer PII is stored.
 - **Legal Texts:** The 8 Vietnamese banking laws/circulars in `data/ai/` are parsed from publicly promulgated Government Gazette / SBV PDFs (`congbao.chinhphu.vn` / `datafiles.chinhphu.vn`) at issuance; cross-check consolidated or amending circulars for formal legal compliance.
 

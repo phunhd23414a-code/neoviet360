@@ -4,7 +4,7 @@
       "id": "budget-eating",
       "category": "eating",
       "label": "Ăn uống",
-      "limit": 5000000,
+      "limit": 8000000,
       "period": "month",
       "description": "Quán ăn, cà phê, giao hàng thực phẩm",
       "icon": "utensils",
@@ -15,11 +15,33 @@
       "id": "budget-shopping",
       "category": "shopping",
       "label": "Mua sắm",
-      "limit": 3000000,
+      "limit": 5000000,
       "period": "month",
       "description": "Quần áo, điện tử, hàng tiêu dùng",
       "icon": "shopping-bag",
       "color": "secondary",
+      "enabled": true
+    },
+    {
+      "id": "budget-transport",
+      "category": "transport",
+      "label": "Di chuyển",
+      "limit": 3000000,
+      "period": "month",
+      "description": "Taxi, xe buýt, vé máy bay",
+      "icon": "car",
+      "color": "info",
+      "enabled": true
+    },
+    {
+      "id": "budget-utilities",
+      "category": "utilities",
+      "label": "Hóa đơn",
+      "limit": 2000000,
+      "period": "month",
+      "description": "Điện, nước, internet, điện thoại",
+      "icon": "zap",
+      "color": "warning",
       "enabled": true
     },
     {
@@ -31,28 +53,6 @@
       "description": "Phim, âm nhạc, game, sự kiện",
       "icon": "music",
       "color": "secondary",
-      "enabled": true
-    },
-    {
-      "id": "budget-transport",
-      "category": "transport",
-      "label": "Giao thông",
-      "limit": 2000000,
-      "period": "month",
-      "description": "Taxi, xe buýt, gig economy",
-      "icon": "car",
-      "color": "info",
-      "enabled": false
-    },
-    {
-      "id": "budget-utilities",
-      "category": "utilities",
-      "label": "Tiện ích",
-      "limit": 1500000,
-      "period": "month",
-      "description": "Điện, nước, internet, điện thoại",
-      "icon": "zap",
-      "color": "warning",
       "enabled": false
     },
     {

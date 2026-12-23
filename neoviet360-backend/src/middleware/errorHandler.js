@@ -53,7 +53,10 @@ const PRISMA_ERROR_MAP = {
   P2028: {
     status: 503,
     message: "Transaction timed out. Please retry the request."
-  }
+  },
+  // The database is behind the code (missing table or column): our fault, not the caller's.
+  P2021: { status: 503, message: "Tính năng này tạm thời chưa dùng được. Vui lòng thử lại sau." },
+  P2022: { status: 503, message: "Tính năng này tạm thời chưa dùng được. Vui lòng thử lại sau." }
 };
 
 // Patterns that indicate internal errors we should hide

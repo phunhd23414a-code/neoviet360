@@ -13,6 +13,7 @@ const { outgoingHeaders } = require("../observability/context");
 
 const DEFAULTS = Object.freeze({
   timeoutMs: 5000,
+  wakeTimeoutMs: 15_000,
   reversalAttempts: 3,
   reversalBackoffMs: 250,
   authRetriesOn91: 1,
@@ -79,6 +80,7 @@ function resolveIssuerConfig(env = process.env) {
     enabled: true,
     baseUrl: url.toString().replace(/\/+$/, ""),
     timeoutMs: parsePositiveInt(env.ISO8583_TIMEOUT_MS, DEFAULTS.timeoutMs),
+    wakeTimeoutMs: parsePositiveInt(env.ISO8583_WAKE_TIMEOUT_MS, DEFAULTS.wakeTimeoutMs, { allowZero: true }),
     reversalAttempts: parsePositiveInt(env.ISO8583_REVERSAL_ATTEMPTS, DEFAULTS.reversalAttempts),
     reversalBackoffMs: parsePositiveInt(env.ISO8583_REVERSAL_BACKOFF_MS, DEFAULTS.reversalBackoffMs, { allowZero: true }),
     authRetriesOn91: parsePositiveInt(env.ISO8583_AUTH_RETRIES_ON_91, DEFAULTS.authRetriesOn91, { allowZero: true }),
@@ -88,6 +90,11 @@ function resolveIssuerConfig(env = process.env) {
     token: String(env.ISO8583_SIM_TOKEN || "").trim() || null
   };
 }
+
+// The simulator's free host sleeps after 15 idle minutes and then needs about 15 s to answer. A contact younger than
+// this proves it is awake.
+const AWAKE_MS = 10 * 60_000;
+const lastAnswerAt = new Map(); // base URL -> time of the last answer, for this instance
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -191,6 +198,7 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
       } catch {
         json = null;
       }
+      if (res.status < 500) lastAnswerAt.set(cfg.baseUrl, clock());
       return { status: res.status, json, sent: true };
     } catch (err) {
       if (controller.signal.aborted || (err && (err.name === "AbortError" || err.name === "TimeoutError"))) {
@@ -253,6 +261,37 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
       authCode,
       sent: true
     };
+  }
+
+  /**
+   * Wait until the network answers GET /health, before any money message is sent: a sleeping host would otherwise
+   * eat the authorization's own timeout and force a reversal. Off when wakeTimeoutMs is 0 or missing.
+   * @returns {Promise<boolean>} false: it did not wake up before `deadline`; nothing was sent.
+   */
+  async function wake({ deadline } = {}) {
+    if (!cfg.wakeTimeoutMs) return true;
+    if (clock() - (lastAnswerAt.get(cfg.baseUrl) ?? -Infinity) < AWAKE_MS) return true;
+    const until = Math.min(clock() + cfg.wakeTimeoutMs, deadline ?? Infinity);
+    for (let attempt = 1; until - clock() >= MIN_CALL_MS; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), until - clock());
+      try {
+        const res = await doFetch(`${cfg.baseUrl}/health`, { headers: { Accept: "application/json" }, signal: controller.signal });
+        await res.arrayBuffer();
+        if (res.status === 200) {
+          lastAnswerAt.set(cfg.baseUrl, clock());
+          if (attempt > 1) log.info("card network is awake", { attempt });
+          return true;
+        }
+      } catch {
+        // Not up yet; asked again below while time is left.
+      } finally {
+        clearTimeout(timer);
+      }
+      await wait(Math.min(500, Math.max(0, until - clock())));
+    }
+    log.warn("card network did not wake up in time", {});
+    return false;
   }
 
   /**
@@ -390,7 +429,7 @@ function createIssuerClient({ config, fetchImpl, logger, sleepImpl, now } = {}) 
     return out;
   }
 
-  return { enabled: true, config: cfg, authorize, reverse, status, now: clock };
+  return { enabled: true, config: cfg, wake, authorize, reverse, status, now: clock };
 }
 
 module.exports = {

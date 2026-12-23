@@ -9,7 +9,7 @@ WITH monthly_cat_actual AS (
         u.user_id,
         (f.date_key / 100) * 100 + 1 AS month_key,
         c.category_name,
-        SUM(f.amount) AS actual_spend,
+        SUM(f.amount_vnd) AS actual_spend,
         COUNT(*) AS tx_count
     FROM analytics.fact_transaction AS f
     JOIN analytics.dim_user AS u ON u.user_key = f.user_key
@@ -25,7 +25,7 @@ budget_comparison AS (
         a.category_name,
         a.actual_spend,
         COALESCE(
-            b.amount,
+            b.limit_amount,
             AVG(a.actual_spend) OVER (PARTITION BY a.user_id, a.category_name)
         ) AS budget_limit
     FROM monthly_cat_actual AS a

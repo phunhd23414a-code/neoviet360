@@ -4,6 +4,7 @@ const { spawnSync } = require('node:child_process');
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test-only-independent-review-signing-key';
 process.env.PAYMENTS_ENCRYPTION_KEY = 'test-only-independent-review-encryption-key';
+Object.assign(process.env, { GOOGLE_CLIENT_ID: 'g-id', GOOGLE_CLIENT_SECRET: 'g-secret', ZALO_APP_ID: 'z-id', ZALO_APP_SECRET: 'z-secret' });
 const jwt = require('jsonwebtoken');
 const auth = require('../../neoviet360-backend/src/controllers/auth.controller');
 const guard = require('../../neoviet360-backend/src/middleware/authGuard');
@@ -70,11 +71,12 @@ test('Google OAuth binds state to the initiating browser before token exchange',
 });
 test('Google OAuth accepts a matching state, rejects expired and cross-browser state', async () => {
   const { OAuth2Client } = require('google-auth-library');
-  const saved = { get: OAuth2Client.prototype.getToken, verify: OAuth2Client.prototype.verifyIdToken, upsert: prisma.user.upsert };
+  const saved = { get: OAuth2Client.prototype.getToken, verify: OAuth2Client.prototype.verifyIdToken, findFirst: prisma.user.findFirst, create: prisma.user.create };
   let exchanges = 0;
   OAuth2Client.prototype.getToken = async () => { exchanges++; return { tokens: { id_token: 'test' } }; };
-  OAuth2Client.prototype.verifyIdToken = async () => ({ getPayload: () => ({ email: 'oauth@example.test', sub: 'google-test' }) });
-  prisma.user.upsert = async () => ({ id: 'oauth', email: 'oauth@example.test' });
+  OAuth2Client.prototype.verifyIdToken = async () => ({ getPayload: () => ({ email: 'oauth@example.test', email_verified: true, sub: 'google-test' }) });
+  prisma.user.findFirst = async () => null;
+  prisma.user.create = async () => ({ id: 'oauth', email: 'oauth@example.test' });
   try {
     const a = new URL((await invoke(auth.googleStart)).url).searchParams.get('state');
     const b = new URL((await invoke(auth.googleStart)).url).searchParams.get('state');
@@ -87,16 +89,17 @@ test('Google OAuth accepts a matching state, rejects expired and cross-browser s
     assert.equal(exchanges, 1);
     assert.ok(valid.url.includes('token='));
   } finally {
-    OAuth2Client.prototype.getToken = saved.get; OAuth2Client.prototype.verifyIdToken = saved.verify; prisma.user.upsert = saved.upsert;
+    OAuth2Client.prototype.getToken = saved.get; OAuth2Client.prototype.verifyIdToken = saved.verify; prisma.user.findFirst = saved.findFirst; prisma.user.create = saved.create;
   }
 });
 test('Zalo OAuth binds signed state to httpOnly sameSite=lax cookie and rejects CSRF/replay', async () => {
   const axios = require('axios');
-  const saved = { post: axios.post, get: axios.get, upsert: prisma.user.upsert };
+  const saved = { post: axios.post, get: axios.get, findFirst: prisma.user.findFirst, create: prisma.user.create };
   let exchanges = 0;
   axios.post = async () => { exchanges++; return { data: { access_token: 'zalo-tok' } }; };
   axios.get = async () => ({ data: { id: 'z123', name: 'Zalo User', picture: { data: { url: 'https://example.test/a.png' } } } });
-  prisma.user.upsert = async () => ({ id: 'zalo-u', email: 'zalo-z123@neoviet360.local' });
+  prisma.user.findFirst = async () => null;
+  prisma.user.create = async () => ({ id: 'zalo-u', email: 'zalo-z123@neoviet360.local' });
   try {
     const start = await invoke(auth.zaloStart);
     const state = new URL(start.url).searchParams.get('state');
@@ -139,7 +142,7 @@ test('Zalo OAuth binds signed state to httpOnly sameSite=lax cookie and rejects 
     assert.equal(exchanges, 1);
     assert.ok(valid.url && valid.url.includes('token='));
   } finally {
-    axios.post = saved.post; axios.get = saved.get; prisma.user.upsert = saved.upsert;
+    axios.post = saved.post; axios.get = saved.get; prisma.user.findFirst = saved.findFirst; prisma.user.create = saved.create;
   }
 });
 test('missing idempotency storage fails closed outside explicit test mode', async () => {
@@ -164,7 +167,7 @@ test('a real session gets 503, never a simulated 201, when it transfers during a
   const req = (isMockToken) => ({
     isMockToken, method: 'POST', userId: 'u', user: { mock: true },
     headers: { 'idempotency-key': 'outage-transfer-key-0001' },
-    body: { fromAccountId: 'a', toAccountId: 'b', amount: 1000 }
+    body: { fromAccountId: 'ACC-001', toAccountId: 'ACC-002', amount: 1000 }
   });
   const real = await invoke(transfer, req(false));
   assert.equal(status(real), 503);
@@ -178,7 +181,7 @@ const legacyCases = [
   ['createEwalletTransaction', { toWallet: 'wallet', amount: 100 }],
   ['createQrPayTransaction', { qrData: 'qr', amount: 100 }],
   ['payBill', { billerCode: 'EVN', amount: 100 }],
-  ['settleSplitBill', { splitBillId: 'split' }]
+  ['settleSplitBill', { splitBillId: 'split-demo-001' }]
 ];
 for (const [name, body] of legacyCases) test(`legacy ${name} blocks real/outage users and labels mock results`, async () => {
   for (const mock of [false, true]) {

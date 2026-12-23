@@ -6,7 +6,8 @@ const prisma = require("../config/prisma");
 const { getPrismaTransactionOptions } = require("../utils/prismaTx");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
-const { shouldUseDemoFallback } = require("../utils/dbHealth");
+const { budgetWindow, spendingWhere, budgetLabel } = require("../utils/budgetSpending");
+const { shouldUseDemoFallback, getDemoAccounts, demoAccountId, findDemo } = require("../utils/dbHealth");
 const { validateBody, transferSchema } = require("../validation/schemas");
 const { verifyStepUpToken } = require("./auth.controller");
 const {
@@ -54,6 +55,18 @@ const transfer = asyncHandler(async (req, res) => {
       }
     }
 
+    // Nothing moves, but the answer follows the same rules as a real transfer.
+    const accounts = getDemoAccounts(req.userId);
+    const from = findDemo(accounts, demoAccountId(fromAccountId), "Source account not found");
+    const to = toAccountId
+      ? findDemo(accounts, demoAccountId(toAccountId), "Destination account not found")
+      : accounts.find((a) => a.accountNumber === toAccountNumber);
+    if (to?.id === from.id) throw httpError(400, "Cannot transfer to the same account");
+    if (from.currency !== (to?.currency || "VND")) {
+      throw httpError(422, `Cross-currency transfer is not supported (${from.currency} to ${to?.currency || "VND"})`);
+    }
+    if (amountDecimal.gt(from.balance)) throw httpError(400, "Insufficient balance");
+
     res.set("X-NeoViet-Mode", "demo");
     const now = new Date().toISOString();
     const demoTx = {
@@ -62,7 +75,7 @@ const transfer = asyncHandler(async (req, res) => {
       fromAccountId,
       toAccountId: toAccountId || `ext-${toAccountNumber}`,
       amount: Number(amountDecimal.toFixed(2)),
-      currency: "VND",
+      currency: from.currency,
       category: category || "TRANSFER",
       description: description || `Chuyển tiền đến ${toAccountNumber || toAccountId}`,
       type: "TRANSFER",
@@ -176,16 +189,14 @@ const transfer = asyncHandler(async (req, res) => {
         });
       }
 
-      const budgets = await tx.budget.findMany({
-        where: { userId: req.userId, category: category || "TRANSFER" }
-      });
+      // Limits are in đồng, and money moved to one's own account is not spent.
+      const countsAsSpending = fromCurrency === "VND" && to.userId !== req.userId;
+      const budgets = countsAsSpending
+        ? await tx.budget.findMany({ where: { userId: req.userId, category: category || "TRANSFER" } })
+        : [];
       for (const budget of budgets) {
         const spent = await tx.transaction.aggregate({
-          where: {
-            userId: req.userId,
-            category: budget.category,
-            createdAt: { gte: budget.startDate, lte: budget.endDate || new Date() }
-          },
+          where: { ...spendingWhere(req.userId, budgetWindow(budget)), category: budget.category },
           _sum: { amount: true }
         });
         const totalSpent = new Prisma.Decimal(spent._sum.amount || 0);
@@ -195,8 +206,8 @@ const transfer = asyncHandler(async (req, res) => {
             data: {
               userId: req.userId,
               type: "BUDGET",
-              title: "Budget Exceeded",
-              message: `You have exceeded your ${budget.category} budget of ${Number(limitDec.toFixed(2)).toLocaleString()} ${fromCurrency}`
+              title: "Vượt hạn mức chi tiêu",
+              message: `Bạn đã chi vượt hạn mức ${Number(limitDec.toFixed(0)).toLocaleString("vi-VN")} ₫ của mục ${budgetLabel(budget.category)}.`
             }
           });
         }

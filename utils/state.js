@@ -1,8 +1,7 @@
 // API trả về enum viết hoa và số dư Decimal dạng chuỗi; UI dùng type viết thường và số dư là số.
-const ACCOUNT_COLORS = { checking: '#1a56db', savings: '#047857', wallet: '#e02424' };
 const normalizeAccount = (row) => {
   const type = String(row.type || 'checking').toLowerCase();
-  return { ...row, type, balance: Number(row.balance) || 0, color: row.color || ACCOUNT_COLORS[type] || '#374151' };
+  return { ...row, type, balance: Number(row.balance) || 0 };
 };
 
 // Nội dung giao dịch do người dùng nhập và được các trang chèn thẳng vào HTML, nên thay mọi ký tự có thể
@@ -30,6 +29,16 @@ const normalizeTransaction = (row) => {
   };
 };
 
+// Hạn mức từ API (FOOD, limitAmount) và từ file demo (eating, limit) về cùng danh mục với giao dịch.
+const BUDGET_CATEGORIES = { eating: 'food', healthcare: 'health' };
+const normalizeBudget = (row) => {
+  const category = String(row.category || 'other').toLowerCase();
+  return {
+    category: safeText(BUDGET_CATEGORIES[category] || TX_CATEGORIES[category] || category),
+    limit: Number(row.limitAmount ?? row.limit) || 0
+  };
+};
+
 // Nơi lưu trữ data in-memory của toàn bộ app
 const state = {
   user: null, // Thông tin user đang login
@@ -38,12 +47,13 @@ const state = {
   fxRates: {}, 
   cryptoPrices: [],
   notifications: [],
-  budgets: {}, // Dữ liệu ngân sách theo danh mục
-  chatHistory: [], // Lưu lịch sử chat Gemini
+  budgets: [], // Hạn mức chi theo danh mục: [{ category, limit }]
+  chatHistory: [], // Lịch sử trò chuyện với trợ lý
   savings: [],
   goals: [],
   currentPage: 'login',
   isLoading: false,
+  loadError: { accounts: false, transactions: false, budgets: false }, // lần tải gần nhất bị lỗi (khác với danh sách rỗng)
   theme: 'light',
 
   // Phiên live (đăng nhập bằng DB thật): tài khoản phải lấy từ backend, không dùng file demo
@@ -56,9 +66,11 @@ const state = {
   // Tải lại tài khoản thật từ backend. Trả về false (giữ nguyên dữ liệu cũ) nếu không tải được.
   async refreshAccounts() {
     try {
+      this.loadError.accounts = true;
       const rows = await api.accounts.list();
       if (!Array.isArray(rows)) return false;
       this.accounts = rows.map(normalizeAccount);
+      this.loadError.accounts = false;
       return true;
     } catch (error) {
       console.error('Lỗi khi tải tài khoản từ máy chủ:', error);
@@ -69,12 +81,32 @@ const state = {
   // Tải lại lịch sử giao dịch thật (mới nhất trước). Trả về false và giữ dữ liệu cũ nếu không tải được.
   async refreshTransactions() {
     try {
+      this.loadError.transactions = true;
       const rows = await api.transactions.list({ limit: 100 });
       if (!Array.isArray(rows)) return false;
       this.transactions = rows.map(normalizeTransaction);
+      this.loadError.transactions = false;
       return true;
     } catch (error) {
       console.error('Lỗi khi tải giao dịch từ máy chủ:', error);
+      return false;
+    }
+  },
+
+  // Hạn mức chi mỗi tháng: phiên live lấy từ máy chủ, phiên demo dùng file demo. Trả về false nếu không tải được.
+  async refreshBudgets() {
+    try {
+      this.loadError.budgets = true;
+      const rows = this.isLiveSession()
+        ? await api.budgets.list()
+        : (await api.fetchJSON('./data/budgets.json'))?.budgets?.filter((b) => b.enabled !== false);
+      if (!Array.isArray(rows)) return false;
+      // Một danh mục chỉ giữ hạn mức mới nhất (máy chủ trả mới nhất trước), để một khoản chi không bị tính hai lần.
+      this.budgets = rows.map(normalizeBudget).filter((b, i, all) => b.limit > 0 && all.findIndex((o) => o.category === b.category) === i);
+      this.loadError.budgets = false;
+      return true;
+    } catch (error) {
+      console.error('Lỗi khi tải ngân sách:', error);
       return false;
     }
   },
@@ -95,8 +127,9 @@ const state = {
     this.accounts = [];
     this.transactions = [];
     this.notifications = [];
-    this.budgets = {};
+    this.budgets = [];
     this.chatHistory = [];
+    this.loadError = { accounts: false, transactions: false, budgets: false };
     try {
       localStorage.removeItem('neoviet_state');
     } catch (error) {
@@ -108,20 +141,19 @@ const state = {
   async initData() {
     try {
       const live = this.isLiveSession();
-      const [transactions, accounts, budgets] = await Promise.all([
+      const [transactions, accounts] = await Promise.all([
         live ? null : api.fetchJSON('./data/transactions.json'),
-        live ? null : api.fetchJSON('./data/accounts.json'),
-        api.fetchJSON('./data/budgets.json')
+        live ? null : api.fetchJSON('./data/accounts.json')
       ]);
 
       this.transactions = transactions || [];
       this.accounts = accounts || [];
-      this.budgets = budgets || {};
       
       console.log('State initialized with transactions:', this.transactions.length);
       
       // Load thêm data từ localStorage nếu có để ghi đè/cập nhật
       this.load();
+      this.loadError = { ...this.loadError, accounts: !accounts && !this.accounts.length, transactions: !transactions && !this.transactions.length };
 
       if (live) {
         // Không bao giờ hiển thị số dư hay giao dịch demo (file hoặc localStorage) cho phiên live

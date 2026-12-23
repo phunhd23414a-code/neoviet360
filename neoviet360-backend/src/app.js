@@ -28,6 +28,20 @@ const app = express();
 
 // Vercel terminates TLS one hop in front of the function; req.ip must be the real client for rate limits.
 app.set("trust proxy", 1);
+app.disable("x-powered-by");
+
+// Answers are JSON for one customer: never stored by a browser or proxy, framed, or run as a page.
+// A public route sets its own Cache-Control. The pages get their headers from vercel.json.
+app.use((_req, res, next) => {
+  res.set({
+    "Cache-Control": "private, no-store",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+  });
+  next();
+});
 
 // Request entry time: time-boxed handlers (card authorization) count their deadline
 // from here, so auth middleware and body parsing are inside the serverless budget.
