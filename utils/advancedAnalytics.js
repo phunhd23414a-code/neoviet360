@@ -54,7 +54,7 @@ const advancedAnalytics = {
         const invested = ['investment', 'crypto'].includes(tx.category);
         const note = tx.status === 'failed' ? 'Thất bại, không tính'
           : currency !== 'VND' ? 'Ngoại tệ, không quy đổi'
-            : tx.type === 'debit' && !spent ? 'Chuyển vào tiết kiệm, không phải chi tiêu'
+            : tx.type === 'debit' && !spent ? 'Chuyển giữa các tài khoản của bạn, không phải chi tiêu'
               : tx.status === 'pending' ? 'Đang xử lý' : '';
         return [
           Monthly.day(tx).split('-').reverse().join('/'),

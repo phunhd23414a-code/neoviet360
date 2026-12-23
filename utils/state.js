@@ -18,6 +18,7 @@ const normalizeTransaction = (row) => {
   return {
     id: safeText(row.id),
     accountId: safeText(row.fromAccountId || row.toAccountId || ''),
+    toAccountId: safeText(row.toAccountId || ''),
     type: String(row.type).toUpperCase() === 'INCOME' ? 'credit' : 'debit',
     amount: Number(row.amount) || 0,
     currency: safeText(row.currency || 'VND'),

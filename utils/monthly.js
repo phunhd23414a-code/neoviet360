@@ -10,9 +10,15 @@ const Monthly = {
     return Number.isNaN(date.getTime()) ? '' : this._day.format(date);
   },
 
+  /** Between two accounts of the same customer: the money did not leave. */
+  isOwnTransfer(tx) {
+    return Boolean(tx.toAccountId) && tx.toAccountId !== tx.accountId
+      && (state.accounts || []).some((account) => account.id === tx.toAccountId);
+  },
+
   isSpending(tx) {
     return tx.type === 'debit' && tx.status !== 'failed' && (tx.currency || 'VND') === 'VND'
-      && tx.category !== 'savings' && !/tiết kiệm/i.test(tx.merchant || '');
+      && tx.category !== 'savings' && !/tiết kiệm/i.test(tx.merchant || '') && !this.isOwnTransfer(tx);
   },
 
   isIncome(tx) {
