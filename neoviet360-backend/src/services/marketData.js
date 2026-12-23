@@ -76,24 +76,31 @@ async function quietly(what, fn) {
   }
 }
 
-function marketDataHandler({ sources, table, sample }) {
-  return asyncHandler(async (_req, res) => {
-    const db = (await checkDbAvailability()).available;
-    if (!db) res.set("X-NeoViet-Mode", "demo");
+/** The rows and whether the database is there. */
+async function read({ sources, table, sample }) {
+  const db = (await checkDbAvailability()).available;
+  const cached = (db && await quietly("reading the cache", () => prisma[table].findMany({ orderBy: { fetchedAt: "desc" }, take: 20 }))) || [];
+  if (cached.length && Date.now() - new Date(cached[0].fetchedAt).getTime() < FRESH_MS) return { db, rows: cached };
 
-    const cached = (db && await quietly("reading the cache", () => prisma[table].findMany({ orderBy: { fetchedAt: "desc" }, take: 20 }))) || [];
-    if (cached.length && Date.now() - new Date(cached[0].fetchedAt).getTime() < FRESH_MS) return res.json(cached);
-
-    const live = await fetchLive(sources);
-    if (!live) return res.json(cached.length ? cached : sample());
-    if (db) {
-      await quietly("writing the cache", () => prisma.$transaction([prisma[table].deleteMany(), prisma[table].createMany({ data: live })]));
-    }
-    return res.json(live);
-  });
+  const live = await fetchLive(sources);
+  if (!live) return { db, rows: cached.length ? cached : sample() };
+  if (db) {
+    await quietly("writing the cache", () => prisma.$transaction([prisma[table].deleteMany(), prisma[table].createMany({ data: live })]));
+  }
+  return { db, rows: live };
 }
 
+const FX = { sources: FX_SOURCES, table: "fxRate", sample: getDemoFxRates };
+const CRYPTO = { sources: CRYPTO_SOURCES, table: "cryptoPrice", sample: getDemoCryptoPrices };
+
+const marketDataHandler = (kind) => asyncHandler(async (_req, res) => {
+  const { db, rows } = await read(kind);
+  if (!db) res.set("X-NeoViet-Mode", "demo");
+  res.json(rows);
+});
+
 module.exports = {
-  getFxRates: marketDataHandler({ sources: FX_SOURCES, table: "fxRate", sample: getDemoFxRates }),
-  getCryptoPrices: marketDataHandler({ sources: CRYPTO_SOURCES, table: "cryptoPrice", sample: getDemoCryptoPrices })
+  getFxRates: marketDataHandler(FX),
+  getCryptoPrices: marketDataHandler(CRYPTO),
+  currentFxRates: async () => (await read(FX)).rows
 };

@@ -2,7 +2,8 @@
 // Points first, then what they buy and where they came from. The sign-in user carries no points (that was the old NaN):
 // a live session reads them from /api/rewards, a demo session from data/user.json and data/rewards.json.
 const RewardsPage = {
-  TIERS: { Silver: 'Bạc', Gold: 'Vàng', Platinum: 'Bạch kim' },
+  /** Sample ladder: [points, name], lowest first. The points decide the tier, so the two can never disagree. */
+  TIERS: [[0, 'Thành viên'], [2000, 'Bạc'], [5000, 'Vàng'], [15000, 'Bạch kim']],
 
   OFFERS: [
     { id: 1, title: 'Voucher Highlands 50k', points: 500, icon: 'coffee' },
@@ -35,6 +36,13 @@ const RewardsPage = {
     if (/^welcome bonus/i.test(text)) return 'Thưởng chào mừng';
     if (/^correction/i.test(text)) return 'Điều chỉnh điểm';
     return text || (reward.points < 0 ? 'Đổi điểm' : 'Điểm thưởng');
+  },
+
+  /** { tier, next, target }: next and target are missing at the top. */
+  tierOf: (points) => {
+    const reached = RewardsPage.TIERS.findLastIndex(([from]) => from <= Math.max(0, points));
+    const [target, next] = RewardsPage.TIERS[reached + 1] || [];
+    return { tier: RewardsPage.TIERS[reached][1], next, target };
   },
 
   number: (points) => Number(points).toLocaleString('vi-VN'),
@@ -79,21 +87,17 @@ const RewardsPage = {
   },
 
   summary: ({ points, simulated }) => {
-    const tier = window.auth?.getUser()?.tier || '';
-    const silver = tier === 'Silver';
-    const next = RewardsPage.TIERS[silver ? 'Gold' : 'Platinum'];
-    const target = silver ? 5000 : 15000;
-    const left = target - points;
+    const { tier, next, target } = RewardsPage.tierOf(points);
     return `<section class="nv-mint" aria-label="Điểm hiện có">
       <div class="flex flex-wrap items-center gap-3"><p>Điểm hiện có</p>${simulated ? UI.simulated() : ''}</div>
       ${points === null
         ? '<p class="nv-h2">Chưa có số điểm</p><p class="nv-muted">Tài khoản này chưa có dữ liệu điểm thưởng.</p>'
         : `<span class="nv-amount nv-amount-lg">${RewardsPage.number(points)}</span>
           <div class="grid gap-2 mt-3 max-w-[520px]">
-            ${UI.share((Math.max(0, points) / target) * 100, `Tiến độ lên hạng ${next}`)}
-            <p>${tier ? `Hạng hiện tại: ${UI.esc(RewardsPage.TIERS[tier] || tier)}. ` : ''}${left > 0
-              ? `Còn ${RewardsPage.number(left)} điểm để lên hạng ${next}${simulated ? '' : ' (mốc mô phỏng)'}.`
-              : `Đã đủ điểm cho hạng ${next}.`}</p>
+            ${next ? UI.share((Math.max(0, points) / target) * 100, `Tiến độ lên hạng ${next}`) : ''}
+            <p>Hạng hiện tại: ${tier}. ${next
+              ? `Còn ${RewardsPage.number(target - points)} điểm để lên hạng ${next}${simulated ? '' : ' (mốc mô phỏng)'}.`
+              : 'Đây là hạng cao nhất.'}</p>
           </div>`}
     </section>`;
   },

@@ -10,7 +10,7 @@
   {
     "id": "goal-demo-002",
     "accountId": "ACC-002",
-    "name": "Du lịch Nhật Bản mùa thu",
+    "name": "Du lịch Nhật Bản",
     "targetAmount": 80000000,
     "currentAmount": 20000000,
     "deadline": "2026-10-15T00:00:00.000Z"

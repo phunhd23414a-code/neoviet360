@@ -64,7 +64,7 @@ const ActivityPage = {
     container.querySelector('#btn-activity-retry')?.addEventListener('click', async (e) => {
       e.currentTarget.disabled = true;
       e.currentTarget.textContent = 'Đang tải…';
-      if (state.isLiveSession()) await state.refreshTransactions();
+      if (state.isLiveSession()) await state.reloadTransactions();
       else await state.initData();
       if (state.currentPage === 'activity') this.render(container);
     });
@@ -204,18 +204,18 @@ const ActivityPage = {
   // ---- CSV: always the whole history, whatever the filters show ----
   exportCsv() {
     const transactions = state.transactions || [];
-    const headers = ['Ma giao dich', 'Thoi gian', 'Nguoi nhan/Don vi', 'Danh muc', 'Loai', 'So tien', 'Tien te', 'Trang thai'];
-    const rows = transactions.map((tx) => [
+    const headers = ['Mã giao dịch', 'Thời gian', 'Nội dung', 'Danh mục', 'Loại', 'Số tiền', 'Loại tiền', 'Trạng thái'];
+    const rows = UI.newest(Infinity, transactions).map((tx) => [
       tx.id || '',
-      new Date(tx.timestamp).toLocaleString('vi-VN'),
+      Monthly.day(tx) ? new Date(UI.time(tx)).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '',
       tx.merchant || '',
-      tx.category || '',
-      tx.type || '',
-      tx.amount || 0,
+      UI.category(tx)[0],
+      Monthly.isOwnTransfer(tx) ? 'Chuyển giữa tài khoản của bạn' : tx.type === 'credit' ? 'Tiền vào' : 'Tiền ra',
+      tx.type === 'credit' ? tx.amount || 0 : -(tx.amount || 0),
       tx.currency || 'VND',
-      tx.status || ''
+      UI.TX_STATUS[tx.status || 'success'] || 'Thất bại'
     ]);
-    advancedAnalytics.exportToCSV(headers, rows, `NeoViet_Statement_${new Date().toISOString().slice(0, 10)}.csv`);
+    advancedAnalytics.exportToCSV(headers, rows, `NeoViet_SaoKe_${DemoDates.vnDay()}.csv`);
     Toast.success(`Đã tải tệp CSV gồm toàn bộ ${transactions.length.toLocaleString('vi-VN')} giao dịch`);
   }
 };

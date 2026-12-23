@@ -3,7 +3,7 @@
     "id": "PRD-01", 
     "name": "Thẻ tín dụng NeoViet Platinum", 
     "type": "card", 
-    "desc": "Hoàn tiền 5% mọi giao dịch AI. Miễn phí thường niên trọn đời.", 
+    "desc": "Hoàn tiền 5% cho mọi giao dịch online. Miễn phí thường niên trọn đời.", 
     "highlight": "Khuyên dùng",
     "fullDesc": "Thẻ tín dụng cao cấp tích hợp công nghệ AI, tự động tối ưu hóa điểm thưởng và hoàn tiền dựa trên thói quen chi tiêu của bạn.",
     "benefits": [
@@ -30,7 +30,7 @@
     "name": "Bảo hiểm Rủi ro Không gian mạng", 
     "type": "insurance", 
     "desc": "Bảo vệ toàn diện tài sản số và giao dịch trực tuyến.", 
-    "highlight": "Chỉ 10.000đ/tháng",
+    "highlight": "Chỉ 10.000 ₫/tháng",
     "fullDesc": "Gói bảo hiểm độc quyền bảo vệ bạn khỏi các rủi ro lừa đảo trực tuyến, đánh cắp danh tính và mất mát tài sản số.",
     "benefits": [
       "Bồi thường lên đến 500 triệu đồng",
@@ -43,7 +43,7 @@
     "name": "Vay tiêu dùng siêu tốc", 
     "type": "loan", 
     "desc": "Phê duyệt bằng AI trong 3 giây. Không cần chứng minh thu nhập.", 
-    "highlight": "Lãi suất 8.5%",
+    "highlight": "Lãi suất 9,9%/năm",
     "fullDesc": "Sử dụng điểm tín dụng AI để phê duyệt khoản vay ngay lập tức. Giải ngân vào tài khoản chỉ sau 3 phút mà không cần giấy tờ phức tạp.",
     "benefits": [
       "Không cần chứng minh thu nhập",

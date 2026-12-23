@@ -16,10 +16,30 @@ const ScheduledPage = {
     await ScheduledPage.loadScheduled();
   },
 
+  /** A demo server keeps nothing, so the changes of a demo session are kept in this browser until it signs out. */
+  _list: async () => {
+    if (state.isLiveSession()) return await api.scheduled.list() || [];
+    return state.demo.scheduled || await api.scheduled.list() || [];
+  },
+
+  _keepDemo: (items) => {
+    state.demo.scheduled = items;
+    state.save();
+  },
+
+  /** Demo: the bill just paid is paid again every month. */
+  addDemoBill: async (recipient, amount, accountId) => {
+    const items = await ScheduledPage._list();
+    const next = new Date();
+    next.setMonth(next.getMonth() + 1);
+    const item = { id: `sched-demo-${Date.now()}`, accountId, type: 'bill', recipient, amount, frequency: 'MONTHLY', nextRunAt: next.toISOString(), isActive: true };
+    ScheduledPage._keepDemo([...items.filter((it) => it.recipient !== recipient), item]);
+  },
+
   loadScheduled: async () => {
     let failure = '';
     try {
-      ScheduledPage._items = await api.scheduled.list() || [];
+      ScheduledPage._items = await ScheduledPage._list();
     } catch (error) {
       failure = UI.errorText(error);
     }
@@ -73,7 +93,8 @@ const ScheduledPage = {
     confirmButton.addEventListener('click', async () => {
       const ready = UI.busy(confirmButton, 'Đang hủy…');
       try {
-        await api.scheduled.delete(id);
+        if (state.isLiveSession()) await api.scheduled.delete(id);
+        else ScheduledPage._keepDemo(ScheduledPage._items.filter((it) => String(it.id) !== String(id)));
         Modal.close();
         Toast.success('Đã hủy thanh toán định kỳ');
         await ScheduledPage.loadScheduled();

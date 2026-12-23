@@ -41,7 +41,7 @@ const getTransactions = asyncHandler(async (req, res) => {
 
   const transactions = await prisma.transaction.findMany({
     where,
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }], // the id keeps pages apart when times are equal
     take: limit,
     skip: offset
   });

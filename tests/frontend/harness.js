@@ -163,6 +163,11 @@ function liveBackend(over = {}) {
       transactions.unshift({ id: 'tx-1', type: 'TRANSFER', category: 'TRANSFER', amount: String(body.amount), currency: 'VND', status: 'COMPLETED', description: body.description, fromAccountId: from.id, createdAt: new Date().toISOString() });
       return { status: 201, body: { id: 'tx-1', status: 'COMPLETED', amount: String(body.amount) } };
     },
+    'GET /api/fx-rates': () => ({ body: [['USD', 0.00004], ['EUR', 0.000035], ['JPY', 0.006]].map(([toCurrency, rate]) => ({ fromCurrency: 'VND', toCurrency, rate: String(rate), source: 'exchangerate-api', fetchedAt: '2026-12-24T01:30:00.000Z' })) }),
+    'GET /api/transfer/recipients': () => ({ body: { saved: [], recent: [] } }),
+    'GET /api/transfer/recipient': ({ query }) => (query.accountNumber === '9988776655'
+      ? { body: { accountNumber: '9988776655', holderName: 'Lê Văn Nhận', currency: 'VND', own: false } }
+      : { status: 404, body: { message: 'Không tìm thấy số tài khoản này ở NeoViet. Bạn kiểm tra lại số nhé.' } }),
     ...over
   };
   return { accounts, transactions, routes };

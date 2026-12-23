@@ -32,6 +32,11 @@
     return dismiss;
   }
 
+  // A panel of the top bar opens at the same place: the message makes room for it.
+  document.addEventListener('click', (e) => {
+    if (e.target.closest?.('[data-panel]')) document.getElementById('toast-container')?.replaceChildren();
+  });
+
   window.Toast = {
     show,
     success: (msg, opts) => show('success', msg, opts),

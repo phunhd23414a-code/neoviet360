@@ -2,10 +2,20 @@
 const QRPayPage = {
   MIN: 1000,
 
-  _link: () => `https://neoviet360.vn/pay/${auth.getUser()?.id || 'MERCHANT'}`,
+  /** The account a personal code pays into: the default đồng account. */
+  _account: () => {
+    const vnd = (state.accounts || []).filter((a) => a.currency === 'VND' && a.accountNumber);
+    return vnd.find((a) => a.isDefault) || vnd[0];
+  },
+
+  /** Opens the transfer page of this app with the account filled in; '' without an account. */
+  _link: () => {
+    const account = QRPayPage._account();
+    return account ? `${window.location.origin}${window.location.pathname}#/transfer?to=${encodeURIComponent(account.accountNumber)}` : '';
+  },
 
   render: (container) => {
-    const phone = auth.getUser()?.phone;
+    const mine = QRPayPage._account();
     container.innerHTML = UI.page(`
       ${UI.pageHead({ title: 'Thanh toán QR', back: 'payments', actions: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge' }) })}
       <div class="nv-split">
@@ -19,7 +29,7 @@ const QRPayPage = {
               <p class="nv-f-error" id="qr-amount-input-error" role="alert" hidden></p>
             </div>
             ${UI.field({ id: 'qr-merchant-name', label: 'Người nhận', value: 'Cửa hàng VietQR', required: true, attrs: 'maxlength="160"' })}
-            ${UI.field({ id: 'qr-data-input', label: 'Nội dung mã QR', value: QRPayPage._link(), required: true, help: 'Dán chuỗi VietQR hoặc mã đơn hàng', attrs: 'maxlength="1024"' })}
+            ${UI.field({ id: 'qr-data-input', label: 'Nội dung mã QR', value: 'DONHANG-MAU-001', required: true, help: 'Dán chuỗi VietQR hoặc mã đơn hàng', attrs: 'maxlength="1024"' })}
             <div id="qr-problem"></div>
             ${UI.button('Thanh toán', { kind: 'main', type: 'submit', id: 'btn-qr-submit', block: true })}
           </form>
@@ -28,7 +38,7 @@ const QRPayPage = {
         <section class="pay-mine" aria-label="Mã nhận tiền cá nhân">
           <div class="nv-section-head"><h2>Mã nhận tiền cá nhân</h2></div>
           <div class="pay-mine-qr" id="qrcode-display" role="img" aria-label="Mã QR nhận tiền của bạn"></div>
-          ${phone ? `<b class="nv-h3">${UI.esc(phone)}</b>` : ''}
+          ${mine ? `<b class="nv-h3">${UI.esc(mine.accountNumber)}</b><p>${UI.esc(mine.name)}. Người có tài khoản NeoViet 360 quét mã là mở trang chuyển tiền cho bạn.</p>` : ''}
           <p class="nv-muted">Bán hàng và cần biết khách đã trả đủ chưa? Dùng trang Thu tiền.</p>
           ${UI.button('Thu tiền cửa hàng', { go: 'collect', icon: 'store' })}
         </section>
@@ -50,7 +60,8 @@ const QRPayPage = {
       const qrData = document.getElementById('qr-data-input').value.trim();
 
       const errors = {
-        'qr-amount-input': amount < QRPayPage.MIN ? `Nhập từ ${UI.money(QRPayPage.MIN)} trở lên.` : '',
+        'qr-amount-input': amount < QRPayPage.MIN ? `Nhập từ ${UI.money(QRPayPage.MIN)} trở lên.`
+          : amount > Number(QRPayPage._account()?.balance ?? amount) ? `Số dư không đủ. Tài khoản còn ${UI.money(QRPayPage._account().balance)}.` : '',
         'qr-merchant-name': merchantName ? '' : 'Nhập tên người nhận.',
         'qr-data-input': qrData ? '' : 'Nhập nội dung mã QR.'
       };
@@ -58,6 +69,12 @@ const QRPayPage = {
       const wrong = Object.keys(errors).find((id) => errors[id]);
       if (wrong) {
         document.getElementById(wrong).focus();
+        return;
+      }
+      // The personal code of a NeoViet customer: that is a transfer, with the recipient checked and the password asked.
+      const to = qrData.match(/#\/transfer\?to=([\w.%-]+)$/)?.[1];
+      if (to) {
+        router.navigate('transfer', { query: `to=${to}&amount=${amount}` });
         return;
       }
 
@@ -88,6 +105,10 @@ const QRPayPage = {
   generateQR: () => {
     const box = document.getElementById('qrcode-display');
     if (!box) return;
+    if (!QRPayPage._link()) {
+      box.innerHTML = '<p class="nv-muted">Chưa có tài khoản tiền đồng để nhận tiền.</p>';
+      return;
+    }
     if (typeof QRCode === 'undefined') {
       box.innerHTML = '<p class="nv-muted">Chưa vẽ được mã QR. Bạn kiểm tra mạng rồi mở lại trang.</p>';
       return;

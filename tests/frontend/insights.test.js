@@ -8,7 +8,8 @@ async function app() {
   await signIn(opened);
   return opened;
 }
-const tx = (over) => ({ type: 'debit', status: 'success', currency: 'VND', category: 'eating', merchant: 'Quán cơm', amount: 100000, timestamp: '2026-06-10T05:00:00Z', ...over });
+const daysAgo = (days) => new Date(Date.now() - days * 86400000).toISOString();
+const tx = (over) => ({ type: 'debit', status: 'success', currency: 'VND', category: 'eating', merchant: 'Quán cơm', amount: 100000, timestamp: daysAgo(1), ...over });
 const riskText = (a, transactions) => {
   a.window.eval(`state.transactions = ${JSON.stringify(transactions)}; document.body.insertAdjacentHTML('beforeend', '<section id="risk-score-container"></section>'); InsightsPage.renderRiskScore();`);
   return a.window.document.getElementById('risk-score-container').textContent;
@@ -17,7 +18,7 @@ const riskText = (a, transactions) => {
 describe('customer analytics', () => {
   it('does not call a transfer into own savings a risk, but still flags an unusual expense', async () => {
     const a = await app();
-    const usual = [1, 2, 3, 4, 5, 6].map((day) => tx({ timestamp: `2026-06-0${day}T05:00:00Z` }));
+    const usual = [10, 11, 12, 13, 14, 15].map((day) => tx({ timestamp: daysAgo(day) }));
     const savings = tx({ category: 'transfer', merchant: 'Chuyển tiền tiết kiệm', amount: 15000000 });
     assert.match(riskText(a, [...usual, savings]), /Không có khoản nào bất thường/);
     a.window.document.getElementById('risk-score-container').remove();

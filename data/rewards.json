@@ -5,7 +5,7 @@
     "points": 650,
     "type": "EARN",
     "description": "Mua sắm tại Shopee VN",
-    "createdAt": "2026-06-08T20:15:00.000Z"
+    "createdAt": "2026-06-08T20:15:00+07:00"
   },
   {
     "id": "rew-demo-002",
@@ -13,14 +13,14 @@
     "points": 1250,
     "type": "EARN",
     "description": "Thanh toán hóa đơn EVN HCMC",
-    "createdAt": "2026-06-07T10:00:00.000Z"
+    "createdAt": "2026-06-07T10:00:00+07:00"
   },
   {
     "id": "rew-demo-001",
     "transactionId": null,
     "points": 10550,
     "type": "EARN",
-    "description": "Điểm tích lũy đến hết tháng 5/2026",
+    "description": "Điểm tích lũy trước đó",
     "createdAt": "2026-05-31T16:59:59.000Z"
   }
 ]

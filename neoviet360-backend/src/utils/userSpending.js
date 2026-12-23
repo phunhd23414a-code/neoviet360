@@ -19,7 +19,8 @@ const CATEGORY_LABELS_VI = {
   BILLS: "Hóa đơn",
   HEALTH: "Sức khỏe",
   EDUCATION: "Giáo dục",
-  SALARY: "Lương"
+  SALARY: "Lương",
+  FEES: "Phí dịch vụ"
 };
 
 const vnDate = (date) => new Date(date.getTime() + VN_OFFSET_MS).toISOString().slice(0, 10);

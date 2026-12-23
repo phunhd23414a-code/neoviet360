@@ -19,6 +19,12 @@ const TopupPage = {
     );
   },
 
+  /** A Vietnamese mobile number, ten digits or with +84; '' when it is not one. A stored number may be masked (0901***567). */
+  _phone: (text) => {
+    const number = String(text || '').replace(/[\s.()-]/g, '').replace(/^\+?84(?=\d{9}$)/, '0');
+    return /^0[35789]\d{8}$/.test(number) ? number : '';
+  },
+
   _icon: (name, className = '') => `<i data-lucide="${name}" class="nv-i ${className}"></i>`,
 
   _head: (badge) => `
@@ -50,7 +56,7 @@ const TopupPage = {
         <form id="topup-form" class="nv-form">
           <div class="nv-f">
             <label for="topup-phone-input">Số điện thoại</label>
-            <div class="nv-input-box"><input type="tel" inputmode="tel" id="topup-phone-input" value="${TopupPage._esc(auth.getUser()?.phone || '')}" required maxlength="32" autocomplete="tel" aria-describedby="topup-phone-input-error"></div>
+            <div class="nv-input-box"><input type="tel" inputmode="tel" id="topup-phone-input" value="${TopupPage._phone(auth.getUser()?.phone)}" placeholder="Ví dụ: 0912345678" required maxlength="32" autocomplete="tel" aria-describedby="topup-phone-input-error"></div>
             <p class="nv-f-error" id="topup-phone-input-error" role="alert" hidden></p>
           </div>
           <div>
@@ -96,9 +102,10 @@ const TopupPage = {
 
     const handleSubmit = async () => {
       if (btnSubmit.disabled) return;
-      const phoneNumber = String(phoneInput?.value || '').trim();
+      const typed = String(phoneInput?.value || '').trim();
+      const phoneNumber = TopupPage._phone(typed);
       if (!phoneNumber) {
-        TopupPage._phoneError('Nhập số điện thoại cần nạp.');
+        TopupPage._phoneError(typed ? 'Số điện thoại chưa đúng. Nhập số di động 10 chữ số, bắt đầu bằng 0.' : 'Nhập số điện thoại cần nạp.');
         phoneInput?.focus();
         return;
       }

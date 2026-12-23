@@ -21,12 +21,15 @@ async function goToTransfer() {
   app.window.router.navigate('transfer');
   await app.waitFor(() => app.document.getElementById('transfer-form'), 'the transfer form');
 }
-function fillAndContinue({ amount = 1_500_000, target = RECIPIENT, note = 'Tien nha' } = {}) {
+async function fillAndContinue({ amount = 1_500_000, target = RECIPIENT, note = 'Tien nha' } = {}) {
   app.type('tf-target', target);
   app.type('tf-amount', String(amount));
   app.type('tf-note', note);
   app.submit('transfer-form');
+  await continued();
 }
+/** The recipient is checked first; then the details are shown, or an error under a field. */
+const continued = () => app.waitFor(() => app.isShown(app.byId('btn-submit-confirm')) || app.document.querySelector('#transfer-form [aria-invalid="true"]'), 'the details or an error');
 const confirm = (password = PASSWORD) => {
   app.type('tf-confirm-password', password);
   app.byId('btn-submit-confirm').click();
@@ -35,7 +38,7 @@ const shownSourceBalance = () => app.byId('tf-source').selectedOptions[0].textCo
 
 test('nothing is sent before the user has seen the details and entered the password', async () => {
   await openTransfer();
-  fillAndContinue();
+  await fillAndContinue();
   assert.ok(app.isShown(app.byId('btn-submit-confirm')));
   assert.ok(!app.isShown(app.byId('transfer-form')));
   assert.equal(app.byId('conf-target').textContent, RECIPIENT);
@@ -51,7 +54,7 @@ test('nothing is sent before the user has seen the details and entered the passw
 
 test('a wrong password shows the error and sends no transfer', async () => {
   await openTransfer();
-  fillAndContinue();
+  await fillAndContinue();
   confirm('wrong');
   await app.waitFor(() => app.shows('Mật khẩu xác nhận không chính xác.'), 'the password error');
   assert.equal(transfers().length, 0);
@@ -62,7 +65,7 @@ test('a wrong password shows the error and sends no transfer', async () => {
 test('a confirmed transfer uses the real account and step-up token, then shows the new balance', async () => {
   await openTransfer();
   assert.ok(shownSourceBalance().includes(vnd(5_000_000)), 'the balance comes from the server, not from the demo file');
-  fillAndContinue();
+  await fillAndContinue();
   confirm();
   await app.waitFor(() => app.page() === 'dashboard', 'the dashboard after the transfer');
 
@@ -79,7 +82,7 @@ test('a confirmed transfer uses the real account and step-up token, then shows t
 test('a double click sends one request', async () => {
   let release;
   await openTransfer({ 'POST /api/transfer': () => new Promise((r) => { release = () => r({ status: 201, body: { id: 'tx-1' } }); }) });
-  fillAndContinue();
+  await fillAndContinue();
   confirm();
   app.byId('btn-submit-confirm').click();
   await app.waitFor(() => transfers().length > 0, 'the transfer request');
@@ -102,7 +105,7 @@ test('a server error is shown, the balance is unchanged and a retry reuses the s
       return { status: 201, body: { id: 'tx-2' } };
     }
   });
-  fillAndContinue();
+  await fillAndContinue();
   confirm();
   await app.waitFor(() => app.shows('Lỗi ghi sổ <b>tạm thời</b>'), 'the server message, as text and not as markup');
   assert.equal(app.page(), 'transfer');
@@ -114,6 +117,7 @@ test('a server error is shown, the balance is unchanged and a retry reuses the s
   fail = false;
   app.byId('btn-back-confirm').click();
   app.submit('transfer-form');
+  await continued();
   confirm();
   await app.waitFor(() => app.page() === 'dashboard', 'the dashboard');
   assert.equal(transfers().length, 2);
@@ -122,11 +126,11 @@ test('a server error is shown, the balance is unchanged and a retry reuses the s
 
 test('a transfer with other details gets its own key', async () => {
   await openTransfer({ 'POST /api/transfer': () => ({ status: 500, body: { message: 'Lỗi máy chủ' } }) });
-  fillAndContinue({ amount: 100_000 });
+  await fillAndContinue({ amount: 100_000 });
   confirm();
   await app.waitFor(() => app.shows('Lỗi máy chủ'), 'the error');
   app.byId('btn-back-confirm').click();
-  fillAndContinue({ amount: 200_000 });
+  await fillAndContinue({ amount: 200_000 });
   confirm();
   await app.waitFor(() => transfers().length === 2, 'the second transfer');
   assert.notEqual(keyOf(transfers()[0]), keyOf(transfers()[1]));
@@ -134,7 +138,7 @@ test('a transfer with other details gets its own key', async () => {
 
 test('an expired session is not reported as a successful transfer', async () => {
   await openTransfer({ 'POST /api/transfer': () => ({ status: 401, body: { message: 'Invalid or expired token' } }) });
-  fillAndContinue();
+  await fillAndContinue();
   confirm();
   await app.waitFor(() => app.page() === 'login', 'the login page');
   await app.settle();
@@ -145,7 +149,7 @@ test('an expired session is not reported as a successful transfer', async () => 
 
 test('more than the balance is refused before the confirmation step', async () => {
   await openTransfer();
-  fillAndContinue({ amount: 5_000_001 });
+  await fillAndContinue({ amount: 5_000_001 });
   assert.ok(app.shows('Số dư không đủ'));
   assert.ok(!app.isShown(app.byId('btn-submit-confirm')));
   assert.equal(transfers().length, 0);
@@ -154,7 +158,7 @@ test('more than the balance is refused before the confirmation step', async () =
 test('accounts that cannot be loaded stop the transfer instead of falling back to demo accounts', async () => {
   await openTransfer({ 'GET /api/accounts': () => ({ status: 503, body: { message: 'DB down' } }) });
   assert.equal(app.byId('tf-source').options.length, 0);
-  fillAndContinue();
+  await fillAndContinue();
   await app.settle();
   assert.ok(app.shows('Chưa tải được tài khoản nguồn'));
   assert.ok(!app.isShown(app.byId('btn-submit-confirm')));

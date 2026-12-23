@@ -12,6 +12,7 @@ const TransactionDetailModal = {
           ['Trạng thái', { html: UI.txStatus(tx) }],
           ['Thời gian', UI.when(tx)],
           ['Danh mục', UI.category(tx)[0]],
+          Monthly.isOwnTransfer(tx) && ['Đến tài khoản của bạn', state.accounts.find((a) => a.id === tx.toAccountId).name],
           account && [tx.type === 'credit' ? 'Tài khoản nhận' : 'Tài khoản nguồn', account.name],
           tx.note && tx.note !== tx.merchant && ['Ghi chú', tx.note],
           tx.id && ['Mã giao dịch', tx.id]

@@ -318,6 +318,17 @@ const transferSchema = z
     message: "toAccountId or toAccountNumber is required"
   });
 
+const accountNumberText = z.string().transform((s) => s.replace(/\s+/g, "")).pipe(z.string().regex(/^[\w.-]{4,64}$/, "Số tài khoản không đúng định dạng"));
+const recipientNumberSchema = z.object({ accountNumber: accountNumberText });
+const saveRecipientSchema = z.object({ accountNumber: accountNumberText, name: nonEmptyString(60) }).strict();
+
+const fxExchangeSchema = z.object({
+  fromAccountId: nonEmptyString(64),
+  toCurrency: z.string().regex(/^[A-Z]{3}$/),
+  amount: positiveVnd,
+  rate: z.number().positive().finite() // units of the currency for 1 đồng, as shown to the customer
+}).strict();
+
 // ==================== LIST FILTERS (query string) ====================
 const queryInt = (min, max, fallback) => z
   .string({ error: `Must be an integer from ${min} to ${max}` })
@@ -337,7 +348,7 @@ const listTransactionsSchema = z.object({
   category: nonEmptyString(80).optional(),
   startDate: queryStart.optional(),
   endDate: queryEnd.optional(),
-  limit: queryInt(1, 100, 50),
+  limit: queryInt(1, 500, 50),
   offset: queryInt(0, 100_000, 0)
 }).refine((q) => !q.startDate || !q.endDate || q.startDate <= q.endDate, "startDate must not be after endDate");
 
@@ -396,5 +407,8 @@ module.exports = {
   updateScheduledPaymentSchema,
   payBillSchema,
   settleSplitBillSchema,
-  transferSchema
+  transferSchema,
+  recipientNumberSchema,
+  saveRecipientSchema,
+  fxExchangeSchema
 };

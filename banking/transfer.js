@@ -1,20 +1,82 @@
 // neoviet360/banking/transfer.js
 // Send money in two steps: who and how much, then check the details and enter the password.
 const TransferPage = {
-  // Danh bạ thụ hưởng gợi ý
-  CONTACTS: [
-    { id: 'c1', name: 'Mẹ', account: '0011002233445', bank: 'Vietcombank' },
-    { id: 'c2', name: 'Tech Co.', account: '1903123456789', bank: 'Techcombank' },
-    { id: 'c3', name: 'Chủ nhà trọ', account: '1012345678', bank: 'SHB' },
-    { id: 'c4', name: 'Em gái', account: '987654321', bank: 'MBBank' },
-    { id: 'c5', name: 'Đóng học phí', account: '0909090909', bank: 'BIDV' }
-  ],
   MIN: 1000,
+
+  /** { saved, recent }: people of this customer, each { id?, name?, accountNumber, holderName, currency }. failed: could not be loaded. */
+  _people: { saved: [], recent: [], failed: false },
+
+  _loadPeople: async () => {
+    if (!state.isLiveSession()) {
+      const saved = state.demo.recipients || (await api.fetchJSON('./data/recipients.json')) || [];
+      return { saved, recent: [], failed: false };
+    }
+    try {
+      const { saved = [], recent = [] } = (await api.transfer.recipients()) || {};
+      return { saved, recent, failed: false };
+    } catch {
+      return { saved: [], recent: [], failed: true };
+    }
+  },
+
+  _number: (text) => String(text || '').replace(/\s+/g, ''),
+
+  /** Who owns this account number. Throws an Error with words for the field when nobody does, or when it cannot receive đồng. */
+  _find: async (number) => {
+    const own = state.accounts.find((a) => a.accountNumber === number);
+    let found = own && { own: true, accountNumber: number, holderName: own.name, currency: own.currency };
+    found ||= [...TransferPage._people.saved, ...TransferPage._people.recent].find((p) => p.accountNumber === number);
+    if (!found && !state.isLiveSession()) {
+      if (!/^\d{8,16}$/.test(number)) throw new Error('Số tài khoản gồm 8 đến 16 chữ số.');
+      found = { accountNumber: number, holderName: 'Khách hàng mẫu', currency: 'VND' };
+    }
+    if (!found) {
+      try {
+        found = await api.transfer.lookup(number);
+      } catch (error) {
+        if (error.status === 400) throw new Error('Số tài khoản chưa đúng. Bạn kiểm tra lại nhé.');
+        throw new Error(error.status === 404 || error.status === 429 ? UI.errorText(error) : 'Chưa kiểm tra được người nhận. Bạn thử lại nhé.');
+      }
+      if (!found) throw new Error('Chưa kiểm tra được người nhận. Bạn thử lại nhé.');
+    }
+    if (found.currency !== 'VND') {
+      throw new Error(own ? `Tài khoản này giữ ${own.currency}. Dùng trang Đổi ngoại tệ để chuyển tiền vào.` : `Tài khoản này chỉ nhận ${found.currency}, chưa nhận được tiền đồng.`);
+    }
+    return found;
+  },
+
+  _nameOf: (person) => (person.own ? `${person.holderName} (tài khoản của bạn)` : person.name && person.name !== person.holderName ? `${person.holderName} (${person.name})` : person.holderName),
+
+  _save: async (accountNumber, name) => {
+    const { saved, recent } = TransferPage._people;
+    const found = await TransferPage._find(accountNumber);
+    if (found.own) throw new Error('Đây là tài khoản của bạn, không cần lưu.');
+    const person = state.isLiveSession()
+      ? await api.transfer.saveRecipient({ accountNumber, name })
+      : { ...found, id: `rec-${accountNumber}`, name };
+    if (!person) throw new Error('Chưa lưu được người nhận. Bạn thử lại nhé.');
+    TransferPage._people = { saved: [person, ...saved.filter((p) => p.accountNumber !== accountNumber)], recent: recent.filter((p) => p.accountNumber !== accountNumber), failed: false };
+    TransferPage._keepDemo();
+    return person;
+  },
+
+  _remove: async (person) => {
+    if (state.isLiveSession()) await api.transfer.deleteRecipient(person.id);
+    TransferPage._people.saved = TransferPage._people.saved.filter((p) => p.accountNumber !== person.accountNumber);
+    TransferPage._keepDemo();
+  },
+
+  _keepDemo: () => {
+    if (state.isLiveSession()) return;
+    state.demo.recipients = TransferPage._people.saved;
+    state.save();
+  },
 
   _sourceOptions: (accounts) =>
     accounts.map((a) => `<option value="${UI.esc(a.id)}">${UI.esc(a.name)} - ${UI.money(a.balance, a.currency)}</option>`).join(''),
 
-  _vndAccounts: () => state.accounts.filter((a) => a.currency === 'VND'),
+  /** The default account first, so it is the one chosen when the page opens. */
+  _vndAccounts: () => state.accounts.filter((a) => a.currency === 'VND').sort((a, b) => Boolean(b.isDefault) - Boolean(a.isDefault)),
 
   /** What to say above the form when the source accounts are missing or may be old. */
   _accountsProblem: (accounts) => {
@@ -27,7 +89,8 @@ const TransferPage = {
   render: async (container) => {
     const page = state.currentPage;
     container.innerHTML = UI.page(`${UI.pageHead({ title: 'Chuyển tiền', back: 'dashboard' })}${UI.loading(4, 'Đang tải tài khoản')}`, { narrow: true });
-    await state.ensureAccounts();
+    const [people] = await Promise.all([TransferPage._loadPeople(), state.ensureAccounts()]);
+    TransferPage._people = people;
     if (state.currentPage !== page) return; // đã chuyển trang (hoặc hết phiên) trong lúc chờ
     const accounts = TransferPage._vndAccounts();
     const currentUser = window.auth?.getUser?.() || null;
@@ -42,21 +105,17 @@ const TransferPage = {
 
       <div id="step-form">
         <div id="tf-accounts-problem">${TransferPage._accountsProblem(accounts)}</div>
-        <section class="mt-3" aria-label="Người nhận đã lưu">
-          <h2 class="nv-h3 mb-1">Người nhận đã lưu</h2>
-          <ul class="nv-people">${TransferPage.CONTACTS.map((c) => `
-            <li><button type="button" class="nv-person" data-contact="${UI.esc(c.id)}" aria-pressed="false" title="${UI.esc(`${c.name}, ${c.bank} ${c.account}`)}">${UI.avatar(c.name)}<span>${UI.esc(c.name)}</span></button></li>`).join('')}
-          </ul>
-        </section>
+        <div id="tf-people"></div>
 
         <form id="transfer-form" class="nv-form mt-5" novalidate>
           <div>
-            ${UI.field({ id: 'tf-target', label: 'Số tài khoản hoặc số thẻ người nhận', placeholder: 'Nhập số tài khoản hoặc tên người dùng', required: true, attrs: 'maxlength="64" autocomplete="off"' })}
+            ${UI.field({ id: 'tf-target', label: 'Số tài khoản người nhận', placeholder: 'Nhập số tài khoản', value: router.param('to') || '', help: 'Tài khoản mở tại NeoViet 360. Chưa chuyển được sang ngân hàng khác.', required: true, attrs: 'maxlength="64" inputmode="numeric" autocomplete="off"' })}
             <p id="tf-target-name" class="hidden mt-2 font-semibold nv-in-money" role="status"></p>
+            <p id="tf-target-act" class="mt-1"></p>
           </div>
-          ${UI.field({ id: 'tf-amount', label: 'Số tiền', money: true, help: `Tối thiểu ${UI.money(TransferPage.MIN)}`, required: true })}
+          ${UI.field({ id: 'tf-amount', label: 'Số tiền', money: true, value: router.param('amount') || '', help: `Tối thiểu ${UI.money(TransferPage.MIN)}`, required: true })}
           ${UI.field({ id: 'tf-source', label: 'Từ tài khoản', type: 'select' })}
-          ${UI.field({ id: 'tf-note', label: 'Nội dung chuyển khoản', value: `${currentUser?.fullName || 'Khach hang'} chuyen tien`, required: true, attrs: 'maxlength="500"' })}
+          ${UI.field({ id: 'tf-note', label: 'Nội dung chuyển khoản', value: `${currentUser?.fullName || currentUser?.name || 'Khách hàng'} chuyển tiền`, required: true, attrs: 'maxlength="500"' })}
           ${UI.button('Tiếp tục', { kind: 'main', type: 'submit', block: true })}
         </form>
       </div>
@@ -134,7 +193,7 @@ const TransferPage = {
     const targetNameEl = byId('tf-target-name');
     const amountInput = byId('tf-amount');
     const source = byId('tf-source');
-    const people = [...document.querySelectorAll('.nv-person')];
+    let recipient = null; // the checked owner of the number in the field
 
     let transferData = {};
     let transferIdempotencyKey = null;
@@ -158,6 +217,7 @@ const TransferPage = {
     };
     const showAccounts = () => {
       source.innerHTML = TransferPage._sourceOptions(accounts);
+      drawPeople();
       byId('tf-accounts-problem').innerHTML = TransferPage._accountsProblem(accounts);
       showBalance();
       byId('btn-transfer-retry')?.addEventListener('click', async (e) => {
@@ -171,43 +231,139 @@ const TransferPage = {
         if (accounts.some((a) => a.id === chosen)) source.value = chosen;
         if (accounts.length) UI.fieldError('tf-source');
         showBalance();
+        drawPeople();
       });
     };
-    showAccounts();
     source.addEventListener('change', () => {
       showBalance();
+      drawPeople();
       UI.fieldError('tf-source');
       UI.fieldError('tf-amount');
     });
 
-    people.forEach((button) => button.addEventListener('click', () => {
-      const contact = TransferPage.CONTACTS.find((c) => c.id === button.dataset.contact);
-      target.value = contact.account;
-      targetNameEl.textContent = `Người nhận: ${contact.name} - ${contact.bank}`;
-      targetNameEl.classList.remove('hidden');
-      people.forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+    /** The person of the number in the field, with what can be done with them. */
+    const showRecipient = (person) => {
+      recipient = person;
+      targetNameEl.textContent = person ? `Người nhận: ${TransferPage._nameOf(person)}` : '';
+      targetNameEl.classList.toggle('hidden', !person);
+      const saved = person && TransferPage._people.saved.find((p) => p.accountNumber === person.accountNumber);
+      byId('tf-target-act').innerHTML = !person || person.own ? ''
+        : saved ? '<button type="button" class="nv-link" id="tf-remove">Xóa khỏi người nhận đã lưu</button>'
+          : '<button type="button" class="nv-link" id="tf-save">Lưu người nhận này</button>';
+      byId('tf-save')?.addEventListener('click', () => openSave(person.accountNumber));
+      byId('tf-remove')?.addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        try {
+          await TransferPage._remove(saved);
+          Toast.success(`Đã xóa ${saved.name} khỏi người nhận đã lưu`);
+        } catch (error) {
+          Toast.error(UI.errorText(error, 'Chưa xóa được người nhận. Bạn thử lại nhé.'));
+        }
+        if (!target.isConnected) return;
+        drawPeople();
+        showRecipient({ ...person, name: undefined });
+        target.focus({ preventScroll: true });
+      });
+      document.querySelectorAll('.nv-person[data-number]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.number === person?.accountNumber)));
+    };
+
+    /** Asks who owns the number in the field and shows the name, or the reason under the field. Returns the person or null. */
+    const checkRecipient = async () => {
+      const number = TransferPage._number(target.value);
+      if (!number) return null;
+      if (recipient?.accountNumber === number) return recipient;
+      let person = null;
+      let problem = '';
+      try { person = await TransferPage._find(number); } catch (error) { problem = error.message; }
+      if (!target.isConnected || TransferPage._number(target.value) !== number) return null; // changed or left while waiting
+      showRecipient(person);
+      UI.fieldError('tf-target', problem);
+      return person;
+    };
+
+    const choose = (number) => {
+      target.value = number;
       UI.fieldError('tf-target');
-    }));
-    // Another number is another person: do not keep the name of the saved one.
+      checkRecipient();
+    };
+
+    const openSave = (number = '') => {
+      const dialog = UI.dialog({
+        title: 'Lưu người nhận',
+        body: `<form id="recipient-form" class="nv-form" novalidate>
+          ${UI.field({ id: 'rc-number', label: 'Số tài khoản', value: number, help: 'Tài khoản mở tại NeoViet 360.', required: true, attrs: 'maxlength="64" inputmode="numeric" autocomplete="off"' })}
+          ${UI.field({ id: 'rc-name', label: 'Tên gợi nhớ', placeholder: 'Ví dụ: Mẹ, Chủ nhà', required: true, attrs: 'maxlength="60" autocomplete="off"' })}
+          ${UI.button('Kiểm tra và lưu', { kind: 'main', type: 'submit', block: true })}
+        </form>`
+      });
+      dialog.querySelector(number ? '#rc-name' : '#rc-number').focus();
+      ['rc-number', 'rc-name'].forEach((id) => byId(id).addEventListener('input', () => UI.fieldError(id)));
+      byId('recipient-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const accountNumber = TransferPage._number(byId('rc-number').value);
+        const name = byId('rc-name').value.trim();
+        UI.fieldError('rc-number', accountNumber ? '' : 'Nhập số tài khoản.');
+        UI.fieldError('rc-name', name ? '' : 'Nhập tên gợi nhớ.');
+        if (!accountNumber || !name) return;
+        const ready = UI.busy(e.target.querySelector('button[type="submit"]'), 'Đang kiểm tra…');
+        let person;
+        try {
+          person = await TransferPage._save(accountNumber, name);
+        } catch (error) {
+          ready();
+          if (byId('rc-number')) UI.fieldError('rc-number', UI.errorText(error, 'Chưa lưu được người nhận. Bạn thử lại nhé.'));
+          return;
+        }
+        Toast.success(`Đã lưu ${person.name}: ${person.holderName}`);
+        if (byId('recipient-form')) Modal.close();
+        if (!target.isConnected) return;
+        recipient = null;
+        drawPeople();
+        choose(accountNumber);
+      });
+    };
+
+    /** The saved and recent people, and the customer's other accounts. */
+    const drawPeople = () => {
+      const { saved, recent, failed } = TransferPage._people;
+      const chip = (number, name, title, lead) => `<li><button type="button" class="nv-person" data-number="${UI.esc(number)}" aria-pressed="${number === recipient?.accountNumber}" title="${UI.esc(title)}">${lead}<span>${UI.esc(name)}</span></button></li>`;
+      const person = (p) => chip(p.accountNumber, p.name || p.holderName, `${p.holderName}, ${p.accountNumber}`, UI.avatar(p.name || p.holderName));
+      const own = accounts.filter((a) => a.id !== source.value && a.accountNumber);
+      const group = (title, chips) => `<section class="mt-3" aria-label="${title}"><h2 class="nv-h3 mb-1">${title}</h2><ul class="nv-people">${chips}</ul></section>`;
+      byId('tf-people').innerHTML = `
+        ${group(state.isLiveSession() ? 'Người nhận' : 'Người nhận (mẫu)', `${[...saved, ...recent].map(person).join('')}
+          <li><button type="button" class="nv-person" id="tf-add"><span class="nv-ring">${UI.icon('plus')}</span><span>Thêm</span></button></li>`)}
+        ${failed ? '<p class="nv-small nv-muted">Chưa tải được người nhận đã lưu. Bạn vẫn nhập được số tài khoản.</p>' : ''}
+        ${own.length ? group('Tài khoản của bạn', own.map((a) => chip(a.accountNumber, a.name, `${a.name}, ${a.accountNumber}`, `<span class="nv-ring">${UI.icon(a.type === 'savings' ? 'piggy-bank' : 'wallet')}</span>`)).join('')) : ''}`;
+      byId('tf-people').querySelectorAll('[data-number]').forEach((button) => button.addEventListener('click', () => choose(button.dataset.number)));
+      byId('tf-add').addEventListener('click', () => openSave());
+    };
+
+    showAccounts();
+    if (target.value) checkRecipient(); // the number came with the link of a QR code
+
+    // Another number is another person: do not keep the name of the one before.
     target.addEventListener('input', () => {
-      targetNameEl.classList.add('hidden');
-      people.forEach((b) => b.setAttribute('aria-pressed', 'false'));
+      showRecipient(null);
       UI.fieldError('tf-target');
     });
+    target.addEventListener('change', checkRecipient);
     amountInput.addEventListener('input', () => UI.fieldError('tf-amount'));
     byId('tf-note').addEventListener('input', () => UI.fieldError('tf-note'));
 
-    byId('transfer-form').addEventListener('submit', (e) => {
+    byId('transfer-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const next = e.target.querySelector('button[type="submit"]');
+      if (next.disabled) return; // still checking the recipient
 
       const sourceId = source.value;
       const amount = MoneyInput.read(amountInput);
-      const targetStr = target.value.trim();
+      const targetStr = TransferPage._number(target.value);
       const note = byId('tf-note').value.trim();
       const sourceAcc = accounts.find(a => a.id === sourceId);
 
       const errors = [
-        ['tf-target', targetStr ? '' : 'Nhập số tài khoản hoặc số thẻ người nhận.'],
+        ['tf-target', !targetStr ? 'Nhập số tài khoản người nhận.' : targetStr === sourceAcc?.accountNumber ? 'Tài khoản nhận trùng với tài khoản nguồn.' : ''],
         ['tf-amount', amount < TransferPage.MIN ? `Nhập từ ${UI.money(TransferPage.MIN)} trở lên.`
           : sourceAcc && sourceAcc.balance < amount ? `Số dư không đủ. Tài khoản này còn ${UI.money(sourceAcc.balance)}.` : ''],
         ['tf-source', sourceAcc ? '' : 'Chưa tải được tài khoản nguồn. Bạn thử tải lại rồi chuyển tiền.'],
@@ -220,13 +376,21 @@ const TransferPage = {
         return;
       }
 
-      const targetDisplayName = targetNameEl.classList.contains('hidden') ? 'Người nhận chưa xác định' : targetNameEl.textContent.replace('Người nhận: ', '');
+      // The recipient is checked here, before the customer reads the details and enters a password.
+      const ready = UI.busy(next, 'Đang kiểm tra người nhận…');
+      const person = await checkRecipient();
+      if (!target.isConnected) return;
+      ready();
+      if (!person) {
+        target.focus();
+        return;
+      }
 
       transferData = {
         sourceId: sourceId,
         sourceAcc: sourceAcc,
         targetStr: targetStr,
-        merchantName: targetDisplayName,
+        merchantName: TransferPage._nameOf(person),
         amount: amount,
         note: note
       };

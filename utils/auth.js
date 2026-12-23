@@ -18,7 +18,7 @@ const DEMO_CREDENTIALS = {
       fullName: 'NeoViet Admin',
       phone: '0909123456',
       kycStatus: 'VERIFIED',
-      tier: 'VIP',
+      tier: 'Vàng', // by the points of data/user.json, see RewardsPage.TIERS
       provider: 'LOCAL',
       mock: true
     }
@@ -32,7 +32,7 @@ const DEMO_CREDENTIALS = {
       fullName: 'Nguyễn Hoàng Đức Phú',
       phone: '0909123457',
       kycStatus: 'VERIFIED',
-      tier: 'Thành viên',
+      tier: 'Vàng',
       provider: 'LOCAL',
       mock: true
     }
@@ -174,7 +174,7 @@ const auth = {
       ...user,
       fullName: user.fullName || user.name || user.email?.split('@')[0] || 'Khách hàng NeoViet',
       name: user.name || user.fullName || user.email?.split('@')[0] || 'Khách hàng NeoViet',
-      tier: user.tier || user.membershipTier || 'Thành viên'
+      tier: user.tier || ''
     };
   },
 

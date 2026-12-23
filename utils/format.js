@@ -1,10 +1,14 @@
 const formatUtils = {
+  /** Đồng, yên và won không có phần lẻ. */
+  decimals: (currencyCode) => (['VND', 'JPY', 'KRW'].includes(currencyCode) ? 0 : 2),
+
   // Format tiền tệ: 1000000 -> "1.000.000 ₫"
   currency: (amount, currencyCode = 'VND') => {
     return new Intl.NumberFormat('vi-VN', {
       style: 'currency',
       currency: currencyCode,
-      maximumFractionDigits: currencyCode === 'VND' ? 0 : 2
+      minimumFractionDigits: formatUtils.decimals(currencyCode),
+      maximumFractionDigits: formatUtils.decimals(currencyCode)
     }).format(amount);
   },
 

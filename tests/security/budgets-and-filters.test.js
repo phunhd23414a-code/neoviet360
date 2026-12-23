@@ -72,7 +72,7 @@ describe("GET /api/transactions filters", () => {
   };
 
   it("answers 400 to values that cannot be used, without asking the database", async () => {
-    for (const query of [{ limit: "abc" }, { limit: "-3" }, { limit: "0" }, { limit: "101" }, { limit: "1.5" }, { offset: "-1" }, { startDate: "foo" }, { endDate: "2026-13-40" },
+    for (const query of [{ limit: "abc" }, { limit: "-3" }, { limit: "0" }, { limit: "501" }, { limit: "1.5" }, { offset: "-1" }, { startDate: "foo" }, { endDate: "2026-13-40" },
       { category: ["FOOD", "BILLS"] }, { accountId: { a: "1" } }, { startDate: "2026-06-02", endDate: "2026-06-01" }]) {
       const { status, args } = await list(query);
       assert.deepEqual([status, args], [400, undefined], JSON.stringify(query));

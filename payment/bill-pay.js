@@ -142,6 +142,10 @@ const BillPayPage = {
           recurring: !!isRecurring
         });
 
+        if (isRecurring && typeof ScheduledPage !== 'undefined') {
+          await ScheduledPage.addDemoBill(`${BillPayPage._bill.name} (${customerCode})`, BillPayPage._bill.amount, sourceAccount.id);
+          Toast.info('Đã đặt tự động trả hàng tháng. Xem trong Thanh toán định kỳ.');
+        }
         if (window.Toast) {
           Toast.success(`Đã thanh toán mô phỏng hóa đơn ${customerCode} (${BillPayPage._money(BillPayPage._bill.amount)})`);
         }

@@ -90,7 +90,7 @@ const publicUser = (user) => ({
         : Boolean(user.passwordHash),
   phone: user.phone || null,
   kycStatus: user.kycStatus || "VERIFIED",
-  tier: user.tier || "Thành viên",
+  tier: user.tier || null, // only the demo customer has one
   createdAt: user.createdAt
 });
 
@@ -126,7 +126,6 @@ async function registerDemo(res, { email, password, displayName }) {
     hasPassword: true,
     phone: "0909123456",
     kycStatus: "VERIFIED",
-    tier: "Thành viên",
     createdAt: new Date().toISOString()
   };
   rememberDemoPasswordHash(demoUser.id, await bcrypt.hash(password, 10));
