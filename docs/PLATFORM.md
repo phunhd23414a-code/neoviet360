@@ -471,6 +471,7 @@ Set in Vercel (backend) unless noted. None of these values belong in the reposit
 | `PAYMENTS_ENCRYPTION_KEY` | webhook signing secrets (and SePay secrets) | ≥ 32 chars; webhook topic disabled without it |
 | `ISO8583_SIM_URL` | card payments, recovery | simulator base URL; feature off when unset; must be https in production |
 | `ISO8583_TIMEOUT_MS` | issuer client | 5000 per exchange |
+| `AUTH_LOGIN_MAX` / `AUTH_LOGIN_IP_MAX` / `AUTH_REGISTER_IP_MAX` / `AUTH_VERIFY_MAX` | sign-in attempt limits | 10 per address and email in 15 min / 60 per address in 15 min / 20 per address in an hour / 10 per user and address in 15 min |
 | `ISO8583_WAKE_TIMEOUT_MS` | issuer client | 15000; `0` turns the wake-up call off |
 | `ISO8583_REVERSAL_ATTEMPTS` / `ISO8583_REVERSAL_BACKOFF_MS` | issuer client | 3 / 250 |
 | `ISO8583_AUTH_RETRIES_ON_91` | issuer client | 1 |
@@ -497,7 +498,10 @@ The platform migrations are additive and idempotent (`IF NOT EXISTS`, guarded co
 also be run by hand in the Supabase SQL editor, in order: `20261222000000_outbox_events`,
 `20261222010000_merchant_outbound_webhooks`, `20261222020000_card_authorizations`,
 `20261222030000_card_authorizations_recovery_lease`, `20261222040000_outbox_dispatch_state`,
-`20261222050000_card_authorizations_terminal_merchant`. All six are applied on production Supabase. If
+`20261222050000_card_authorizations_terminal_merchant`. All six are applied on production Supabase. Later ones, also in name order: `20261223000000_outbox_pg_cron`,
+`20261223010000_lock_public_tables`, `20261223120000_payment_history_tables`, `20261223121000_auth_rate_limits`,
+`20261223122000_crypto_price_source`, `20261223123000_cron_housekeeping`. One-time data corrections are in
+`neoviet360-backend/prisma/ops/` and are run by hand after the migrations. If
 `outbox_dispatch_state` is missing, the dispatcher still runs (it falls back to an in-process counter for the
 topic rotation).
 

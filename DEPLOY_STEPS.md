@@ -14,14 +14,14 @@ Frontend và Backend Express chạy chung trong **một Vercel project** từ th
 Supabase gói Free sẽ tự động **pause project sau ~7 ngày không có truy vấn**. NeoViet 360 đã được nâng cấp với 3 lớp bảo vệ:
 
 1. **Tự động ping giữ Supabase luôn thức (GitHub Actions)**:
-   - Workflow [.github/workflows/keep-alive-supabase.yml](.github/workflows/keep-alive-supabase.yml) chạy định kỳ **mỗi 3 ngày** (`0 8 */3 * *`), gọi `GET https://neoviet360.vercel.app/api/health?force=true&wake=true` để chạy `SELECT 1` giữ DB luôn hoạt động.
+   - Workflow [.github/workflows/keep-alive-supabase.yml](.github/workflows/keep-alive-supabase.yml) chạy định kỳ **mỗi 3 ngày** (`0 8 */3 * *`), gọi `GET https://neoviet360.vercel.app/api/health` (có truy vấn thật tới DB). Nếu DB chưa sẵn sàng, workflow gọi `POST /api/system/wake`, kiểm tra lại trong khoảng 8 phút và báo lỗi (đỏ) nếu vẫn chưa kết nối được.
 2. **Tự động đánh thức Supabase (Tùy chọn — Supabase Management API)**:
    - Nếu muốn hệ thống **tự động Resume Supabase** ngay cả khi nó lỡ bị pause, thêm 2 biến sau vào cả **Vercel Environment Variables** và **GitHub Repository Secrets**:
      - `SUPABASE_PROJECT_REF`: mã project ref trên URL Supabase (ví dụ `abcdefghijklmnop`)
      - `SUPABASE_ACCESS_TOKEN`: Personal Access Token tạo tại [Supabase Account Tokens](https://supabase.com/dashboard/account/tokens)
-   - Khi có 2 biến này, cả `/api/system/wake`, `/api/health?wake=true` và GitHub Actions sẽ tự động gọi `POST https://api.supabase.com/v1/projects/{ref}/restore`.
+   - Khi có 2 biến này, cả `/api/system/wake` và GitHub Actions sẽ tự động gọi `POST https://api.supabase.com/v1/projects/{ref}/restore`.
 3. **Zero-Downtime Demo Fallback (Không bao giờ treo 504 hay hiện popup lỗi)**:
-   - Backend giới hạn timeout kiểm tra DB trong **2.5 giây**; nếu Supabase đang ngủ hoặc đang khởi động lại (~60s), hệ thống lập tức trả chế độ **Demo Mode** mượt mà và kích hoạt đánh thức nền.
+   - Backend giới hạn timeout kiểm tra DB trong **8 giây**; nếu Supabase đang ngủ hoặc đang khởi động lại (~60s), hệ thống lập tức trả chế độ **Demo Mode** mượt mà và kích hoạt đánh thức nền.
    - Trang đăng nhập có sẵn nút **"Vào nhanh chế độ Demo"** giúp nhà tuyển dụng mở link là trải nghiệm được ngay toàn bộ app và **Executive BI / DA / DE Hub**.
 
 ---

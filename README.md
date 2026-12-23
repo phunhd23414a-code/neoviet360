@@ -20,7 +20,8 @@ network simulator written in Go. Full design and runbook: **[docs/PLATFORM.md](d
 ```text
  transfer / SePay receipt / intent status ──(same DB transaction)──▶ outbox_events
                                                                           │
-     GitHub Actions every 10 min ──Bearer──▶ POST /api/internal/outbox/dispatch (20 s budget)
+     pg_cron every minute, if work is due ──Bearer──▶ POST /api/internal/outbox/dispatch (20 s budget)
+     (backstops: GitHub Actions every 10 min, Vercel cron once a day)
                                                                           │
               ┌───────────────────────────────┬───────────────────────────┴──────────────┐
               ▼                               ▼                                          ▼
@@ -100,7 +101,8 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 ```text
                        ┌─────────────────────────────────────────────┐
                        │   GitHub Actions Keep-Alive (Every 3 Days)  │
-                       │   GET /api/health?force=true&wake=true      │
+                       │   GET /api/health; if the database is away, │
+                       │   POST /api/system/wake and check again     │
                        └─────────────────────┬───────────────────────┘
                                              ▼
 ┌──────────────────────────────┐     ┌────────────────────────────────────────┐
@@ -110,7 +112,7 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 │   • 6-Tab Analytics BI Hub   │     │  /api/ai/* (NL2SQL, RAG, Triage, SSE)  │
 │   • AI Copilot & HITL Panel  │     └───────────┬────────────────┬───────────┘
 └──────────────────────────────┘                 │                │
-                                    2.5s timeout │                │ Fallback
+                                    8 s timeout  │                │ Fallback
                                                  ▼                ▼
                                  ┌───────────────────────┐  ┌──────────────────────────┐
                                  │ Supabase PostgreSQL   │  │ Pre-Computed Snapshots   │
@@ -169,8 +171,8 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /api/health` | DB health, latency, serving mode (`live` / `demo`), and AI module readiness flags |
-| `POST /api/system/wake` | Triggers optional Supabase Management API restore |
+| `GET /api/health` | Database reachable or not (checked at most once a minute), serving mode (`live` / `demo`), and AI module readiness flags |
+| `POST /api/system/wake` | When the database is away: asks the Supabase Management API to restore it (needs `SUPABASE_ACCESS_TOKEN` and `SUPABASE_PROJECT_REF`) |
 | `GET /api/analytics/dashboard` | Full BI Hub + ML summary payload |
 | `GET /api/analytics/{summary,monthly-spending,category-breakdown,cashflow}` | Core KPIs, 18-month cashflow, category variance, FX breakdown |
 | `GET /api/analytics/{cohort-retention,anomalies,forecast,user-segments}` | Retention matrix, Isolation Forest alerts, forecasts, K-Means clusters |
@@ -254,6 +256,7 @@ python -m unittest discover -s tests/python -v
 ## Documentation & Notes
 
 - [Architecture](docs/architecture.md) · [AI Evaluation Report](docs/ai-eval-report.md) · [Data Dictionary](docs/data-dictionary.md) · [ML Methodology](docs/ml-methodology.md) · [Business Insights](docs/business-insights.md) · [Deployment Guide](DEPLOY_STEPS.md)
+- **Licence:** [MIT](LICENSE).
 - **Synthetic Data:** Analytical transactions (99,201 rows, `seed=42`) are deterministically generated with realistic Vietnamese/FX spending patterns; no real customer PII is stored.
 - **Legal Texts:** The 8 Vietnamese banking laws/circulars in `data/ai/` are parsed from publicly promulgated Government Gazette / SBV PDFs (`congbao.chinhphu.vn` / `datafiles.chinhphu.vn`) at issuance; cross-check consolidated or amending circulars for formal legal compliance.
 
