@@ -16,7 +16,7 @@ const SecurityPage = {
         title: 'Thiết bị đăng nhập',
         body: UI.rows([
           UI.row({ icon: /android|iphone|ipad/i.test(navigator.userAgent) ? 'smartphone' : 'monitor', title: SecurityPage.thisDevice(), note: 'Thiết bị này', end: UI.status('Đang dùng', 'ok') }),
-          UI.row({ icon: 'smartphone', title: 'iPhone 14 Pro Max', note: 'Thiết bị mẫu', attrs: 'id="sample-device"', end: UI.button('Đăng xuất', { kind: 'danger', id: 'btn-logout-device', attrs: 'aria-label="Đăng xuất iPhone 14 Pro Max"' }) })
+          UI.row({ icon: 'smartphone', title: 'iPhone 14 Pro Max', note: 'Thiết bị mẫu', attrs: 'id="sample-device"', end: Prefs.get('sampleDeviceOut', false) ? UI.status('Đã đăng xuất') : UI.button('Đăng xuất', { kind: 'danger', id: 'btn-logout-device', attrs: 'aria-label="Đăng xuất iPhone 14 Pro Max"' }) })
         ])
       })}`, { narrow: true });
     SecurityPage.bindEvents();
@@ -88,10 +88,11 @@ const SecurityPage = {
       onDone: () => SecurityPage.done('Đã đổi mã PIN (mô phỏng)', 'Mã PIN mới không được lưu và không dùng cho giao dịch.')
     }));
 
-    document.getElementById('btn-logout-device').addEventListener('click', async (event) => {
+    document.getElementById('btn-logout-device')?.addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       UI.busy(btn, 'Đang đăng xuất…');
       await mockDelay(600);
+      Prefs.set('sampleDeviceOut', true);
       btn.outerHTML = UI.status('Đã đăng xuất');
       Toast.success('Đã đăng xuất iPhone 14 Pro Max (mô phỏng)');
     });

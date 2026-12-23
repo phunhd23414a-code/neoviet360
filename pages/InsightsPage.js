@@ -77,7 +77,9 @@ const InsightsPage = {
       [/Premier Multi-Currency/g, 'Premier đa tiền tệ'], [/Multi-Currency/g, 'đa tiền tệ'], [/AI Cashflow Coach/g, 'trợ lý dòng tiền AI'],
       [/Last-Month Naive/g, 'cách lấy số tháng trước'], [/vượt trội baseline/g, 'tốt hơn mốc so sánh'], [/Auto-Invest/g, 'đầu tư tự động'],
       [/Dining\/Shopping/g, 'ăn uống, mua sắm'], [/ gamified/g, ' theo kiểu thử thách'], [/\bRisk Score\b/g, 'điểm rủi ro'], [/\bP@50\b/g, 'Precision@50'],
-      [/\bFX\b/g, 'ngoại tệ'], [/\buser\b/g, 'người dùng'], [/ VND/g, ' ₫'], [/ \| /g, ' · ']
+      [/\bFX\b/g, 'ngoại tệ'], [/\buser\b/g, 'người dùng'], [/ VND/g, ' ₫'], [/ \| /g, ' · '],
+      // The simulated times are the users' own local times; the pipeline only labelled them UTC.
+      [/(\d{2}:\d{2}) UTC\b/g, '$1']
     ]
   },
 
@@ -119,6 +121,9 @@ const InsightsPage = {
 
   _signedPct: (v) => `${InsightsPage._num(v) > 0 ? '+' : ''}${InsightsPage._pct(v)}`,
 
+  /** Whole days from a date of the data to today in Vietnam. */
+  _daysSince: (day) => Math.max(0, Math.round((Date.parse(Monthly.day({ timestamp: new Date().toISOString() })) - Date.parse(String(day).slice(0, 10))) / 86400000)),
+
   /** '2026-06' → 'T6/26', short enough for a chart axis on a phone. */
   _month: (m) => { const [y, n] = String(m).split('-'); return n ? `T${Number(n)}/${y.slice(2)}` : String(m); },
 
@@ -127,6 +132,9 @@ const InsightsPage = {
     const [, y, m, d, time] = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(String(v || '')) || [];
     return y ? `${Number(d)}/${Number(m)}/${y}${time ? ` ${time}` : ''}` : '—';
   },
+
+  /** When the pipeline ran, a real UTC time, on a Vietnamese clock. */
+  _runAt: (v) => InsightsPage._when(Number.isNaN(Date.parse(v)) ? '' : new Date(Date.parse(v) + 7 * 3600e3).toISOString()),
 
   _term: (kind, key) => InsightsPage.TERMS[kind][key] || String(key ?? ''),
 
@@ -436,8 +444,8 @@ const InsightsPage = {
           transactions.length && UI.row({ icon: 'download', title: 'Xuất giao dịch (CSV)', note: 'Mọi giao dịch, sẵn cho khai thuế', tap: true, attrs: 'data-insights-open="export"' }),
           UI.row({ icon: 'lightbulb', title: 'AI Coach', note: 'Gợi ý từ chi tiêu của bạn', tap: true, end: UI.icon('chevron-right'), attrs: 'data-do="coach" aria-label="Mở AI Financial Coach"' }),
           UI.row({ icon: 'leaf', title: 'Dấu chân carbon', note: 'Ước tính từ chi tiêu', go: 'carbon', end: `<span id="carbon-summary-value" class="nv-num"></span>${UI.icon('chevron-right')}` }),
-          UI.row({ icon: 'trending-up', title: 'Phân tích tài chính HNX30', go: 'invest', attrs: 'aria-label="Phân tích tài chính HNX30"' }),
-          UI.row({ icon: 'globe', title: 'Chiến lược cổ phiếu toàn cầu', go: 'marketplace', attrs: 'aria-label="Chiến lược cổ phiếu toàn cầu"' })
+          UI.row({ icon: 'trending-up', title: 'Đầu tư', note: 'Danh mục cổ phiếu mẫu', go: 'invest' }),
+          UI.row({ icon: 'store', title: 'Hệ sinh thái', note: 'Sản phẩm mẫu và dịch vụ khác', go: 'marketplace' })
         ].filter(Boolean)) })}
         <div id="insights-markets">
           ${UI.section({ title: 'Tỷ giá ngoại tệ', actions: UI.link('fx-exchange', `Đổi ngoại tệ${UI.icon('chevron-right')}`, 'nv-more-link', 'aria-label="Đổi ngoại tệ: chuyển đổi ngoại tệ"'), body: `<div id="insights-fx">${UI.loading(3)}</div>` })}
@@ -647,7 +655,7 @@ const InsightsPage = {
     container.innerHTML = frame(scale, `
       ${UI.tabs({ label: 'Nội dung', items: P.TABS, active: P._tab, attr: 'data-insights-tab' })}
       <p class="nvi-source"><span>Nguồn: ${E(source)}</span><span>Kiểm tra dữ liệu đạt ${P._pct(d.data_quality.score_pct)}</span>
-        ${d.dataset_version ? `<span>Phiên bản: ${E(d.dataset_version)}</span>` : ''}${d.generated_at ? `<span>Cập nhật: ${P._when(d.generated_at)} (UTC)</span>` : ''}</p>
+        ${d.dataset_version ? `<span>Phiên bản: ${E(d.dataset_version)}</span>` : ''}${d.generated_at ? `<span>Cập nhật: ${P._runAt(d.generated_at)}</span>` : ''}</p>
       <div id="insights-tab-content"></div>`,
     UI.button('Xuất báo cáo', { icon: 'download', attrs: 'data-insights-open="export"' }));
     bind();
@@ -779,6 +787,8 @@ const InsightsPage = {
     const fc = d.forecast;
     const an = d.anomalies;
     const as = an.summary;
+    const levels = P._levels(an.top_alerts);
+    if (!levels.includes(P._anomalyFilter.severity)) P._anomalyFilter.severity = 'ALL';
     const series = fc.history_and_forecast;
     const best = fc.best_model || (fc.model_comparison.slice().sort((a, b) => a.mae - b.mae)[0] || {}).model || '—';
     const bestRow = fc.model_comparison.find((m) => m.model === best) || {};
@@ -822,10 +832,10 @@ const InsightsPage = {
         ${an.model_comparison.length ? P._table('So sánh cách phát hiện bất thường', [['Cách phát hiện'], ['Bị gắn cờ', 1], ['Precision', 1], ['Recall', 1], ['F1', 1]],
           an.model_comparison.map((m) => [E(name(m)), m.flagged_count !== undefined ? P._int(m.flagged_count) : '—', pct(m.precision), pct(m.recall), pct(m.f1)])) : ''}` })}
 
-      ${UI.section({ title: 'Cảnh báo cần xem', body: `
+      ${UI.section({ title: 'Cảnh báo cần xem', note: 'Giao dịch của người dùng mô phỏng, thời gian theo giờ địa phương của họ.', body: `
         <div class="nvi-tools">
           ${UI.field({ id: 'ins-anomaly-search', type: 'search', label: 'Tìm cảnh báo', icon: 'search', placeholder: 'Người dùng, danh mục, loại tiền', value: P._anomalyFilter.query, attrs: 'autocomplete="off"' })}
-          ${UI.tabs({ label: 'Lọc mức độ', items: [['ALL', 'Tất cả'], ...Object.entries(P.SEVERITY).map(([k, [text]]) => [k, text])], active: P._anomalyFilter.severity, attr: 'data-sev' })}
+          ${levels.length > 1 ? UI.tabs({ label: 'Lọc mức độ', items: [['ALL', 'Tất cả'], ...levels.map((k) => [k, P.SEVERITY[k][0]])], active: P._anomalyFilter.severity, attr: 'data-sev' }) : ''}
         </div>
         <p id="ins-anomaly-count" class="nv-small nv-muted" role="status"></p>
         <div id="ins-anomaly-body"></div>` })}
@@ -900,13 +910,17 @@ const InsightsPage = {
     });
   },
 
+  /** The levels that occur, highest first: a filter for a level nobody has would always be empty. */
+  _levels: (alerts) => Object.keys(InsightsPage.SEVERITY).filter((k) => alerts.some((a) => a.severity === k)),
+
   filterAnomalies: (severity, query) => {
     const P = InsightsPage;
     const E = P._esc;
     if (severity) P._anomalyFilter.severity = severity;
     if (typeof query === 'string') P._anomalyFilter.query = query;
     const sev = P._anomalyFilter.severity;
-    const q = P._anomalyFilter.query.trim().toLowerCase();
+    const { plain } = ActivityPage; // "an uong" finds "Ăn uống"
+    const q = plain(P._anomalyFilter.query);
     const chosen = document.querySelector(`[data-sev="${sev}"]`);
     if (chosen) UI.setTab(chosen);
 
@@ -914,15 +928,16 @@ const InsightsPage = {
     if (!body) return;
     const all = P._data?.anomalies?.top_alerts || [];
     const rows = all.filter((a) => (sev === 'ALL' || a.severity === sev) &&
-      (!q || [a.user_id, a.category, a.category_label_vi, a.currency, a.reason, a.transaction_id].some((v) => String(v || '').toLowerCase().includes(q))));
-    document.getElementById('ins-anomaly-count').textContent = `${rows.length} trên ${all.length} cảnh báo điểm cao nhất`;
+      (!q || [a.user_id, a.category, a.category_label_vi, a.currency, P._vi(a.reason), a.transaction_id].some((v) => plain(v).includes(q))));
+    const levels = P._levels(all);
+    document.getElementById('ins-anomaly-count').textContent = `${rows.length} trên ${all.length} cảnh báo điểm cao nhất${levels.length === 1 ? `, đều ở mức ${P.SEVERITY[levels[0]][0].toLowerCase()}` : ''}`;
 
     P._filteredAnomalies = rows.slice(0, P._anomalyAll ? 100 : 8);
     if (!rows.length) {
       body.innerHTML = UI.empty('Không có cảnh báo nào khớp', { icon: 'search', text: 'Thử mức độ khác hoặc từ khóa ngắn hơn.' });
       return;
     }
-    body.innerHTML = P._table('Cảnh báo cần xem', [['Thời gian (UTC)'], ['Danh mục'], ['Số tiền', 1], ['Điểm rủi ro', 1], ['Mức độ'], ['Lý do'], ['']], P._filteredAnomalies.map((a, idx) => {
+    body.innerHTML = P._table('Cảnh báo cần xem', [['Thời gian'], ['Danh mục'], ['Số tiền', 1], ['Điểm rủi ro', 1], ['Mức độ'], ['Lý do'], ['']], P._filteredAnomalies.map((a, idx) => {
       const [label, tone] = P.SEVERITY[a.severity] || [a.severity, ''];
       const original = a.amount_original !== undefined && a.currency && a.currency !== 'VND' ? `<br><span class="nv-small nv-muted">${E(UI.money(a.amount_original, a.currency))}</span>` : '';
       return [
@@ -1007,7 +1022,7 @@ const InsightsPage = {
 
     const observed = (c) => ({
       dq_volume_threshold: `${P._int(dqs.users_checked)} người dùng, ${P._int(dqs.transactions_checked)} giao dịch`,
-      dq_date_freshness: `${P._when(dqs.earliest_date)} đến ${P._when(dqs.latest_date)}, trễ ${P._int(dqs.freshness_lag_days)} ngày`
+      dq_date_freshness: `${P._when(dqs.earliest_date)} đến ${P._when(dqs.latest_date)}, trễ ${P._int(dqs.freshness_lag_days)} ngày khi kiểm tra`
     }[c.id] || (c.failed_rows !== undefined ? `${P._int(c.failed_rows)} dòng lỗi trên ${P._int(c.total_rows)}` : P._pick(c, ['value', 'observed', 'detail'], '—')));
     const required = (c) => (c.pass_rate_pct !== undefined ? `${P._pct(c.pass_rate_pct)} đạt` : P._pick(c, ['threshold', 'expected'], '—'));
 
@@ -1027,7 +1042,7 @@ const InsightsPage = {
           `<span><b>${E(P._term('check', c.id) !== String(c.id ?? '') ? P._term('check', c.id) : c.name || c.id)}</b>${c.dimension ? `<br><span class="nv-small nv-muted">${E(P._term('dimension', c.dimension))}${c.severity ? `, ${E(P._term('level', c.severity))}` : ''}</span>` : ''}</span>`,
           E(observed(c)), E(required(c)), c.passed ? UI.status('Đạt', 'ok') : UI.status('Không đạt', 'bad')
         ]), { stack: true }) : UI.empty('Chưa có kết quả kiểm tra') })}
-        ${UI.section({ title: 'Điểm chất lượng', note: dq.checked_at ? `Kiểm tra lúc ${P._when(dq.checked_at)} (UTC).` : '', body: `
+        ${UI.section({ title: 'Điểm chất lượng', note: dq.checked_at ? `Kiểm tra lúc ${P._runAt(dq.checked_at)}.` : '', body: `
           <div class="nvi-ring" data-tone="${score >= 95 ? '' : score >= 80 ? 'warn' : 'bad'}" role="img" aria-label="Điểm chất lượng ${P._pct(score, 0)}, đạt ${P._int(dq.passed_checks)} trên ${P._int(dq.total_checks)} phép kiểm tra">
             <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle cx="60" cy="60" r="52" stroke-dasharray="${ring.toFixed(2)}" stroke-dashoffset="${(ring * (1 - score / 100)).toFixed(2)}"/></svg>
             <p><b>${P._pct(score, 0)}</b>${P._int(dq.passed_checks)}/${P._int(dq.total_checks)} đạt</p>
@@ -1037,7 +1052,7 @@ const InsightsPage = {
             dqs.duplicate_id_rate_pct !== undefined && ['Mã trùng', P._pct(dqs.duplicate_id_rate_pct, 2)],
             dqs.orphan_fk_count !== undefined && ['Dòng mất liên kết', P._int(dqs.orphan_fk_count)],
             dqs.coverage_days !== undefined && ['Khoảng thời gian', `${P._int(dqs.coverage_days)} ngày`],
-            dqs.freshness_lag_days !== undefined && ['Độ trễ', `${P._int(dqs.freshness_lag_days)} ngày`],
+            dqs.latest_date && ['Dữ liệu mới nhất', `${P._when(dqs.latest_date)}, cách hôm nay ${P._int(P._daysSince(dqs.latest_date))} ngày`],
             dqs.transactions_checked !== undefined && ['Số dòng đã kiểm tra', P._int(dqs.transactions_checked)]
           ])}` })}
       </div>

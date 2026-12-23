@@ -495,6 +495,9 @@ class APIAdapter {
 
     freeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`, null, { timeoutMs: CARD_TIMEOUT_MS }),
 
+    // To a given state, so pressing twice or on two devices never undoes it.
+    setFrozen: (id, isFrozen) => this.request('PUT', `/api/cards/${encodeURIComponent(id)}/freeze`, { isFrozen }, { timeoutMs: CARD_TIMEOUT_MS }),
+
     unfreeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`, null, { timeoutMs: CARD_TIMEOUT_MS }),
   };
 

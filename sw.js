@@ -88,7 +88,9 @@ const ASSETS = [
   './utils/mockDelay.js',
   './utils/money-input.js',
   './utils/monthly.js',
+  './utils/prefs.js',
   './utils/router.js',
+  './utils/sql-words.js',
   './utils/start.js',
   './utils/state.js',
   './utils/toast.js'

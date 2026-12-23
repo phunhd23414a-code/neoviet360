@@ -41,7 +41,7 @@ const AICoachModal = {
     const rows = [];
     const top = month.categories[0];
     if (top && top.share > 25) {
-      rows.push(UI.row({ icon: top.icon, title: `${UI.percent(top.share)} chi tiêu là ${top.label.toLowerCase()}`, note: 'Đặt ngân sách cho danh mục này', go: 'spending' }));
+      rows.push(UI.row({ icon: top.icon, title: `${UI.percent(top.share)} chi tiêu là ${top.label.toLowerCase()}`, note: 'Đặt hạn mức cho danh mục này', go: SpendingPage.editLink(top.label) }));
     }
     if (month.previous?.spent) {
       rows.push(UI.row({ icon: 'calendar-days', title: `Cả ${month.previous.name} bạn đã chi ${UI.money(month.previous.spent)}`, note: `Đến ${Monthly.dayName(month.lastDay)}, tháng này bằng ${UI.percent((month.spent / month.previous.spent) * 100, 0)} mức đó`, go: 'insights' }));

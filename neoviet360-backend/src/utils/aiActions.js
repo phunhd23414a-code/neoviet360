@@ -5,6 +5,7 @@
 const prisma = require("../config/prisma");
 const { maskCard } = require("./cardMetadata");
 const { getDemoCards, getDemoBudgets } = require("./dbHealth");
+const { budgetCategory, budgetLabel } = require("./budgetSpending");
 
 const KEEP_DAYS = 30;
 const DEMO_MESSAGE = "Chế độ demo: đã mô phỏng xác nhận, không có thẻ hay hạn mức nào thay đổi.";
@@ -12,6 +13,14 @@ const DEMO_MESSAGE = "Chế độ demo: đã mô phỏng xác nhận, không có
 const lastFour = (card) => maskCard(card).last4;
 const cardLabel = (card) => `${card.type} •••• ${lastFour(card)}`;
 const money = (n) => `${Number(n).toLocaleString("vi-VN")} ₫`;
+
+/** Reviews of simulated alerts: the card and the budget belong to an invented user, so the advice cannot become an action. */
+function simulatedAlertValidator({ actionType, targetId }) {
+  if (actionType === "FREEZE_CARD" || actionType === "LOWER_BUDGET_LIMIT") {
+    return { ok: false, message: "Giao dịch này của một người dùng mô phỏng, không có thẻ hay hạn mức thật để thay đổi." };
+  }
+  return { ok: true, targetId: String(targetId || "").trim().slice(0, 100), params: {} };
+}
 
 /** Returns validateAction() for one user: only their own cards and budgets can become a proposal. */
 function createActionValidator({ userId, demo }) {
@@ -38,14 +47,15 @@ function createActionValidator({ userId, demo }) {
       const budgets = demo
         ? getDemoBudgets(userId)
         : await prisma.budget.findMany({ where: { userId }, orderBy: { endDate: "desc" } });
-      const options = budgets.map((b) => ({ target_id: b.category, label: `${b.category}: ${money(b.limitAmount)}` }));
-      const budget = budgets.find((b) => b.id === target || b.category.toUpperCase() === target.toUpperCase());
-      if (!budget) return { ok: false, message: "Bạn chưa đặt ngân sách cho danh mục này.", options };
+      const options = budgets.map((b) => ({ target_id: b.category, label: `${budgetLabel(b.category)}: ${money(b.limitAmount)}` }));
+      const category = budgetCategory(target);
+      const budget = budgets.find((b) => b.id === target) || budgets.find((b) => budgetCategory(b.category) === category);
+      if (!budget) return { ok: false, message: `Bạn chưa đặt hạn mức cho danh mục ${budgetLabel(category)}.`, options };
       const limitAmount = Number(params?.limitAmount);
       if (!(limitAmount > 0) || limitAmount >= Number(budget.limitAmount)) {
         return { ok: false, message: `Hạn mức mới phải lớn hơn 0 và thấp hơn hạn mức hiện tại (${money(budget.limitAmount)}).`, options };
       }
-      return { ok: true, targetId: budget.category, params: { limitAmount, budgetId: budget.id } };
+      return { ok: true, targetId: budget.category, params: { limitAmount, budgetId: budget.id, label: budgetLabel(budget.category) } };
     }
 
     return { ok: true, targetId: target.slice(0, 100), params: {} };
@@ -71,7 +81,7 @@ async function executeAction(proposal, { demo, client = prisma }) {
       data: { limitAmount }
     });
     return count === 1
-      ? { ok: true, mode: "live", message: `Đã hạ hạn mức ${proposal.target_id} xuống ${money(limitAmount)}.` }
+      ? { ok: true, mode: "live", message: `Đã hạ hạn mức ${budgetLabel(proposal.target_id)} xuống ${money(limitAmount)}.` }
       : { ok: false, mode: "live", message: "Ngân sách này đã bị xóa hoặc đã thấp hơn mức đề xuất nên không có gì thay đổi." };
   }
 
@@ -150,4 +160,4 @@ function createPgActionStore(rules, db = prisma) {
   };
 }
 
-module.exports = { createActionValidator, executeAction, createPgActionStore, DEMO_MESSAGE };
+module.exports = { createActionValidator, simulatedAlertValidator, executeAction, createPgActionStore, DEMO_MESSAGE };

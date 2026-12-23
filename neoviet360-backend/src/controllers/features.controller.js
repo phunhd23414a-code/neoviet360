@@ -2,7 +2,7 @@ const prisma = require("../config/prisma");
 const { tokenizeCard, maskCard } = require("../utils/cardMetadata");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
-const { DAY, startOfVnDay, withSpending } = require("../utils/budgetSpending");
+const { DAY, currentPeriod, startOfVnDay, withSpending } = require("../utils/budgetSpending");
 const { monthlyLoanPayment } = require("../utils/loan");
 const { applyChange, changeSplitBill } = require("../payments/splitBills");
 const {
@@ -28,6 +28,7 @@ const {
   createLoanSchema,
   createCardSchema,
   emptyBodySchema,
+  freezeCardSchema,
   createBillSchema,
   updateBillSchema,
   createSplitBillSchema,
@@ -47,6 +48,10 @@ function assertDateOrder(start, end) {
   if (new Date(end) < new Date(start)) throw httpError(400, "Ngày kết thúc phải sau ngày bắt đầu.");
 }
 
+function assertDeadlineAhead(deadline) {
+  if (deadline && new Date(deadline) < startOfVnDay(new Date())) throw httpError(400, "Ngày muốn đạt được phải từ hôm nay trở đi.");
+}
+
 // Budgets
 const getBudgets = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
@@ -62,8 +67,10 @@ const getBudgets = asyncHandler(async (req, res) => {
 
 const createBudget = asyncHandler(async (req, res) => {
   const data = validateBody(createBudgetSchema, req.body);
-  const start = data.startDate || new Date();
-  const end = data.endDate || new Date(start.getTime() + 30 * DAY);
+  // Without dates the limit covers the whole current week, month, quarter or year, not only what is spent from now on.
+  const [periodStart, periodEnd] = currentPeriod(data.period, new Date());
+  const start = data.startDate || periodStart;
+  const end = data.endDate || (data.startDate ? new Date(start.getTime() + 30 * DAY) : new Date(periodEnd.getTime() - 1));
   assertDateOrder(start, end);
 
   if (await shouldUseDemoFallback(req)) {
@@ -148,6 +155,7 @@ const getSavingsGoals = asyncHandler(async (req, res) => {
 
 const createSavingsGoal = asyncHandler(async (req, res) => {
   const data = validateBody(createSavingsGoalSchema, req.body);
+  assertDeadlineAhead(data.deadline);
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
@@ -188,18 +196,35 @@ const updateSavingsGoal = asyncHandler(async (req, res) => {
   if (data.name !== undefined) updatePayload.name = data.name;
   if (data.targetAmount !== undefined) updatePayload.targetAmount = data.targetAmount;
   if (data.deadline !== undefined) updatePayload.deadline = data.deadline;
+  // A goal that is already late can still be renamed.
+  const assertNewDeadline = (goal) => {
+    if (data.deadline && new Date(goal.deadline).getTime() !== data.deadline.getTime()) assertDeadlineAhead(data.deadline);
+  };
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
     const base = findDemo(getDemoSavings(req.userId), req.params.id, "Savings goal not found");
+    assertNewDeadline(base);
     return res.json({ ...base, ...updatePayload, updatedAt: new Date().toISOString(), mode: "demo" });
   }
   const goal = await prisma.savingsGoal.findUnique({ where: { id: req.params.id } });
   if (!goal || goal.userId !== req.userId) throw httpError(404, "Savings goal not found");
+  assertNewDeadline(goal);
   if (updatePayload.accountId) {
     await assertAccountOwnership(updatePayload.accountId, req.userId);
   }
   res.json(await prisma.savingsGoal.update({ where: { id: goal.id }, data: updatePayload }));
+});
+
+const deleteSavingsGoal = asyncHandler(async (req, res) => {
+  if (await shouldUseDemoFallback(req)) {
+    res.set("X-NeoViet-Mode", "demo");
+    findDemo(getDemoSavings(req.userId), req.params.id, "Savings goal not found");
+    return res.json({ message: "Savings goal deleted", mode: "demo" });
+  }
+  const { count } = await prisma.savingsGoal.deleteMany({ where: { id: req.params.id, userId: req.userId } });
+  if (count === 0) throw httpError(404, "Savings goal not found");
+  res.json({ message: "Savings goal deleted" });
 });
 
 // Loans
@@ -299,16 +324,16 @@ const createCard = asyncHandler(async (req, res) => {
 });
 
 const toggleCardFreeze = asyncHandler(async (req, res) => {
-  validateBody(emptyBodySchema, req.body);
+  const { isFrozen } = validateBody(freezeCardSchema, req.body);
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
     const card = findDemo(getDemoCards(req.userId), req.params.id, "Card not found");
-    return res.json({ ...maskCard(card), isFrozen: !card.isFrozen, updatedAt: new Date().toISOString(), mode: "demo" });
+    return res.json({ ...maskCard(card), isFrozen: isFrozen ?? !card.isFrozen, updatedAt: new Date().toISOString(), mode: "demo" });
   }
   const card = await prisma.card.findUnique({ where: { id: req.params.id } });
   if (!card || card.userId !== req.userId) throw httpError(404, "Card not found");
-  res.json(maskCard(await prisma.card.update({ where: { id: card.id }, data: { isFrozen: !card.isFrozen } })));
+  res.json(maskCard(await prisma.card.update({ where: { id: card.id }, data: { isFrozen: isFrozen ?? !card.isFrozen } })));
 });
 
 // Bills
@@ -496,6 +521,17 @@ const markNotificationRead = asyncHandler(async (req, res) => {
   res.json({ message: "Notification marked as read" });
 });
 
+const markAllNotificationsRead = asyncHandler(async (req, res) => {
+  validateBody(emptyBodySchema, req.body);
+
+  if (await shouldUseDemoFallback(req)) {
+    res.set("X-NeoViet-Mode", "demo");
+    return res.json({ message: "Notifications marked as read", count: getDemoNotifications(req.userId).filter((n) => !n.isRead).length, mode: "demo" });
+  }
+  const { count } = await prisma.notification.updateMany({ where: { userId: req.userId, isRead: false }, data: { isRead: true } });
+  res.json({ message: "Notifications marked as read", count });
+});
+
 // Chat History
 const getChatHistory = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
@@ -540,12 +576,12 @@ const addChatMessage = asyncHandler(async (req, res) => {
 
 module.exports = {
   getBudgets, createBudget, updateBudget, deleteBudget,
-  getSavingsGoals, createSavingsGoal, updateSavingsGoal,
+  getSavingsGoals, createSavingsGoal, updateSavingsGoal, deleteSavingsGoal,
   getLoans, createLoan,
   getCards, createCard, toggleCardFreeze,
   getBills, createBill, updateBill, deleteBill,
   getSplitBills, createSplitBill, updateSplitBill,
   getRewards,
-  getNotifications, markNotificationRead,
+  getNotifications, markNotificationRead, markAllNotificationsRead,
   getChatHistory, addChatMessage
 };

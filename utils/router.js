@@ -59,7 +59,13 @@ const router = {
   },
 
   navigate: (page, opts = {}) => {
-    if (state.currentPage === page && page !== 'login' && page !== 'register') return;
+    // Signed out: keep the address and ask to sign in first. LoginPage calls enter(), which goes there.
+    if (page !== 'login' && page !== 'register' && !auth.isLoggedIn()) {
+      router._wanted = `#/${page}${opts.query ? `?${opts.query}` : ''}`;
+      router.navigate('login', { replace: true });
+      return;
+    }
+    if (state.currentPage === page && !opts.again && page !== 'login' && page !== 'register') return;
 
     if (!opts.replace) {
       // Chỉ push history nếu không phải replace
@@ -224,7 +230,7 @@ const router = {
       if (page && page !== state.currentPage) {
         router.navigate(page, { replace: true, query });
       } else if (!page) {
-        router.navigate('login', { replace: true });
+        router.navigate(auth.isLoggedIn() ? 'dashboard' : 'login', { replace: true });
       }
     });
   }

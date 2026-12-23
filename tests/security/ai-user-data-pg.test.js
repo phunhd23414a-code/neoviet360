@@ -64,7 +64,8 @@ test("only the user's own cards and lower limits can be proposed", async () => {
   assert.equal((await check({ actionType: "LOWER_BUDGET_LIMIT", targetId: "RENT", params: { limitAmount: 1 } })).ok, false);
   assert.deepEqual((await check({ actionType: "LOWER_BUDGET_LIMIT", targetId: "food", params: { limitAmount: 5000000, userId: "b" } })).params, {
     limitAmount: 5000000,
-    budgetId: "bud-a"
+    budgetId: "bud-a",
+    label: "Ăn uống"
   });
 });
 

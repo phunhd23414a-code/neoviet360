@@ -82,4 +82,18 @@ const LABELS = {
 };
 const budgetLabel = (category) => LABELS[String(category).toUpperCase()] || category;
 
-module.exports = { DAY, budgetLabel, startOfVnDay, budgetWindow, spendingWhere, withSpending };
+/** The words of a request without accents, spaces and capitals, so "Ăn uống" and "an uong" are the same. */
+const plainWords = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const OTHER_NAMES = {
+  FOOD: ["eating", "food dining", "an uong nha hang", "do an"], SHOPPING: ["mua do"], TRANSPORT: ["travel", "di lai", "xe co"],
+  BILLS: ["bill", "utilities", "bills utilities", "tien ich", "hoa don tien ich"], ENTERTAINMENT: ["giai tri du lich"],
+  HEALTH: ["healthcare", "y te", "cham soc suc khoe"], EDUCATION: ["hoc tap", "hoc phi"]
+};
+/** The category code a person or the assistant means: a code, its Vietnamese name or another usual name. */
+const budgetCategory = (name) => {
+  const wanted = plainWords(name);
+  const code = Object.keys(LABELS).find((key) => [key, LABELS[key], ...(OTHER_NAMES[key] || [])].some((known) => plainWords(known) === wanted));
+  return code || String(name || "").trim().toUpperCase();
+};
+
+module.exports = { DAY, budgetCategory, budgetLabel, currentPeriod, startOfVnDay, budgetWindow, spendingWhere, withSpending };

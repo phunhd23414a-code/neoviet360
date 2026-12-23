@@ -4,7 +4,7 @@ const prisma = require("../config/prisma");
 const crypto = require("crypto");
 const { checkDbAvailability, isSharedAccount, DEMO_USER } = require("../utils/dbHealth");
 const { getUserSpending } = require("../utils/userSpending");
-const { createActionValidator, executeAction, createPgActionStore } = require("../utils/aiActions");
+const { createActionValidator, simulatedAlertValidator, executeAction, createPgActionStore } = require("../utils/aiActions");
 const { redactUntrusted } = require("../observability/redact");
 const { logger } = require("../observability/logger");
 const { seedPgVectorCorpus } = require("../utils/pgvectorSeed");
@@ -395,7 +395,7 @@ async function triageHandler(req, res) {
     const result = await triageMod.runAnomalyTriage({
       userId: session.userId,
       hitlStore: actionStore(hitlMod, session.databaseUp),
-      validateAction: createActionValidator(session),
+      validateAction: async (action) => simulatedAlertValidator(action),
       alert,
       question,
       forecastContext: snap?.forecast
