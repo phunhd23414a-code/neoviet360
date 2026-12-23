@@ -93,10 +93,10 @@ class NeoVietPayments {
   /**
    * @param {object} config
    * @param {string} config.apiKey Merchant API key (nv_live_...)
-   * @param {string} [config.baseUrl='http://localhost:3001'] NeoViet360 backend base URL
+   * @param {string} [config.baseUrl='https://neoviet360.vercel.app'] NeoViet360 backend base URL
    * @param {typeof fetch} [config.fetch] Custom fetch implementation (defaults to globalThis.fetch)
    */
-  constructor({ apiKey, baseUrl = "http://localhost:3001", fetch: fetchImpl } = {}) {
+  constructor({ apiKey, baseUrl = "https://neoviet360.vercel.app", fetch: fetchImpl } = {}) {
     if (!apiKey || typeof apiKey !== "string" || !apiKey.startsWith("nv_")) {
       throw new Error("NeoVietPayments requires a valid apiKey starting with 'nv_'");
     }

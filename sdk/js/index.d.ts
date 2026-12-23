@@ -126,6 +126,7 @@ export class NeoVietPaymentsError extends Error {
 export function verifyWebhook(options: VerifyWebhookOptions): VerifyWebhookResult;
 
 export class NeoVietPayments {
+  /** `baseUrl` defaults to https://neoviet360.vercel.app */
   constructor(config: { apiKey: string; baseUrl?: string; fetch?: typeof fetch });
   createPaymentIntent(input: CreatePaymentIntentInput): Promise<PaymentIntent>;
   getPaymentIntent(id: string): Promise<PaymentIntent>;
