@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
@@ -89,29 +90,42 @@ function loadPrecomputedChunksWithVectors() {
   });
 }
 
+const citationOf = (r) => r.citation || `${r.title} — ${r.section}`;
+
+/** Fingerprint of the text of a chunk; the SQL in `isUpToDate` builds the same string. */
+const contentHash = (r) =>
+  crypto
+    .createHash("md5")
+    .update([r.title, r.section, citationOf(r), r.url || "", r.status_note || "", r.content].join("|"))
+    .digest("hex");
+
+/** True when the table holds exactly the committed chunks, with the same text and an embedding each. */
+async function isUpToDate(prisma, records) {
+  const rows = await prisma.$queryRawUnsafe(`
+    SELECT chunk_id, embedding IS NOT NULL AS embedded,
+           md5(concat_ws('|', title, section, coalesce(citation, ''), coalesce(url, ''), coalesce(status_note, ''), content)) AS hash
+    FROM analytics.ai_knowledge_chunks
+  `);
+  const stored = new Map(rows.map((row) => [row.chunk_id, row.embedded ? row.hash : null]));
+  return stored.size === records.length && records.every((r) => stored.get(r.chunk_id) === contentHash(r));
+}
+
 async function seedPgVectorCorpus(prisma, options = {}) {
   const force = Boolean(options.force);
   const onProgress = typeof options.onProgress === "function" ? options.onProgress : null;
   const t0 = Date.now();
 
-  const records = loadPrecomputedChunksWithVectors();
+  const records = options.records || loadPrecomputedChunksWithVectors();
+  if (!records.length) throw new Error("The AI corpus is empty; nothing was changed.");
 
   if (!force) {
     try {
-      const existing = await prisma.$queryRawUnsafe(`
-        SELECT
-          COUNT(*)::int AS total_rows,
-          COUNT(embedding)::int AS embedded_rows,
-          COUNT(url)::int AS url_rows
-        FROM analytics.ai_knowledge_chunks
-      `);
-      const row = existing[0] || {};
-      if (Number(row.embedded_rows || 0) >= records.length && Number(row.url_rows || 0) > 0) {
+      if (await isUpToDate(prisma, records)) {
         return {
           ok: true,
           already_seeded: true,
-          total_rows: Number(row.total_rows),
-          embedded_rows: Number(row.embedded_rows),
+          total_rows: records.length,
+          embedded_rows: records.length,
           latency_ms: Date.now() - t0
         };
       }
@@ -140,7 +154,7 @@ async function seedPgVectorCorpus(prisma, options = {}) {
         r.doc_number || null,
         r.title,
         r.section,
-        r.citation || `${r.title} — ${r.section}`,
+        citationOf(r),
         r.category,
         r.kind || "regulation",
         r.url || null,
@@ -173,6 +187,12 @@ async function seedPgVectorCorpus(prisma, options = {}) {
     if (onProgress) onProgress(Math.min(i + batch.length, records.length), records.length);
   }
 
+  // Chunks that are no longer in the corpus would still be found by the search.
+  const removed = await prisma.$executeRawUnsafe(
+    "DELETE FROM analytics.ai_knowledge_chunks WHERE NOT (chunk_id = ANY($1::text[]))",
+    records.map((r) => r.chunk_id)
+  );
+
   await prisma.$executeRawUnsafe("ANALYZE analytics.ai_knowledge_chunks");
 
   const counts = await prisma.$queryRawUnsafe(`
@@ -186,6 +206,7 @@ async function seedPgVectorCorpus(prisma, options = {}) {
   return {
     ok: true,
     already_seeded: false,
+    removed_rows: Number(removed || 0),
     total_rows: Number(stat.total_rows || 0),
     embedded_rows: Number(stat.embedded_rows || 0),
     distinct_docs: Number(stat.distinct_docs || 0),
