@@ -21,6 +21,7 @@ import { inspectPrompt } from "../guardrails/injectionGuard";
 import { redactText } from "../guardrails/piiRedactor";
 import { logAiEvent, newRequestId } from "../observability/logger";
 import { loadGoogleAiProvider, loadVercelAiSdk } from "../sdkLoader";
+import { detectLang, guardMessage, Lang, queryFailedMessage, syntheticDataNote, warehouseMessage } from "../lang";
 import { formatSchemaForPrompt } from "./schemaCatalog";
 import { validateAndHardenSql } from "./sqlValidator";
 
@@ -44,7 +45,8 @@ export type ChartSpec = z.infer<typeof ChartSpecSchema>;
 
 export interface SqlExecutionResult {
   rows: Array<Record<string, unknown>>;
-  executionMode: "live_postgres" | "snapshot_fallback";
+  /** no_data: the warehouse is empty; unavailable: it cannot be reached. Both come with zero rows. */
+  executionMode: "live_postgres" | "no_data" | "unavailable";
   latencyMs: number;
 }
 
@@ -62,6 +64,7 @@ export interface Nl2SqlRunOptions {
   apiKey?: string;
   model?: string;
   requestId?: string;
+  lang?: Lang;
   maxRepairs?: number;
   sqlGenerator?: SqlGeneratorFn;
   sqlExecutor?: SqlExecutorFn;
@@ -78,12 +81,14 @@ export interface Nl2SqlResponse {
   blocked_category?: string;
   sql: string | null;
   explanation: string;
+  /** Says that the rows come from the simulated dataset. */
+  dataset_note?: string;
   tables: string[];
   columns: string[];
   rows: Array<Record<string, unknown>>;
   row_count: number;
   chart_spec: ChartSpec | null;
-  execution_mode: "live_postgres" | "snapshot_fallback" | "none";
+  execution_mode: "live_postgres" | "no_data" | "unavailable" | "none";
   repaired: boolean;
   attempts: number;
   models: string[];
@@ -101,8 +106,9 @@ Rules:
 2. NEVER select email, phone, password_hash, or query public.* tables.
 3. NEVER use SQL comments (-- or /* */), semicolons inside queries, or any DML/DDL.
 4. Always include an explicit LIMIT <= 200 and clean column aliases (snake_case).
-5. For completed revenue/spending metrics, filter transaction_status = 'COMPLETED' on analytics.fact_transaction.
+5. For completed revenue/spending metrics, filter transaction_status = 'COMPLETED' on analytics.fact_transaction and sum amount_vnd, never amount.
 6. Match the language of 'explanation' to the user's question (Vietnamese if asked in Vietnamese, English if asked in English).
+7. The data is a simulated dataset of 200 synthetic users from 2025-06-01 to 2026-11-30. It has no row about the person asking: never call the result theirs.
 
 ${formatSchemaForPrompt()}`;
 
@@ -183,7 +189,7 @@ const Nl2SqlState = Annotation.Root({
   validationError: Annotation<string | null>(),
   executionError: Annotation<string | null>(),
   rows: Annotation<Array<Record<string, unknown>>>(),
-  executionMode: Annotation<"live_postgres" | "snapshot_fallback" | "none">(),
+  executionMode: Annotation<"live_postgres" | "no_data" | "unavailable" | "none">(),
   attempts: Annotation<number>(),
   repaired: Annotation<boolean>(),
   models: Annotation<string[]>(),
@@ -200,6 +206,7 @@ export async function runGuardedNl2Sql(options: Nl2SqlRunOptions): Promise<Nl2Sq
   // Step 0a: PII Redaction BEFORE any prompt leaves our boundary
   const pii = redactText(options.question || "");
   const safeQuestion = pii.redacted;
+  const lang = options.lang || detectLang(safeQuestion);
 
   // Step 0b: Prompt-Injection & Exfiltration Guard
   const guard = inspectPrompt(safeQuestion);
@@ -219,10 +226,10 @@ export async function runGuardedNl2Sql(options: Nl2SqlRunOptions): Promise<Nl2Sq
       question_redacted: safeQuestion,
       pii_redacted_count: pii.count,
       blocked: true,
-      blocked_reason: guard.reason || "Prompt blocked by security guardrail.",
+      blocked_reason: guardMessage(guard.category, lang),
       blocked_category: guard.category,
       sql: null,
-      explanation: guard.reason || "Yêu cầu bị chặn bởi bộ lọc bảo mật.",
+      explanation: guardMessage(guard.category, lang),
       tables: [],
       columns: [],
       rows: [],
@@ -252,7 +259,7 @@ export async function runGuardedNl2Sql(options: Nl2SqlRunOptions): Promise<Nl2Sq
     options.sqlExecutor ||
     (async () => ({
       rows: [],
-      executionMode: "snapshot_fallback",
+      executionMode: "unavailable",
       latencyMs: 0,
     }));
 
@@ -390,7 +397,13 @@ export async function runGuardedNl2Sql(options: Nl2SqlRunOptions): Promise<Nl2Sq
 
   const latencyMs = Date.now() - t0;
   const finalError = finalState.validationError || finalState.executionError || undefined;
-  const ok = !finalError && Boolean(finalState.validatedSql);
+  const mode = finalState.executionMode;
+  const noAnswer = !finalError && (mode === "no_data" || mode === "unavailable") ? warehouseMessage(mode, lang) : null;
+  const ok = !finalError && !noAnswer && Boolean(finalState.validatedSql);
+  // The model wrote its explanation before the query ran: it may only stand next to rows that query returned.
+  const explanation = ok
+    ? `${finalState.explanation} ${syntheticDataNote(lang)}`.trim()
+    : noAnswer || queryFailedMessage(lang);
   const columns =
     finalState.rows.length > 0 ? Object.keys(finalState.rows[0]) : [];
 
@@ -415,12 +428,13 @@ export async function runGuardedNl2Sql(options: Nl2SqlRunOptions): Promise<Nl2Sq
     question_redacted: safeQuestion,
     pii_redacted_count: pii.count,
     sql: finalState.validatedSql || finalState.draftSql || null,
-    explanation: finalState.explanation,
+    explanation,
+    ...(ok ? { dataset_note: syntheticDataNote(lang) } : {}),
     tables: finalState.tables,
     columns,
     rows: finalState.rows,
     row_count: finalState.rows.length,
-    chart_spec: finalState.chartSpec,
+    chart_spec: ok ? finalState.chartSpec : null,
     execution_mode: finalState.executionMode,
     repaired: finalState.repaired,
     attempts: finalState.attempts,
@@ -428,6 +442,6 @@ export async function runGuardedNl2Sql(options: Nl2SqlRunOptions): Promise<Nl2Sq
     total_tokens: finalState.totalTokens,
     latency_ms: latencyMs,
     trace: finalState.trace,
-    ...(finalError ? { error: finalError } : {}),
+    ...(finalError || noAnswer ? { error: finalError || noAnswer || "" } : {}),
   };
 }

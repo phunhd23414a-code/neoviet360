@@ -1,0 +1,102 @@
+/**
+ * Spending and income of one user, read from their own transactions.
+ * Days and months are Vietnam time (UTC+7). Amounts are kept per currency and never added across currencies.
+ */
+const prisma = require("../config/prisma");
+const { getDemoTransactions } = require("./dbHealth");
+
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_RANGE_DAYS = 731;
+// TRANSFER (between accounts), TOPUP and WITHDRAWAL move the user's money, they do not spend it.
+const SPENDING_TYPES = new Set(["EXPENSE", "PAYMENT"]);
+
+const CATEGORY_LABELS_VI = {
+  FOOD: "Ăn uống",
+  TRANSPORT: "Di chuyển",
+  SHOPPING: "Mua sắm",
+  ENTERTAINMENT: "Giải trí",
+  BILLS: "Hóa đơn",
+  HEALTH: "Sức khỏe",
+  EDUCATION: "Giáo dục",
+  SALARY: "Lương"
+};
+
+const vnDate = (date) => new Date(date.getTime() + VN_OFFSET_MS).toISOString().slice(0, 10);
+
+/** Start of a Vietnam day as a UTC instant; null when the date does not exist (2026-02-30). */
+function vnDayStart(iso) {
+  const t = Date.parse(`${iso}T00:00:00Z`);
+  if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== iso) return null;
+  return new Date(t - VN_OFFSET_MS);
+}
+
+/** First day of the month `back` months before the current one, and today, in Vietnam time. */
+function recentMonths(back = 0, now = new Date()) {
+  const today = vnDate(now);
+  const [year, month] = today.split("-").map(Number);
+  return { startDate: new Date(Date.UTC(year, month - 1 - back, 1)).toISOString().slice(0, 10), endDate: today };
+}
+
+async function readRows({ userId, demo, from, until }) {
+  if (demo) {
+    return getDemoTransactions(userId)
+      .filter((t) => t.status === "COMPLETED" && new Date(t.createdAt) >= from && new Date(t.createdAt) < until)
+      .map((t) => ({ ...t, month: vnDate(new Date(t.createdAt)).slice(0, 7), count: 1 }));
+  }
+  // created_at is a timestamp without time zone holding UTC; text parameters avoid a session time zone conversion.
+  return prisma.$queryRaw`
+    SELECT to_char(created_at + interval '7 hours', 'YYYY-MM') AS month,
+           category, currency, type::text AS type, SUM(amount) AS amount, COUNT(*)::int AS count
+    FROM public.transactions
+    WHERE user_id = ${userId}
+      AND status::text = 'COMPLETED'
+      AND created_at >= CAST(${from.toISOString()}::text AS timestamp)
+      AND created_at < CAST(${until.toISOString()}::text AS timestamp)
+    GROUP BY 1, 2, 3, 4`;
+}
+
+/** @param {{userId: string, demo: boolean, startDate: string, endDate: string}} query dates are inclusive, YYYY-MM-DD */
+async function getUserSpending({ userId, demo, startDate, endDate }) {
+  if (!userId) throw new Error("userId is required");
+  const from = vnDayStart(startDate);
+  const last = vnDayStart(endDate);
+  if (!from || !last || last < from || last - from > MAX_RANGE_DAYS * DAY_MS) {
+    throw new Error("Invalid date range");
+  }
+  const rows = await readRows({ userId, demo, from, until: new Date(last.getTime() + DAY_MS) });
+
+  const spending = {};
+  const income = {};
+  const groups = new Map();
+  for (const row of rows) {
+    const isIncome = row.type === "INCOME";
+    if (!isIncome && !SPENDING_TYPES.has(row.type)) continue;
+    const amount = Number(row.amount);
+    const totals = isIncome ? income : spending;
+    totals[row.currency] = (totals[row.currency] || 0) + amount;
+    const key = [row.month, isIncome, row.category, row.currency].join("|");
+    const group = groups.get(key) || {
+      month: row.month,
+      kind: isIncome ? "income" : "spending",
+      category: row.category,
+      label_vi: CATEGORY_LABELS_VI[row.category] || row.category,
+      currency: row.currency,
+      amount: 0,
+      transactions: 0
+    };
+    group.amount += amount;
+    group.transactions += Number(row.count);
+    groups.set(key, group);
+  }
+  return {
+    mode: demo ? "demo" : "live",
+    start_date: startDate,
+    end_date: endDate,
+    total_spending: spending,
+    total_income: income,
+    by_month_and_category: [...groups.values()].sort((a, b) => b.month.localeCompare(a.month) || b.amount - a.amount)
+  };
+}
+
+module.exports = { getUserSpending, recentMonths, vnDate };

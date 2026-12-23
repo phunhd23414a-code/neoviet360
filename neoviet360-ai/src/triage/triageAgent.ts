@@ -14,12 +14,14 @@ import {
   isRetryableModelError,
 } from "../config";
 import {
+  ActionValidatorFn,
   defaultHitlStore,
   HitlActionProposal,
-  HitlActionStore,
+  HitlStore,
 } from "../actions/hitlStore";
 import { inspectPrompt } from "../guardrails/injectionGuard";
 import { redactObject, redactText } from "../guardrails/piiRedactor";
+import { detectLang, guardMessage, syntheticDataNote } from "../lang";
 import { logAiEvent, newRequestId } from "../observability/logger";
 import { KbCitation, searchBankingKb, SearchKbOptions } from "../rag/pgvectorRetriever";
 import { loadGoogleAiProvider, loadVercelAiSdk } from "../sdkLoader";
@@ -75,7 +77,9 @@ export interface RunTriageOptions {
   apiKey?: string;
   model?: string;
   requestId?: string;
-  hitlStore?: HitlActionStore;
+  hitlStore?: HitlStore;
+  /** Checks each recommended target against the user's own cards and budgets. */
+  validateAction?: ActionValidatorFn;
   synthesizer?: TriageSynthesizerFn;
   kbSearch?: (opts: SearchKbOptions) => Promise<{ hits: KbCitation[]; backend: string }>;
 }
@@ -91,6 +95,9 @@ export interface TriageResponse {
   citations: KbCitation[];
   kb_backend: string;
   pending_actions: HitlActionProposal[];
+  /** Recommendations that cannot be offered, with the reason (for example: the user has no such card). */
+  skipped_actions: Array<{ action_type: string; target_id: string; message: string }>;
+  dataset_note?: string;
   models: string[];
   total_tokens: number;
   latency_ms: number;
@@ -105,7 +112,8 @@ Rules:
 2. Cite applicable SOP passages using their [ref] integers in policy_refs.
 3. Recommend proportional actions (FREEZE_CARD only for HIGH/CRITICAL suspicious spikes; LOWER_BUDGET_LIMIT for recurring category overruns; NOTIFY_USER or MARK_SAFE for mild/expected variance).
 4. Remember: every recommended action is a PENDING proposal awaiting explicit human confirmation; never claim an action has already been executed.
-5. Answer in Vietnamese if the user question is in Vietnamese (or by default for NeoViet 360), otherwise match English.`;
+5. Answer in Vietnamese if the user question is in Vietnamese (or by default for NeoViet 360), otherwise match English.
+6. The alert comes from a simulated dataset of synthetic users. Never say the transaction, card or money belongs to the person asking.`;
 
 function createGeminiTriageSynthesizer(apiKey: string, preferredModel?: string): TriageSynthesizerFn {
   const candidates = getGeminiModelChain(preferredModel);
@@ -154,6 +162,7 @@ const TriageState = Annotation.Root({
   kbBackend: Annotation<string>(),
   report: Annotation<TriageReport | null>(),
   pendingActions: Annotation<HitlActionProposal[]>(),
+  skippedActions: Annotation<TriageResponse["skipped_actions"]>(),
   models: Annotation<string[]>(),
   totalTokens: Annotation<number>(),
   trace: Annotation<Array<{ node: string; status: string; detail?: string }>>(),
@@ -170,6 +179,7 @@ export async function runAnomalyTriage(options: RunTriageOptions): Promise<Triag
   const alertPii = redactObject(options.alert || {});
   const totalRedacted = qPii.count + alertPii.count;
 
+  const lang = detectLang(qPii.redacted);
   const guard = inspectPrompt(qPii.redacted);
   if (!guard.safe) {
     return {
@@ -178,11 +188,12 @@ export async function runAnomalyTriage(options: RunTriageOptions): Promise<Triag
       engine: "langgraph_hitl_triage",
       pii_redacted_count: totalRedacted,
       blocked: true,
-      blocked_reason: guard.reason || "Blocked by prompt security guard.",
+      blocked_reason: guardMessage(guard.category, lang),
       report: null,
       citations: [],
       kb_backend: "none",
       pending_actions: [],
+      skipped_actions: [],
       models: [],
       total_tokens: 0,
       latency_ms: Date.now() - t0,
@@ -247,14 +258,26 @@ export async function runAnomalyTriage(options: RunTriageOptions): Promise<Triag
     })
     .addNode("register_hitl_actions", async (state) => {
       const created: HitlActionProposal[] = [];
+      const skipped: TriageResponse["skipped_actions"] = [];
       if (state.report) {
         for (const rec of state.report.recommended_actions) {
+          const check = options.validateAction
+            ? await options.validateAction({
+                actionType: rec.action_type,
+                targetId: rec.target_id,
+                params: rec.params || {},
+              })
+            : { ok: true as const, targetId: rec.target_id, params: rec.params || {} };
+          if (!check.ok) {
+            skipped.push({ action_type: rec.action_type, target_id: rec.target_id, message: check.message });
+            continue;
+          }
           created.push(
-            hitlStore.createProposal({
+            await hitlStore.createProposal({
               userId: options.userId,
               actionType: rec.action_type,
-              targetId: rec.target_id,
-              params: rec.params || {},
+              targetId: check.targetId,
+              params: check.params,
               reason: rec.reason,
               riskLevel: state.report.risk_level,
             })
@@ -263,6 +286,7 @@ export async function runAnomalyTriage(options: RunTriageOptions): Promise<Triag
       }
       return {
         pendingActions: created,
+        skippedActions: skipped,
         trace: [
           ...state.trace,
           { node: "register_hitl_actions", status: "ok", detail: `pending=${created.length}` },
@@ -282,6 +306,7 @@ export async function runAnomalyTriage(options: RunTriageOptions): Promise<Triag
     kbBackend: "none",
     report: null,
     pendingActions: [],
+    skippedActions: [],
     models: [],
     totalTokens: 0,
     trace: [],
@@ -309,6 +334,8 @@ export async function runAnomalyTriage(options: RunTriageOptions): Promise<Triag
     citations: finalState.citations,
     kb_backend: finalState.kbBackend,
     pending_actions: finalState.pendingActions,
+    skipped_actions: finalState.skippedActions,
+    dataset_note: syntheticDataNote(lang),
     models: finalState.models,
     total_tokens: finalState.totalTokens,
     latency_ms: latencyMs,
