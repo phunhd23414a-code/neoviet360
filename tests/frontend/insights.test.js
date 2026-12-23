@@ -25,6 +25,18 @@ describe('customer analytics', () => {
     a.close();
   });
 
+  it('counts a transfer to someone else as spending, but not one between own accounts', async () => {
+    const a = await app();
+    const result = a.window.eval(`(() => {
+      const own = state.accounts[1].id;
+      const row = (toAccountId) => normalizeTransaction({ id: 'x', type: 'TRANSFER', status: 'COMPLETED', currency: 'VND', category: 'TRANSFER',
+        amount: '10000', description: 'Chuyển khoản', fromAccountId: state.accounts[0].id, toAccountId, createdAt: '2026-12-22T16:54:00Z' });
+      return [row(own), row('someone-else'), row(null)].map((tx) => Monthly.isSpending(tx));
+    })()`);
+    assert.deepEqual([...result], [false, true, true]);
+    a.close();
+  });
+
   it('uses the transport factor for the app category "travel"', async () => {
     const a = await app();
     assert.equal(a.window.eval("CarbonPage.factor({ category: 'travel' })"), 0.21);
