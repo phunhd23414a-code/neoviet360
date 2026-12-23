@@ -176,7 +176,8 @@ const transfer = asyncHandler(async (req, res) => {
       // later in the dispatcher, so the AML service can never block or slow a transfer.
       await enqueueAmlTransfer(fromPrisma(tx), { transaction, from, to });
 
-      const rewardPoints = amountDecimal.div(1000).floor().toNumber();
+      // Money between one's own accounts earns nothing, or points could be made by moving it back and forth.
+      const rewardPoints = to.userId === req.userId ? 0 : amountDecimal.div(1000).floor().toNumber();
       if (rewardPoints > 0) {
         await tx.reward.create({
           data: {

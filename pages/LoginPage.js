@@ -303,7 +303,6 @@ const LoginPage = {
             name: name || email.split('@')[0],
             fullName: name || email.split('@')[0],
             kycStatus: 'VERIFIED',
-            tier: 'Thành viên',
             mock: true
           };
 

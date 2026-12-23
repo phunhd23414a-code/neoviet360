@@ -3,7 +3,7 @@
 const PaymentsPage = {
   GROUPS: [
     ['Trả tiền', [
-      ['transfer', 'transfer', 'Chuyển tiền', 'Đến tài khoản ngân hàng khác'],
+      ['transfer', 'transfer', 'Chuyển tiền', 'Đến tài khoản khác trong NeoViet 360'],
       ['qr-pay', 'scan', 'Quét QR', 'Trả theo mã QR của cửa hàng'],
       ['bill-pay', 'receipt-text', 'Thanh toán hóa đơn', 'Điện, nước, internet'],
       ['topup', 'smartphone', 'Nạp tiền điện thoại', 'Chọn mệnh giá từ 50.000 ₫'],

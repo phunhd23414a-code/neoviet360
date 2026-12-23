@@ -1,6 +1,8 @@
 const axios = require("axios");
 const prisma = require("../config/prisma");
 const demoData = require("./demoData");
+const sampleFx = require("../../../data/fx-rates.json");
+const sampleCrypto = require("../../../data/crypto.json");
 
 const { DEMO_USER, ADMIN_DEMO_USER } = demoData;
 
@@ -156,28 +158,12 @@ const shouldUseDemoFallback = async (req) => {
   return !health.available;
 };
 
-// Fixed samples for when no source answers: they carry the date of the sample month, never the time of the request.
-const getDemoFxRates = () => {
-  const fetchedAt = demoData.DEMO_NOW.toISOString();
-  return [
-    { fromCurrency: "VND", toCurrency: "USD", rate: 0.0000393, source: "demo-fallback", fetchedAt },
-    { fromCurrency: "VND", toCurrency: "EUR", rate: 0.0000364, source: "demo-fallback", fetchedAt },
-    { fromCurrency: "VND", toCurrency: "JPY", rate: 0.00612, source: "demo-fallback", fetchedAt },
-    { fromCurrency: "VND", toCurrency: "GBP", rate: 0.0000311, source: "demo-fallback", fetchedAt },
-    { fromCurrency: "VND", toCurrency: "SGD", rate: 0.0000531, source: "demo-fallback", fetchedAt }
-  ];
-};
-
-const getDemoCryptoPrices = () => {
-  const fetchedAt = demoData.DEMO_NOW.toISOString();
-  return [
-    { symbol: "BTC", name: "Bitcoin", priceUsd: 68450, change24h: 2.34, marketCap: 1348000000000, source: "demo-fallback", fetchedAt },
-    { symbol: "ETH", name: "Ethereum", priceUsd: 3580, change24h: 1.82, marketCap: 430000000000, source: "demo-fallback", fetchedAt },
-    { symbol: "SOL", name: "Solana", priceUsd: 168.5, change24h: 4.15, marketCap: 78000000000, source: "demo-fallback", fetchedAt },
-    { symbol: "ADA", name: "Cardano", priceUsd: 0.46, change24h: -0.92, marketCap: 16400000000, source: "demo-fallback", fetchedAt },
-    { symbol: "DOT", name: "Polkadot", priceUsd: 7.15, change24h: 1.12, marketCap: 10200000000, source: "demo-fallback", fetchedAt }
-  ];
-};
+// Samples for when no source answers, the same files the pages use: they carry the day they were written, never the time of the request.
+const sampleDay = (day) => `${day}T00:00:00.000Z`;
+const getDemoFxRates = () => Object.entries(sampleFx.rates)
+  .map(([toCurrency, rate]) => ({ fromCurrency: "VND", toCurrency, rate, source: "demo-fallback", fetchedAt: sampleDay(sampleFx.updated) }));
+const getDemoCryptoPrices = () => sampleCrypto.coins
+  .map((c) => ({ symbol: c.symbol, name: c.name, priceUsd: c.price_usd, change24h: c.change_24h, marketCap: 0, source: "demo-fallback", fetchedAt: sampleDay(sampleCrypto.updated) }));
 
 // The login page publishes the seeded accounts' passwords, so many visitors share one user id.
 // Anything private to a visitor (chat) must not be stored under, or read back from, that id.

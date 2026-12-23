@@ -8,11 +8,12 @@ const prisma = require("../neoviet360-backend/src/config/prisma");
 const demo = require("../neoviet360-backend/src/utils/dbHealth");
 const { signToken } = require("../neoviet360-backend/src/controllers/auth.controller");
 const app = require("../neoviet360-backend/src/app");
+const dates = require("../utils/demo-dates");
 
 const user = require("../data/user.json");
 const files = {
   accounts: require("../data/accounts.json"),
-  transactions: require("../data/transactions.json"),
+  transactions: dates.shift(require("../data/transactions.json")), // as the pages read it
   budgets: require("../data/budgets.json").budgets.filter((b) => b.enabled)
 };
 const sum = (rows, key) => rows.reduce((total, row) => total + row[key], 0);
@@ -57,13 +58,14 @@ it("accounts and transactions are the same rows in the app and in the API", asyn
   assert.deepEqual([...new Set(transactions.filter((t) => t.category === "SALARY").map((t) => t.amount))], [35_000_000]);
 });
 
-it("budgets are 8/5/3/2 million, 18 million together, and spent comes from the June transactions", async () => {
+it("budgets are 8/5/3/2 million, 18 million together, and spent comes from this month's transactions", async () => {
   const budgets = (await call("GET", "/budgets")).body;
   assert.deepEqual(budgets.map((b) => [b.category, b.limitAmount]), [["FOOD", 8e6], ["SHOPPING", 5e6], ["TRANSPORT", 3e6], ["BILLS", 2e6]]);
   assert.equal(sum(budgets, "limitAmount"), 18e6);
   assert.deepEqual(budgets.map((b) => b.limitAmount), files.budgets.map((b) => b.limit));
-  const june = (category) => sum(files.transactions.filter((t) => t.category === category && t.type === "debit" && t.currency === "VND" && t.timestamp.startsWith("2026-06")), "amount");
-  assert.deepEqual(budgets.map((b) => b.spent), ["food", "shopping", "travel", "bill"].map(june));
+  const month = dates.vnDay().slice(0, 7);
+  const spent = (category) => sum(files.transactions.filter((t) => t.category === category && t.type === "debit" && t.currency === "VND" && dates.vnDay(Date.parse(t.timestamp)).startsWith(month)), "amount");
+  assert.deepEqual(budgets.map((b) => b.spent), ["food", "shopping", "travel", "bill"].map(spent));
 });
 
 it("rewards add up to the points of the profile; savings goals fit in the savings account", async () => {
@@ -73,8 +75,12 @@ it("rewards add up to the points of the profile; savings goals fit in the saving
   assert.ok(sum(goals, "currentAmount") <= files.accounts.find((a) => a.type === "savings").balance);
 });
 
-it("every sample date belongs to the June 2026 story, and every reference points to a row that exists", async () => {
-  const now = demo.DEMO_NOW.toISOString();
+it("every sample date fits today, and every reference points to a row that exists", async () => {
+  const now = new Date().toISOString();
+  const age = (date) => (Date.now() - Date.parse(date)) / 86400000;
+  const newest = files.transactions.map((t) => t.timestamp).sort().at(-1);
+  assert.ok(newest <= now && age(newest) < 2, `the newest sample transaction is from ${newest}`);
+  assert.ok(files.transactions.every((t) => t.timestamp <= now));
   const bills = (await call("GET", "/bills")).body;
   const scheduled = (await call("GET", "/payment/scheduled")).body;
   const goals = (await call("GET", "/savings")).body;
@@ -102,6 +108,10 @@ it("a demo session refuses what a live session would refuse", async () => {
   assert.equal((await call("POST", "/transfer", { fromAccountId: "ACC-001", toAccountId: "ACC-002", amount: 1000 })).status, 201);
   assert.equal((await call("POST", "/budgets", { category: "FOOD", limitAmount: 1, startDate: "2026-06-30", endDate: "2026-06-01" })).status, 400);
   assert.equal((await call("PUT", "/budgets/budget-eating", { endDate: "2026-01-01" })).status, 400);
+  const wallet = files.accounts.find((a) => a.type === "wallet").balance;
+  const withdraw = (amount) => call("POST", "/payment/ewallet", { action: "WITHDRAW", amount });
+  assert.equal((await withdraw(wallet + 1)).status, 400);
+  assert.equal((await withdraw(wallet)).status, 201);
   const split = (amount) => call("POST", "/split-bills", { title: "Ăn trưa", totalAmount: 100, members: [{ name: "Lan", amount }] });
   assert.equal((await split(900)).status, 400);
   assert.equal((await split(50)).status, 201);

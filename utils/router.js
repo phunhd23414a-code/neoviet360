@@ -37,6 +37,26 @@ const router = {
     }
   },
 
+  /** Các trang cộng số liệu theo tháng: cần đủ lịch sử, thiếu thì số sẽ sai. */
+  HISTORY_PAGES: ['activity', 'insights', 'spending', 'carbon'],
+
+  /** Trong lúc phần lịch sử cũ còn đang tải: hiện khung chờ, vẽ trang khi đã đủ. Trả về false nếu không phải chờ. */
+  _waitForHistory(page, container) {
+    if (state.historyComplete || !router.HISTORY_PAGES.includes(page)) return false;
+    container.innerHTML = UI.page(UI.loading(5));
+    state.loadHistory().then((loaded) => {
+      if (state.currentPage !== page) return;
+      if (loaded) {
+        state.currentPage = '';
+        router.navigate(page, { replace: true, query: router.parse().query });
+        return;
+      }
+      container.innerHTML = UI.page(UI.problem('Chưa tải được lịch sử giao dịch.', { retryId: 'btn-history-retry' }));
+      container.querySelector('#btn-history-retry').addEventListener('click', () => router._waitForHistory(page, container));
+    });
+    return true;
+  },
+
   _title: document.title,
 
   /** Lấy trang trước đó trong lịch sử */
@@ -122,7 +142,9 @@ const router = {
       }
 
       // Khối định tuyến
-      if (page === 'dashboard') {
+      if (router._waitForHistory(page, mainContent)) {
+        // vẽ khi đã tải đủ lịch sử
+      } else if (page === 'dashboard') {
         DashboardPage.render(mainContent);
       } else if (page === 'ekyc') {
         EkycPage.render(mainContent);

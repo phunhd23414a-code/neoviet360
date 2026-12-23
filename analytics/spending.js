@@ -230,7 +230,7 @@ const SpendingPage = {
     document.getElementById('btn-budget-retry')?.addEventListener('click', async (e) => {
       e.currentTarget.disabled = true;
       e.currentTarget.textContent = 'Đang tải…';
-      if (state.isLiveSession()) await state.refreshTransactions();
+      if (state.isLiveSession()) await state.reloadTransactions();
       else await state.initData();
       await state.refreshBudgets();
       if (state.currentPage === 'spending') this._draw();

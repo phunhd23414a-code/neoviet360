@@ -54,8 +54,16 @@ const state = {
   goals: [],
   currentPage: 'login',
   isLoading: false,
+  demo: {}, // thay đổi của phiên demo mà máy chủ không giữ: { recipients, scheduled }
   loadError: { accounts: false, transactions: false, budgets: false }, // lần tải gần nhất bị lỗi (khác với danh sách rỗng)
   theme: 'light',
+
+  // Lịch sử giao dịch của phiên live: trang mới nhất tải trước để mở trang chủ nhanh, phần còn lại tải tiếp phía sau.
+  NEWEST: 100,
+  PAGE: 500,
+  historyComplete: true, // state.transactions đã có đủ mọi giao dịch
+  _history: null, // lượt tải phần còn lại đang chạy
+  _epoch: 0, // đổi khi danh sách bắt đầu lại, để kết quả của lượt cũ bị bỏ
 
   // Phiên live (đăng nhập bằng DB thật): tài khoản phải lấy từ backend, không dùng file demo
   isLiveSession() {
@@ -83,13 +91,69 @@ const state = {
   async refreshTransactions() {
     try {
       this.loadError.transactions = true;
-      const rows = await api.transactions.list({ limit: 100 });
-      if (!Array.isArray(rows)) return false;
-      this.transactions = rows.map(normalizeTransaction);
+      const epoch = this._epoch;
+      const rows = await api.transactions.list({ limit: this.NEWEST });
+      if (!Array.isArray(rows) || epoch !== this._epoch) return false;
+      const newest = rows.map(normalizeTransaction);
+      const ids = new Set(newest.map((tx) => tx.id));
+      const older = this.transactions.filter((tx) => !ids.has(tx.id));
+      if (rows.length < this.NEWEST) {
+        this.transactions = newest;
+        this.historyComplete = true;
+      } else if (older.length < this.transactions.length) {
+        this.transactions = [...newest, ...older]; // nối liền với phần đã tải
+      } else {
+        this._restartHistory(newest);
+      }
       this.loadError.transactions = false;
       return true;
     } catch (error) {
       console.error('Lỗi khi tải giao dịch từ máy chủ:', error);
+      return false;
+    }
+  },
+
+  _restartHistory(transactions) {
+    this.transactions = transactions;
+    this.historyComplete = false;
+    this._history = null;
+    this._epoch += 1;
+  },
+
+  /** Tải nốt các giao dịch cũ hơn. true khi đã có đủ; false nếu không tải được (gọi lại để thử tiếp). */
+  loadHistory() {
+    if (this.historyComplete) return Promise.resolve(true);
+    if (!this._history) {
+      const load = this._loadHistory().finally(() => { if (this._history === load) this._history = null; });
+      this._history = load;
+    }
+    return this._history;
+  },
+
+  /** Tải lại từ đầu: trang mới nhất, rồi phần còn thiếu. */
+  async reloadTransactions() {
+    return (await this.refreshTransactions()) && this.loadHistory();
+  },
+
+  async _loadHistory() {
+    try {
+      if (!this.transactions.length && !(await this.refreshTransactions())) return false;
+      const epoch = this._epoch;
+      const known = new Set(this.transactions.map((tx) => tx.id));
+      let offset = this.NEWEST;
+      while (!this.historyComplete) {
+        const rows = await api.transactions.list({ limit: this.PAGE, offset });
+        if (!Array.isArray(rows) || epoch !== this._epoch) return false;
+        // Giao dịch mới phát sinh giữa hai lần tải đẩy các dòng xuống, nên một dòng có thể tới hai lần.
+        const added = rows.map(normalizeTransaction).filter((tx) => !known.has(tx.id));
+        added.forEach((tx) => known.add(tx.id));
+        this.transactions = [...this.transactions, ...added];
+        offset += rows.length;
+        this.historyComplete = rows.length < this.PAGE || !added.length;
+      }
+      return true;
+    } catch (error) {
+      console.error('Lỗi khi tải lịch sử giao dịch:', error);
       return false;
     }
   },
@@ -141,10 +205,11 @@ const state = {
   reset() {
     this.user = null;
     this.accounts = [];
-    this.transactions = [];
+    this._restartHistory([]);
     this.notifications = [];
     this.budgets = [];
     this.chatHistory = [];
+    this.demo = {};
     this.loadError = { accounts: false, transactions: false, budgets: false };
     try {
       localStorage.removeItem('neoviet_state');
@@ -162,7 +227,8 @@ const state = {
         live ? null : api.fetchJSON('./data/accounts.json')
       ]);
 
-      this.transactions = transactions || [];
+      this._restartHistory(transactions || []);
+      this.historyComplete = !live;
       this.accounts = accounts || [];
       
       console.log('State initialized with transactions:', this.transactions.length);
@@ -176,6 +242,7 @@ const state = {
         this.accounts = [];
         this.transactions = [];
         await Promise.all([this.refreshAccounts(), this.refreshTransactions()]);
+        if (!this.loadError.transactions) this.loadHistory();
       }
 
       // Sau khi load xong data, render lại Header để cập nhật thông báo
@@ -187,10 +254,13 @@ const state = {
     }
   },
 
-  // 1. Lưu state vào localStorage
+  // 1. Lưu state vào localStorage: chỉ phiên demo, và chỉ dùng lại trong ngày (dữ liệu mẫu đi theo ngày hôm nay)
   save() {
+    if (this.isLiveSession()) return;
     try {
       const dataToSave = {
+        day: DemoDates.vnDay(),
+        demo: this.demo,
         accounts: this.accounts,
         transactions: this.transactions
       };
@@ -207,6 +277,8 @@ const state = {
       const savedData = localStorage.getItem('neoviet_state');
       if (savedData) {
         const parsedData = JSON.parse(savedData);
+        if (parsedData.day !== DemoDates.vnDay()) return;
+        this.demo = parsedData.demo || {};
         if (parsedData.accounts) this.accounts = parsedData.accounts;
         if (parsedData.transactions) this.transactions = parsedData.transactions;
         console.log('State loaded from localStorage');

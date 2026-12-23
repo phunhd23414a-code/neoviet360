@@ -49,6 +49,13 @@ const EwalletPage = {
     const runAction = async (action, btnId, verb) => {
       const amount = EwalletPage._readAmount();
       if (amount === null) return;
+      const withdraw = action === 'WITHDRAW';
+      const from = withdraw ? state.accounts.find((a) => String(a.type).toLowerCase() === 'wallet') : state.accounts.find((a) => a.currency === 'VND' && String(a.type).toLowerCase() !== 'wallet');
+      if (amount > Number(from?.balance || 0)) {
+        UI.fieldError('ewallet-amount-input', from ? `Số dư không đủ. ${withdraw ? 'Ví' : 'Tài khoản'} còn ${UI.money(from.balance)}.` : withdraw ? 'Bạn chưa có ví để rút tiền.' : 'Bạn chưa có tài khoản để nạp tiền.');
+        document.getElementById('ewallet-amount-input').focus();
+        return;
+      }
 
       problem.replaceChildren();
       const ready = UI.busy(document.getElementById(btnId));

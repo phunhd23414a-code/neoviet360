@@ -67,4 +67,10 @@ describe("chat of the public seeded accounts", () => {
     await call(external.chat, "khach@example.com", { message: "xin chào" });
     assert.deepEqual(calls, ["findMany", "create", "createMany"]);
   });
+
+  it("a question the app asks by itself is not put in the customer's conversation", async () => {
+    const calls = fakeDatabase();
+    assert.ok((await call(external.chat, "khach@example.com", { message: "Nhận xét chi tiêu", save: false })).body.reply);
+    assert.deepEqual(calls, []);
+  });
 });

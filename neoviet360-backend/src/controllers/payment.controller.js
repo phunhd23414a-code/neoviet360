@@ -14,6 +14,8 @@ const {
   getDemoScheduledPayments,
   getDemoBills,
   getDemoSplitBills,
+  getDemoAccounts,
+  demoAccountId,
   findDemo
 } = require("../utils/dbHealth");
 const {
@@ -118,6 +120,9 @@ const createEwalletTransaction = asyncHandler(async (req, res) => {
   if (!isDemoSession(req)) return payLive(req, res, data, { work: (tx, ctx) => simulated.walletMove(tx, ctx, data) });
 
   res.set("X-NeoViet-Mode", "demo");
+  const accounts = getDemoAccounts(req.userId);
+  const payer = data.action === "WITHDRAW" ? accounts.find((a) => a.type === "WALLET") : accounts.find((a) => a.id === demoAccountId(data.accountId)) || accounts[0];
+  if (data.amount > payer.balance) throw httpError(400, "Insufficient balance");
   return res.status(201).json({
     id: `ewallet-demo-${Date.now()}`,
     userId: req.userId,

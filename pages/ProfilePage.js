@@ -24,7 +24,7 @@ const ProfilePage = {
 
       <div class="mt-5">${UI.rows([
         UI.row({
-          icon: 'gift', title: 'Điểm thưởng', note: `Hạng ${user.tier || 'Thành viên'}`, go: 'rewards',
+          icon: 'gift', title: 'Điểm thưởng', note: user.tier ? `Hạng ${user.tier}` : 'Xem điểm và đổi quà', go: 'rewards',
           end: `<b id="profile-points" class="nv-num"></b>${UI.icon('chevron-right', 'nv-muted')}`, attrs: 'aria-label="Xem điểm thưởng NeoPoints"'
         })
       ])}</div>

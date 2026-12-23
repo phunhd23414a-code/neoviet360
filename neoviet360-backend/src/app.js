@@ -141,6 +141,7 @@ app.get("/", (req, res) => {
       "/api/rewards",
       "/api/notifications",
       "/api/fx-rates",
+      "/api/fx/exchange",
       "/api/crypto",
       "/api/chat",
       "/api/carbon",

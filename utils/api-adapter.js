@@ -146,7 +146,8 @@ class APIAdapter {
     try {
       const response = await fetch(path);
       if (!response.ok) throw new Error(`Failed to fetch ${path}`);
-      return await safeParseResponse(response);
+      const data = await safeParseResponse(response);
+      return globalThis.DemoDates?.FILES.test(path) ? globalThis.DemoDates.shift(data) : data; // sample rows are read as of today
     } catch (error) {
       console.error(`fetchJSON Error [${path}]:`, error);
       return null;
@@ -369,6 +370,14 @@ class APIAdapter {
   // Transfer API
   transfer = {
     execute: (data, opts = {}) => this.request('POST', '/api/transfer', data, opts),
+
+    recipients: () => this.request('GET', '/api/transfer/recipients'),
+
+    lookup: (accountNumber) => this.request('GET', `/api/transfer/recipient${buildQuery({ accountNumber })}`),
+
+    saveRecipient: (data) => this.request('POST', '/api/transfer/recipients', data),
+
+    deleteRecipient: (id) => this.request('DELETE', `/api/transfer/recipients/${encodeURIComponent(id)}`),
   };
 
   // VietQR Merchant Collection & Reconciliation APIs (JWT Console)
@@ -569,10 +578,12 @@ class APIAdapter {
   external = {
     getFxRates: () => this.request('GET', '/api/fx-rates'),
 
+    exchangeFx: (data, idempotencyKey) => this.request('POST', '/api/fx/exchange', data, { headers: { 'Idempotency-Key': idempotencyKey } }),
+
     getCryptoPrices: () => this.request('GET', '/api/crypto'),
 
     // Longer than the default: the server itself waits up to 8 s for the model, plus its database reads.
-    chat: (message, { history = [], ...opts } = {}) => this.request('POST', '/api/chat', { message, history }, { timeoutMs: 27000, ...opts }),
+    chat: (message, { history = [], save = true, ...opts } = {}) => this.request('POST', '/api/chat', { message, history, save }, { timeoutMs: 27000, ...opts }),
 
     getCarbonTracks: () => this.request('GET', '/api/carbon'),
 

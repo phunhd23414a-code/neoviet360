@@ -50,9 +50,9 @@ const DashboardPage = {
     const [category] = UI.category(tx);
     const status = tx.status && tx.status !== 'success' ? ` · ${UI.TX_STATUS[tx.status] || 'Thất bại'}` : '';
     const name = UI.esc(tx.merchant || 'Giao dịch');
-    return `<li><button type="button" data-tx="${state.transactions.indexOf(tx)}" aria-haspopup="dialog" aria-label="Xem chi tiết giao dịch ${name}, ${category}${status}, ${UI.signed(tx)}">
+    return `<li><button type="button" data-tx="${state.transactions.indexOf(tx)}" aria-haspopup="dialog" aria-label="Xem chi tiết giao dịch ${name}, ${UI.day(tx)}, ${category}${status}, ${UI.signed(tx)}">
       <span class="nv-ring">${UI.icon(UI.txIcon(tx))}</span>
-      <span class="nv-tx-text"><b>${name}</b><small>${category}${status}</small></span>
+      <span class="nv-tx-text"><b>${name}</b><small>${UI.day(tx)} · ${category}${status}</small></span>
       <span class="nv-num${tx.type === 'credit' ? ' nv-in-money' : ''}">${UI.signed(tx)}</span>
     </button></li>`;
   },

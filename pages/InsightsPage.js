@@ -510,7 +510,7 @@ const InsightsPage = {
     container.querySelector('#insights-retry')?.addEventListener('click', async (e) => {
       e.currentTarget.disabled = true;
       e.currentTarget.textContent = 'Đang tải…';
-      if (state.isLiveSession()) await Promise.all([state.refreshAccounts(), state.refreshTransactions()]);
+      if (state.isLiveSession()) await Promise.all([state.refreshAccounts(), state.reloadTransactions()]);
       else await state.initData();
       if (state.currentPage === 'insights') InsightsPage._draw();
     });
@@ -553,23 +553,24 @@ const InsightsPage = {
       ${UI.facts([
         ['Tổng tài sản', money(totalAssets)],
         ['Tổng nợ', money(totalLiabilities)],
-        foreign.length && ['Ngoại tệ (ngoài tổng)', foreign.map((a) => money(a.balance, a.currency)).join(', ')]
+        foreign.length && ['Ngoại tệ (ngoài tổng)', foreign.map((a) => money(a.balance, a.currency)).join(', ')],
+        ['Danh mục đầu tư mẫu (ngoài tổng)', money(InvestPage.total())]
       ])}`;
   },
 
   _renderMarkets: async () => {
-    const [fx, crypto] = await Promise.all(['fx-rates', 'crypto'].map((name) => InsightsPage._fetchJson(`./data/${name}.json`)));
+    const [fx, crypto] = await Promise.all([Market.fx(), Market.crypto()]);
     const fxBox = document.getElementById('insights-fx');
     const cryptoBox = document.getElementById('insights-crypto');
     if (!fxBox || !cryptoBox) return; // the customer has moved on
-    const rates = Object.entries(InsightsPage._obj(fx?.rates)).filter(([, r]) => Number(r) > 0).slice(0, 3);
+    const rates = Object.entries(fx?.rates || {}).slice(0, 3);
     fxBox.innerHTML = rates.length
-      ? `${UI.rows(rates.map(([code, r]) => UI.row({ title: code, value: UI.money(Math.round(1 / r)), valueNote: `cho 1 ${code}` })))}
-        <p class="nvi-note">Tỷ giá mẫu trong bản mô phỏng${fx.updated ? `, ngày ${InsightsPage._when(fx.updated)}` : ''}.</p>`
+      ? `${UI.rows(rates.map(([code, r]) => UI.row({ title: code, value: UI.money(1 / r), valueNote: `cho 1 ${code}` })))}
+        <p class="nvi-note">${UI.esc(Market.origin(fx, 'Tỷ giá'))}</p>`
       : UI.empty('Chưa tải được tỷ giá', { icon: 'globe' });
-    const coins = InsightsPage._arr(crypto).slice(0, 3);
+    const coins = (crypto?.coins || []).slice(0, 3);
     cryptoBox.innerHTML = coins.length
-      ? `${UI.rows(coins.map((coin) => UI.row({ title: coin.name, note: coin.symbol, value: `${InsightsPage._num(coin.price_usd).toLocaleString('vi-VN')} US$` })))}<p class="nvi-note">Giá mẫu trong bản mô phỏng.</p>`
+      ? `${UI.rows(coins.map((coin) => UI.row({ title: coin.name, note: coin.symbol, value: UI.money(coin.price, 'USD') })))}<p class="nvi-note">${UI.esc(Market.origin(crypto))}</p>`
       : UI.empty('Chưa tải được giá tiền điện tử', { icon: 'coins' });
   },
 
@@ -583,24 +584,20 @@ const InsightsPage = {
     const container = document.getElementById('risk-score-container');
     if (!container) return;
     let anomalies = [];
-    // Real spending only: moving money into the customer's own savings is not a risk, and foreign amounts would skew the average.
+    // Real spending only: moving money into the customer's own savings is not a risk, and foreign amounts would skew the usual amount.
     const spending = (state.transactions || []).filter((tx) => Monthly.isSpending(tx));
     try {
-      const seen = new Set();
-      anomalies = (aiAnalytics.detectAnomalies(spending) || []).filter((a) => {
-        const key = `${a.merchant || ''}|${a.amount || 0}`;
-        return !seen.has(key) && seen.add(key);
-      });
+      anomalies = aiAnalytics.detectAnomalies(spending);
     } catch (e) { anomalies = []; }
     const score = Math.min(100, anomalies.length * 25);
     const [label, tone] = score > 60 ? ['Rủi ro cao', 'bad'] : score > 30 ? ['Cần chú ý', 'warn'] : ['An toàn', 'ok'];
 
     container.innerHTML = `
       <div class="nv-section-head"><h2>Chỉ số rủi ro</h2>${UI.status(label, tone)}
-        <p>Mỗi khoản chi gấp hơn 3 lần mức trung bình của bạn, hoặc nhiều khoản lớn trong một giờ, cộng 25 điểm.</p></div>
+        <p>Tính trên 30 ngày qua. Cộng 25 điểm cho mỗi khoản gấp 3 lần mức bạn thường trả ở nơi đó hoặc trong danh mục đó, và cho nhiều khoản lớn trong một giờ. Hóa đơn chỉ so với chính nhà cung cấp đó.</p></div>
       <p><span class="nv-amount nv-amount-md">${score}</span> <span class="nv-muted">trên 100</span></p>
       ${anomalies.length
-        ? UI.rows(anomalies.map((a) => UI.row({ icon: 'circle-alert', title: a.merchant || 'Nhiều giao dịch trong một giờ', note: UI.when(a), value: UI.money(a.amount) })))
+        ? UI.rows(anomalies.map((a) => UI.row({ icon: 'circle-alert', title: a.merchant || 'Nhiều giao dịch trong một giờ', note: `${UI.when(a)}${a.usual ? ` · thường khoảng ${UI.money(Math.round(a.usual))}` : ''}`, value: UI.money(a.amount) })))
         : UI.empty('Không có khoản nào bất thường', { icon: 'shield-check' })}`;
   },
 
@@ -1121,7 +1118,7 @@ const InsightsPage = {
   /** json and csv: the staff data. tax: the customer's own transactions. Without a format it asks. */
   exportData: (format) => {
     const P = InsightsPage;
-    const stamp = new Date().toISOString().split('T')[0];
+    const stamp = DemoDates.vnDay();
     if (!format) {
       const box = UI.dialog({
         title: 'Xuất báo cáo',
@@ -1152,7 +1149,7 @@ const InsightsPage = {
         P._download(P._csv(headers, body), `NeoViet360_BI_Report_${stamp}.csv`, 'text/csv;charset=utf-8');
       } else if (format === 'tax') {
         const { headers, rows } = advancedAnalytics.generateTaxExport(state.transactions || []);
-        advancedAnalytics.exportToCSV(headers, rows, `NeoViet360_Report_${stamp}.csv`);
+        advancedAnalytics.exportToCSV(headers, rows, `NeoViet360_GiaoDich_${stamp}.csv`);
       }
       Toast.success('Đã tải báo cáo xuống');
     } catch (e) {
