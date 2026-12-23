@@ -1,33 +1,44 @@
 -- =============================================================================
 -- 99_refresh_analytics.sql
--- Full idempotent refresh of the analytics star schema dimensions and facts.
--- Loads seamlessly from BOTH public.* OLTP tables AND analytics.staging_synthetic_*
--- tables (when populated), allowing portfolio analytics without mutating public.*.
+-- Full rebuild of the analytics star schema from analytics.staging_synthetic_*.
+-- Run it in one transaction: psql -1 -f, or load_synthetic_staging.py --refresh.
+--
+-- The warehouse holds ONLY the simulated dataset. Rows of real app users (public.*)
+-- are never copied here: every signed-in user can query this schema through the
+-- AI SQL assistant, so copying them would show one customer's money to another.
 -- =============================================================================
 
--- 1. Refresh dim_date across the full span of public + synthetic staging transactions
+-- 0. Never replace a filled warehouse with nothing, or with amounts of unknown VND value.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM analytics.staging_synthetic_transactions)
+       OR NOT EXISTS (SELECT 1 FROM analytics.staging_synthetic_users) THEN
+        RAISE EXCEPTION 'Staging is empty: run src/pipeline/load_synthetic_staging.py first';
+    END IF;
+    IF EXISTS (SELECT 1 FROM analytics.staging_synthetic_transactions WHERE amount_vnd IS NULL) THEN
+        RAISE EXCEPTION 'Staging rows without amount_vnd: reload them with load_synthetic_staging.py';
+    END IF;
+END $$;
+
+TRUNCATE
+    analytics.fact_transaction,
+    analytics.fact_daily_cashflow,
+    analytics.fact_monthly_spending,
+    analytics.dim_user,
+    analytics.dim_account,
+    analytics.dim_category,
+    analytics.dim_date
+RESTART IDENTITY;
+
+-- 1. dim_date: every day from the first day of the first month (month_key needs it). Days are UTC.
 INSERT INTO analytics.dim_date (
-    date_key,
-    full_date,
-    year,
-    quarter,
-    month,
-    week,
-    day_of_week,
-    is_weekend,
-    is_month_start,
-    is_month_end
+    date_key, full_date, year, quarter, month, week, day_of_week, is_weekend, is_month_start, is_month_end
 )
 WITH bounds AS (
     SELECT
-        LEAST(
-            COALESCE((SELECT MIN(created_at::date) FROM public.transactions), CURRENT_DATE),
-            COALESCE((SELECT MIN(created_at::date) FROM analytics.staging_synthetic_transactions), CURRENT_DATE)
-        ) AS min_date,
-        GREATEST(
-            COALESCE((SELECT MAX(created_at::date) FROM public.transactions), CURRENT_DATE),
-            COALESCE((SELECT MAX(created_at::date) FROM analytics.staging_synthetic_transactions), CURRENT_DATE)
-        ) AS max_date
+        DATE_TRUNC('month', MIN(created_at AT TIME ZONE 'UTC')) AS min_date,
+        DATE_TRUNC('day', MAX(created_at AT TIME ZONE 'UTC')) AS max_date
+    FROM analytics.staging_synthetic_transactions
 )
 SELECT
     TO_CHAR(calendar_date, 'YYYYMMDD')::INTEGER,
@@ -41,186 +52,91 @@ SELECT
     calendar_date::date = DATE_TRUNC('month', calendar_date)::date,
     calendar_date::date = (DATE_TRUNC('month', calendar_date) + INTERVAL '1 month - 1 day')::date
 FROM bounds,
-     GENERATE_SERIES(bounds.min_date, bounds.max_date, INTERVAL '1 day') AS dates(calendar_date)
-ON CONFLICT (date_key) DO UPDATE SET
-    full_date = EXCLUDED.full_date,
-    year = EXCLUDED.year,
-    quarter = EXCLUDED.quarter,
-    month = EXCLUDED.month,
-    week = EXCLUDED.week,
-    day_of_week = EXCLUDED.day_of_week,
-    is_weekend = EXCLUDED.is_weekend,
-    is_month_start = EXCLUDED.is_month_start,
-    is_month_end = EXCLUDED.is_month_end;
+     GENERATE_SERIES(bounds.min_date, bounds.max_date, INTERVAL '1 day') AS dates(calendar_date);
 
--- 2. Refresh dim_user from public.users + analytics.staging_synthetic_users
+-- 2. dim_user
 INSERT INTO analytics.dim_user (user_id, email, created_date)
-SELECT id, email, created_at::date
-FROM public.users
-UNION
-SELECT id, email, created_at::date
+SELECT id, email, created_at
 FROM analytics.staging_synthetic_users
-ON CONFLICT (user_id) DO UPDATE SET
-    email = EXCLUDED.email,
-    created_date = EXCLUDED.created_date,
-    source_loaded_at = CURRENT_TIMESTAMP;
+ORDER BY id;
 
--- 3. Refresh dim_account from public.accounts
+-- 3. dim_account
 INSERT INTO analytics.dim_account (account_id, user_id, account_type, currency)
-SELECT id, user_id, type::text, currency
-FROM public.accounts
-ON CONFLICT (account_id) DO UPDATE SET
-    user_id = EXCLUDED.user_id,
-    account_type = EXCLUDED.account_type,
-    currency = EXCLUDED.currency,
-    source_loaded_at = CURRENT_TIMESTAMP;
+SELECT id, user_id, account_type, currency
+FROM analytics.staging_synthetic_accounts
+ORDER BY id;
 
--- 4. Refresh dim_category from both public.transactions and staging_synthetic_transactions
-INSERT INTO analytics.dim_category (
-    category_name,
-    category_group,
-    is_income,
-    is_expense
-)
-WITH combined_categories AS (
-    SELECT category, type::text AS tx_type
-    FROM public.transactions
-    WHERE category IS NOT NULL
-    UNION
-    SELECT category, transaction_type::text AS tx_type
-    FROM analytics.staging_synthetic_transactions
-    WHERE category IS NOT NULL
-)
+-- 4. dim_category
+INSERT INTO analytics.dim_category (category_name, category_group, is_income, is_expense)
 SELECT
     category,
-    CASE WHEN BOOL_OR(tx_type = 'INCOME') THEN 'INCOME' ELSE 'EXPENSE' END,
-    BOOL_OR(tx_type = 'INCOME'),
-    BOOL_OR(tx_type = 'EXPENSE')
-FROM combined_categories
-GROUP BY category
-ON CONFLICT (category_name) DO UPDATE SET
-    is_income = analytics.dim_category.is_income OR EXCLUDED.is_income,
-    is_expense = analytics.dim_category.is_expense OR EXCLUDED.is_expense,
-    category_group = CASE
-        WHEN (analytics.dim_category.is_income OR EXCLUDED.is_income)
-         AND (analytics.dim_category.is_expense OR EXCLUDED.is_expense) THEN 'MIXED'
-        WHEN analytics.dim_category.is_income OR EXCLUDED.is_income THEN 'INCOME'
+    CASE
+        WHEN BOOL_OR(transaction_type = 'INCOME') AND BOOL_OR(transaction_type = 'EXPENSE') THEN 'MIXED'
+        WHEN BOOL_OR(transaction_type = 'INCOME') THEN 'INCOME'
         ELSE 'EXPENSE'
     END,
-    source_loaded_at = CURRENT_TIMESTAMP;
+    BOOL_OR(transaction_type = 'INCOME'),
+    BOOL_OR(transaction_type = 'EXPENSE')
+FROM analytics.staging_synthetic_transactions
+GROUP BY category
+ORDER BY category;
 
--- 5. Refresh fact_transaction from public.transactions + staging_synthetic_transactions
+-- 5. fact_transaction: "amount" is in "currency", "amount_vnd" is its VND value.
 INSERT INTO analytics.fact_transaction (
-    transaction_id,
-    user_key,
-    date_key,
-    account_key,
-    category_key,
-    amount,
-    currency,
-    transaction_type,
-    transaction_status,
-    source_created_at
-)
-WITH unified_transactions AS (
-    SELECT
-        id,
-        user_id,
-        from_account_id AS account_id,
-        amount,
-        currency,
-        category,
-        type::text AS transaction_type,
-        status::text AS transaction_status,
-        created_at
-    FROM public.transactions
-    UNION ALL
-    SELECT
-        id,
-        user_id,
-        NULL::text AS account_id,
-        amount,
-        currency,
-        category,
-        transaction_type::text,
-        status::text,
-        created_at
-    FROM analytics.staging_synthetic_transactions
+    transaction_id, user_key, date_key, account_key, category_key,
+    amount, currency, amount_vnd, transaction_type, transaction_status, source_created_at
 )
 SELECT
     t.id,
     u.user_key,
-    TO_CHAR(t.created_at::date, 'YYYYMMDD')::INTEGER,
+    TO_CHAR(t.created_at AT TIME ZONE 'UTC', 'YYYYMMDD')::INTEGER,
     a.account_key,
     c.category_key,
     t.amount,
     t.currency,
+    t.amount_vnd,
     t.transaction_type,
-    t.transaction_status,
+    t.status,
     t.created_at
-FROM unified_transactions AS t
+FROM analytics.staging_synthetic_transactions AS t
 JOIN analytics.dim_user AS u ON u.user_id = t.user_id
 JOIN analytics.dim_category AS c ON c.category_name = t.category
-LEFT JOIN analytics.dim_account AS a ON a.account_id = t.account_id
-ON CONFLICT (transaction_id) DO UPDATE SET
-    user_key = EXCLUDED.user_key,
-    date_key = EXCLUDED.date_key,
-    account_key = EXCLUDED.account_key,
-    category_key = EXCLUDED.category_key,
-    amount = EXCLUDED.amount,
-    currency = EXCLUDED.currency,
-    transaction_type = EXCLUDED.transaction_type,
-    transaction_status = EXCLUDED.transaction_status,
-    source_created_at = EXCLUDED.source_created_at,
-    loaded_at = CURRENT_TIMESTAMP;
+LEFT JOIN analytics.dim_account AS a ON a.account_id = t.account_id;
 
--- 6. Rebuild daily and monthly fact rollups
-TRUNCATE analytics.fact_daily_cashflow;
-
+-- 6. Daily and monthly rollups, in VND
 INSERT INTO analytics.fact_daily_cashflow (
-    user_key,
-    date_key,
-    total_income,
-    total_expense,
-    net_cashflow,
-    transaction_count
+    user_key, date_key, total_income, total_expense, net_cashflow, transaction_count
 )
-SELECT
-    f.user_key,
-    f.date_key,
-    COALESCE(SUM(f.amount) FILTER (WHERE f.transaction_type = 'INCOME' AND f.transaction_status = 'COMPLETED'), 0),
-    COALESCE(SUM(f.amount) FILTER (WHERE f.transaction_type = 'EXPENSE' AND f.transaction_status = 'COMPLETED'), 0),
-    COALESCE(SUM(f.amount) FILTER (WHERE f.transaction_type = 'INCOME' AND f.transaction_status = 'COMPLETED'), 0)
-      - COALESCE(SUM(f.amount) FILTER (WHERE f.transaction_type = 'EXPENSE' AND f.transaction_status = 'COMPLETED'), 0),
-    COUNT(*)
-FROM analytics.fact_transaction AS f
-GROUP BY f.user_key, f.date_key;
-
-TRUNCATE analytics.fact_monthly_spending;
+SELECT user_key, date_key, income, expense, income - expense, transaction_count
+FROM (
+    SELECT
+        user_key,
+        date_key,
+        COALESCE(SUM(amount_vnd) FILTER (WHERE transaction_type = 'INCOME' AND transaction_status = 'COMPLETED'), 0) AS income,
+        COALESCE(SUM(amount_vnd) FILTER (WHERE transaction_type = 'EXPENSE' AND transaction_status = 'COMPLETED'), 0) AS expense,
+        COUNT(*) AS transaction_count
+    FROM analytics.fact_transaction
+    GROUP BY user_key, date_key
+) AS daily;
 
 INSERT INTO analytics.fact_monthly_spending (
-    user_key,
-    month_key,
-    total_income,
-    total_expense,
-    net_cashflow,
-    saving_rate,
-    transaction_count
+    user_key, month_key, total_income, total_expense, net_cashflow, saving_rate, transaction_count
 )
 SELECT
-    f.user_key,
-    (f.date_key / 100) * 100 + 1,
-    COALESCE(SUM(f.amount) FILTER (WHERE f.transaction_type = 'INCOME' AND f.transaction_status = 'COMPLETED'), 0),
-    COALESCE(SUM(f.amount) FILTER (WHERE f.transaction_type = 'EXPENSE' AND f.transaction_status = 'COMPLETED'), 0),
-    COALESCE(SUM(f.amount) FILTER (WHERE f.transaction_type = 'INCOME' AND f.transaction_status = 'COMPLETED'), 0)
-      - COALESCE(SUM(f.amount) FILTER (WHERE f.transaction_type = 'EXPENSE' AND f.transaction_status = 'COMPLETED'), 0),
-    ROUND(
-        100 * (
-            COALESCE(SUM(f.amount) FILTER (WHERE f.transaction_type = 'INCOME' AND f.transaction_status = 'COMPLETED'), 0)
-            - COALESCE(SUM(f.amount) FILTER (WHERE f.transaction_type = 'EXPENSE' AND f.transaction_status = 'COMPLETED'), 0)
-        ) / NULLIF(SUM(f.amount) FILTER (WHERE f.transaction_type = 'INCOME' AND f.transaction_status = 'COMPLETED'), 0),
-        4
-    ),
-    COUNT(*)
-FROM analytics.fact_transaction AS f
-GROUP BY f.user_key, (f.date_key / 100) * 100 + 1;
+    user_key,
+    month_key,
+    income,
+    expense,
+    income - expense,
+    ROUND(100 * (income - expense) / NULLIF(income, 0), 4),
+    transaction_count
+FROM (
+    SELECT
+        user_key,
+        (date_key / 100) * 100 + 1 AS month_key,
+        SUM(total_income) AS income,
+        SUM(total_expense) AS expense,
+        SUM(transaction_count) AS transaction_count
+    FROM analytics.fact_daily_cashflow
+    GROUP BY user_key, (date_key / 100) * 100 + 1
+) AS monthly;

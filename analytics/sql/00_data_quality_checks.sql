@@ -20,6 +20,9 @@ WHERE u.user_key IS NULL
    OR c.category_key IS NULL
    OR f.amount IS NULL
    OR f.amount <= 0
+   OR f.amount_vnd IS NULL
+   OR f.amount_vnd <= 0
+   OR (f.currency = 'VND' AND f.amount_vnd <> f.amount)
    OR f.currency IS NULL;
 
 -- 2. Transactions dated in the future
@@ -57,7 +60,7 @@ ORDER BY duplicate_count DESC;
 SELECT
     COUNT(*) AS total_transactions,
     COUNT(DISTINCT user_key) AS distinct_users,
-    COUNT(*) FILTER (WHERE amount IS NULL OR amount <= 0) AS invalid_amount_count,
+    COUNT(*) FILTER (WHERE amount IS NULL OR amount <= 0 OR amount_vnd IS NULL OR amount_vnd <= 0) AS invalid_amount_count,
     COUNT(*) FILTER (WHERE currency IS NULL) AS null_currency_count,
     COUNT(*) FILTER (WHERE source_created_at > CURRENT_TIMESTAMP) AS future_date_count,
     MIN(source_created_at)::date AS earliest_date,

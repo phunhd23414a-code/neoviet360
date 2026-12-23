@@ -8,7 +8,9 @@ This directory contains the SQL analytics suite, star-schema refresh pipeline, a
 - **`analytics` schema (OLAP Star Schema)**:
   - Dimensions: `dim_date`, `dim_user`, `dim_account`, `dim_category`
   - Facts: `fact_transaction`, `fact_daily_cashflow`, `fact_monthly_spending`
-  - Staging: `staging_synthetic_users`, `staging_synthetic_transactions`
+  - Staging: `staging_synthetic_users`, `staging_synthetic_accounts`, `staging_synthetic_transactions`
+  - Amounts: `fact_transaction.amount` is in `currency`; `amount_vnd` is its VND value and is used for every total
+  - Contents: only the simulated dataset (200 synthetic users). Real app users are never copied here, because every signed-in user can query this schema through the AI SQL assistant
 
 ## SQL Query Catalog (`analytics/sql/`)
 
@@ -25,7 +27,7 @@ This directory contains the SQL analytics suite, star-schema refresh pipeline, a
 | `08_anomaly_candidates.sql` | SQL statistical outlier candidates (Z-score > 3, late-night, FX spikes) |
 | `09_income_expense_ratio.sql` | Financial health bands (Healthy / Balanced / Strained / Deficit) |
 | `10_customer_segments.sql` | SQL behavioral persona segmentation & FX adoption |
-| `99_refresh_analytics.sql` | Idempotent full refresh from `public.*` + `analytics.staging_synthetic_*` |
+| `99_refresh_analytics.sql` | Full rebuild from `analytics.staging_synthetic_*`; refuses to run when staging is empty |
 
 ## Run Order
 
@@ -35,12 +37,13 @@ This directory contains the SQL analytics suite, star-schema refresh pipeline, a
 python -m src.pipeline.run_etl
 ```
 
-2. Optionally load synthetic CSVs into isolated Supabase staging tables and refresh the SQL star schema:
+2. Load the generated CSVs into the staging tables and rebuild the star schema (needs `DATABASE_URL` in the environment and `pip install "psycopg[binary]==3.2.3"`). Everything runs in one transaction and rolls back when an SQL check fails:
 
 ```powershell
-python src/pipeline/load_synthetic_staging.py --input-dir data/generated --confirm-staging
-psql "$DATABASE_URL" -f analytics/sql/99_refresh_analytics.sql
-psql "$DATABASE_URL" -f analytics/sql/00_data_quality_checks.sql
+python -m src.data_generation.generate_dataset
+python src/pipeline/load_synthetic_staging.py --input-dir data/generated --confirm-staging --refresh
 ```
+
+Measured on PostgreSQL 17: 99,201 transactions, 70 MB for the whole `analytics` schema without the RAG table (staging 31 MB, facts 39 MB), about 5 seconds on a local database.
 
 3. Run SQL quality tests (`tests/sql/test_transactions.sql`, `tests/sql/test_referential_integrity.sql`, `tests/sql/test_data_freshness.sql`) and Python tests (`python -m unittest discover -s tests/python -v`).
