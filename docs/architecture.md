@@ -14,7 +14,7 @@ NeoViet 360 separates **transactional banking operations (OLTP)** from **analyti
         ▼
 [Vercel Serverless Function: api/index.js -> neoviet360-backend/src/app.js]
         │
-        ├── Fast DB Probe (2.5s timeout + 30s cache via dbHealth.js)
+        ├── Fast DB Probe (8s timeout; success cached 60s, failure 10s; dbHealth.js)
         │       ├── DB Connected  ──▶ Prisma Client -> Supabase PostgreSQL (public.* & analytics.*)
         │       └── DB Paused     ──▶ Instant Demo Fallback + Async Supabase Restore Trigger
         │
