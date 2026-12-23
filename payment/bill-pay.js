@@ -19,6 +19,8 @@ const BillPayPage = {
     );
   },
 
+  _money: (amount) => `${Number(amount).toLocaleString('vi-VN')} ₫`,
+
   _icon: (name, className = '') => `<i data-lucide="${name}" class="nv-i ${className}"></i>`,
 
   _head: (badge) => `
@@ -45,6 +47,9 @@ const BillPayPage = {
     }
 
     const bills = await api.fetchJSON('./data/bills.json') || [];
+    const sample = (await api.fetchJSON('./data/customer-bills.json') || []).find((b) => b.status === 'PENDING' && b.amount > 0);
+    BillPayPage._bill = sample || { name: 'Hóa đơn điện', amount: 1250000 };
+    const amount = BillPayPage._money(BillPayPage._bill.amount);
 
     container.innerHTML = `
       <div class="nv nv-page">
@@ -62,14 +67,14 @@ const BillPayPage = {
 
             <div id="bill-result" class="nv-section hidden">
               <div class="nv-mint">
-                <p>Hóa đơn mẫu (mô phỏng), kỳ tháng 6/2026</p>
-                <span class="nv-amount nv-amount-lg" style="--len:11">1.250.000 ₫</span>
+                <p>Hóa đơn mẫu (mô phỏng): ${BillPayPage._esc(BillPayPage._bill.name)}</p>
+                <span class="nv-amount nv-amount-lg" style="--len:${amount.length}">${amount}</span>
               </div>
               <label class="nv-check pay-after-field"><input type="checkbox" id="recurring-toggle"><span>Tự động trả hàng tháng</span></label>
-              <button type="button" id="btn-pay-bill" class="nv-btn nv-btn-main nv-btn-block">${BillPayPage._icon('check')}<span>Thanh toán 1.250.000 ₫</span></button>
+              <button type="button" id="btn-pay-bill" class="nv-btn nv-btn-main nv-btn-block">${BillPayPage._icon('check')}<span>Thanh toán ${amount}</span></button>
               <div id="bill-problem"></div>
             </div>
-            <p class="nv-f-help">Hóa đơn mẫu chỉ để dùng thử, không trừ tiền trong tài khoản thật.</p>
+            <p class="nv-f-help">Mã nào cũng hiện cùng một hóa đơn mẫu để dùng thử. Tiền trong tài khoản thật không bị trừ.</p>
           </section>
           ${bills.length ? `
           <section aria-label="Nhà cung cấp">
@@ -132,13 +137,13 @@ const BillPayPage = {
         await api.billpay.create({
           billerCode: 'EVN_HCMC',
           customerCode,
-          amount: 1250000,
+          amount: BillPayPage._bill.amount,
           accountId: sourceAccount.id,
           recurring: !!isRecurring
         });
 
         if (window.Toast) {
-          Toast.success(`Đã thanh toán mô phỏng hóa đơn ${customerCode} (1.250.000 ₫)`);
+          Toast.success(`Đã thanh toán mô phỏng hóa đơn ${customerCode} (${BillPayPage._money(BillPayPage._bill.amount)})`);
         }
 
         btn.innerHTML = `${BillPayPage._icon('circle-check')}<span>Đã thanh toán (mô phỏng)</span>`;

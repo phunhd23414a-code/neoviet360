@@ -1,6 +1,6 @@
 // neoviet360/pages/RewardsPage.js
 // Points first, then what they buy and where they came from. The sign-in user carries no points (that was the old NaN):
-// a live session reads them from /api/rewards, a demo session from data/user.json.
+// a live session reads them from /api/rewards, a demo session from data/user.json and data/rewards.json.
 const RewardsPage = {
   TIERS: { Silver: 'Bạc', Gold: 'Vàng', Platinum: 'Bạch kim' },
 
@@ -11,28 +11,21 @@ const RewardsPage = {
     { id: 4, title: 'Giảm 10% GrabFood', points: 300, icon: 'utensils' }
   ],
 
-  SAMPLE_HISTORY: [
-    { label: 'Chuyển tiền liên ngân hàng', points: 150, date: '17/6/2026' },
-    { label: 'Thanh toán hóa đơn điện', points: 200, date: '16/6/2026' },
-    { label: 'Đổi voucher Highlands Coffee', points: -500, date: '15/6/2026' },
-    { label: 'Nạp tiền điện thoại', points: 50, date: '14/6/2026' },
-    { label: 'Thanh toán QR-Pay', points: 120, date: '12/6/2026' }
-  ],
-
   /** { points, history, simulated }. points is null when nobody knows them. Throws when a live session cannot load them. */
   load: async () => {
+    const history = (rows) => rows.map((r) => ({ label: RewardsPage.describe(r), points: Number(r.points) || 0, date: UI.when({ timestamp: r.createdAt }) }));
     if (state.isLiveSession()) {
       const data = await api.rewards.list();
       if (!Array.isArray(data?.rewards)) throw new Error('Chưa tải được điểm thưởng.');
       return {
         points: Number.isFinite(Number(data.totalPoints)) ? Number(data.totalPoints) : null,
         simulated: data.mode === 'demo',
-        history: data.rewards.map((r) => ({ label: RewardsPage.describe(r), points: Number(r.points) || 0, date: UI.when({ timestamp: r.createdAt }) }))
+        history: history(data.rewards)
       };
     }
     const own = window.auth?.getUser()?.neoPoints;
     const points = own ?? (await api.fetchJSON('./data/user.json'))?.neoPoints;
-    return { points: Number.isFinite(points) ? points : null, simulated: true, history: RewardsPage.SAMPLE_HISTORY };
+    return { points: Number.isFinite(points) ? points : null, simulated: true, history: history((await api.fetchJSON('./data/rewards.json')) || []) };
   },
 
   /** The server writes some descriptions in English. */
