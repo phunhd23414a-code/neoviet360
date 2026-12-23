@@ -320,3 +320,7 @@ cd iso8583-sim && go test ./... && go run ./cmd/iso8583-sim
 Details, test cards and the call contract are in `iso8583-sim/README.md`.
 Deployment uses `iso8583-sim/Dockerfile` and `iso8583-sim/render.yaml`.
 How NeoViet360 uses it (card authorization, reversal, recovery): [docs/PLATFORM.md §7](docs/PLATFORM.md#7-card-authorization).
+
+## License
+
+The code is released under the [MIT License](LICENSE). Third-party packages and fonts keep their own terms.
