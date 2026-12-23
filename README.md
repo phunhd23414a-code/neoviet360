@@ -49,11 +49,10 @@ JSON logs, W3C trace context and a token-protected `/api/metrics` are live; no O
 has gone through it, and everything runs on free tiers. Known limits:
 [PLATFORM.md §10](docs/PLATFORM.md#10-known-limits).
 
-**Tests (run 2026-12-22 on `431199d`):**
-- `npm test`: **406 tests, 60 suites, 406 pass, 0 fail**. 218 of them are in the 10 test files added by
-  N1–N5 (outbox, dispatcher, AML link, webhooks and SSRF, intent expiry, card authorization and recovery).
+**Tests:**
+- `npm test` (2026-12-23): **520 tests, 518 pass, 0 fail, 2 skipped** (one needs Linux with `jq`, one waits for the new UI).
   The database tests run on in-process PGlite with the real migrations, never against live services.
-- `cd iso8583-sim; go test ./...` (Go 1.27.5): `ok` for `internal/gateway`, `internal/tcpserver`, `iso8583` and
+- `cd iso8583-sim; go test ./...` (2026-12-22, Go 1.27.5): `ok` for `internal/gateway`, `internal/tcpserver`, `iso8583` and
   `issuer`. That is 40 top-level tests, 54 with subtests (`go test -v`), 0 failures.
 
 Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESIGN.md) (VietQR collection) ·
@@ -233,7 +232,7 @@ python -m src.pipeline.fetch_public_datasets
 
 ### 4. Run Tests & Evaluations
 ```bash
-# Node API, payments, outbox, webhooks and card suites (406 tests on 2026-12-22, 431199d)
+# Node API, payments, outbox, webhooks and card suites
 npm run build:ai
 npm test
 
