@@ -45,7 +45,9 @@ function isSensitiveKey(key) {
 // 13-19 digit runs, optionally separated by single spaces or dashes (card-like / PAN).
 // Runs glued to letters/dashes (UUIDs, hex trace ids) are left alone.
 const CARD_RE = /(?<![0-9A-Za-z-])[0-9](?:[ -]?[0-9]){12,18}(?![0-9A-Za-z])/g;
-const BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
+// Our own messages say "Missing bearer token" and "Bearer nv_...": those words are not credentials.
+const BEARER_RE =
+  /\b(Bearer|Basic)\s+(?!(?:token|auth|authentication|authorization|credentials?|nv_\.\.\.)(?![A-Za-z0-9_~+/=-]|\.[A-Za-z0-9]))[A-Za-z0-9._~+/=-]+/gi;
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g;
 const KV_SECRET_RE =
   /\b((?:access_|refresh_|id_)?token|password|passwd|secret|api[_-]?key|apikey|client_secret|signature|authorization)(["']?\s*[=:]\s*["']?)([^\s&"',;]+)/gi;

@@ -29,6 +29,10 @@ describe("redaction", () => {
     const out = redactString(`Authorization: Bearer ${jwt} token=abc123 api_key: sk_live_x password=hunter2 raw ${jwt}`);
     for (const secret of [jwt, "abc123", "sk_live_x", "hunter2"]) assert.ok(!out.includes(secret), out);
     assert.equal(redactString("sent Bearer abc.def-123"), "sent Bearer [REDACTED]");
+    for (const ours of ["Missing bearer token", "Missing bearer token.", "Valid merchant API key (Bearer nv_...) is required"]) {
+      assert.equal(redactString(ours), ours);
+    }
+    assert.equal(redactString("Bearer token123 Bearer token.abc Bearer nv_live_9x"), "Bearer [REDACTED] Bearer [REDACTED] Bearer [REDACTED]");
   });
 
   it("partially masks emails", () => {
