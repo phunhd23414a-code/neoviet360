@@ -59,7 +59,7 @@ components:
 
 White paper, black figures, one green. The reader should find the number and the next action at once; everything else steps back. Lists are rows split by hairlines, not boxes in boxes. The mint band appears only behind the one figure a page is about.
 
-The approved home page (`docs/ui-after/home/`) is the reference. `docs/ui-after/shared/components-1440.png` shows every shared part on one sheet.
+The home page (`pages/HomePage.js`) is the reference; the shared parts live in `components/UI.js`.
 
 Where things live:
 
