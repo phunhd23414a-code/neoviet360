@@ -8,6 +8,7 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 3px solid var(--nv-green); outline-offset: 2px; }
 .nv p { text-wrap: pretty; } /* no single word on the last line */
 #main-content:focus { outline: 0; } /* focused by the router, not a control */
+.nv :is(h1, h2, h3)[tabindex="-1"]:focus { outline: 0; } /* a title that takes the focus after a redraw */
 
 /* ---- Base ---- */
 .nv {

@@ -104,6 +104,9 @@ const state = {
       if (!Array.isArray(rows)) return false;
       // Một danh mục chỉ giữ hạn mức mới nhất (máy chủ trả mới nhất trước), để một khoản chi không bị tính hai lần.
       this.budgets = rows.map(normalizeBudget).filter((b, i, all) => b.limit > 0 && all.findIndex((o) => o.category === b.category) === i);
+      // Every id of a category (older limits too), so removing the limit removes all of them. Demo changes stay on this device.
+      this.budgets.forEach((b) => { b.ids = rows.filter((row) => normalizeBudget(row).category === b.category).map((row) => row.id); });
+      if (!this.isLiveSession()) this.budgets = SpendingPage.withDemoEdits(this.budgets);
       this.loadError.budgets = false;
       return true;
     } catch (error) {

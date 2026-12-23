@@ -122,6 +122,11 @@ const ActivityPage = {
     if (month && !Monthly.day(tx).startsWith(month)) return false;
     if (category && UI.category(tx)[0] !== category) return false;
 
+    return this.finds(tx, query);
+  },
+
+  /** Name, note, category, id or amount. The search in the top bar uses the same rule. */
+  finds(tx, query) {
     const q = this.plain(query);
     if (!q) return true;
     const text = this.plain(`${tx.merchant || ''} ${tx.note || ''} ${tx.category || ''} ${UI.category(tx)[0]} ${tx.id || ''}`);

@@ -27,6 +27,7 @@ import { redactText } from "../guardrails/piiRedactor";
 import { runGuardedNl2Sql, SqlExecutorFn } from "../nl2sql/nl2sqlGraph";
 import { detectLang, guardMessage, syntheticDataNote } from "../lang";
 import { logAiEvent, newRequestId } from "../observability/logger";
+import { asksAboutBiometricTransfer, BIOMETRIC_TRANSFER_RULE, ruleSources } from "../rag/keyRules";
 import { searchBankingKb, SearchKbOptions } from "../rag/pgvectorRetriever";
 import { loadGoogleAiProvider, loadVercelAiSdk } from "../sdkLoader";
 
@@ -74,9 +75,10 @@ function buildCopilotSystem(now: Date): string {
 Choose the tool by whose data the question is about:
 - 'get_my_spending': anything about the user's own spending or income ("tôi", "của tôi", "my", or no owner named). Work out the dates from today's date. Give the figures per currency exactly as returned and never add different currencies together. If it returns nothing for the period, say there are no transactions. If its mode is "demo", say these are sample figures of the demo account.
 - 'run_analytics_sql': only for questions about the whole simulated dataset (all users, segments, cohorts, FX volume). It describes 200 synthetic users. Never present its numbers as the user's own money, and say that the data is simulated.
-- 'search_banking_kb': banking regulations and NeoViet 360 policies. Cite passages as [ref].
+- 'search_banking_kb': banking regulations and NeoViet 360 policies. Cite passages as [ref]. When the result has a key_rule, base the answer on it and cite its refs.
 - 'propose_action': when the user asks to freeze a card or lower a budget limit. NEVER claim the action is already executed; tell the user to click Confirm on the proposal card.
 Every number must come from a tool result of this conversation. When a tool fails or has no data, say so plainly instead of estimating or using another data source.
+Answer a yes/no question with "Có" or "Không" ("Yes" or "No") first, then the condition that decides it.
 Keep answers under 180 words and in the language of the user's last message (Vietnamese when unsure).`;
 }
 
@@ -222,8 +224,12 @@ export async function runStreamingCopilot(options: StreamCopilotOptions): Promis
       }),
       execute: async ({ query, k }) => {
         writer.writeEvent("tool", { tool: "search_banking_kb", status: "running", args: { query, k } });
-        const res = await kbSearchFn({ query, k, mode: "vector" });
-        const art = { type: "citations", backend: res.backend, hits: res.hits };
+        const found = await kbSearchFn({ query, k, mode: "vector", fullText: true });
+        const withRule = asksAboutBiometricTransfer(`${safeQuestion} ${query}`);
+        const res = withRule ? { ...found, hits: [...found.hits, ...ruleSources(found.hits)] } : found;
+        // The page shows the short passage; only the model reads the whole one.
+        const hits = res.hits.map(({ content: _content, ...hit }) => hit);
+        const art = { type: "citations", backend: res.backend, hits };
         artifacts.push(art);
         writer.writeEvent("artifact", art);
         writer.writeEvent("tool", {
@@ -235,11 +241,19 @@ export async function runStreamingCopilot(options: StreamCopilotOptions): Promis
         });
         return {
           backend: res.backend,
+          ...(withRule
+            ? {
+                key_rule: {
+                  text: BIOMETRIC_TRANSFER_RULE,
+                  refs: res.hits.filter((h) => /^tt50_2024:phu_luc_[12]:p1$/.test(h.chunk_id)).map((h) => h.ref),
+                },
+              }
+            : {}),
           citations: res.hits.map((h) => ({
             ref: h.ref,
             title: h.title,
             section: h.section,
-            snippet: h.snippet,
+            passage: h.content || h.snippet,
           })),
         };
       },

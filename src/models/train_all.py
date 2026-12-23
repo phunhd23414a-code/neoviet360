@@ -328,9 +328,9 @@ def _explain_anomaly(row: pd.Series) -> tuple[str, str]:
         reasons_en.append(f"Unusually high value vs personal history (Z-score {z:.1f}σ)")
 
     if late:
-        hour = int(row["tx_hour"])
-        reasons_vi.append(f"Phát sinh lúc nửa đêm ({hour:02d}:00 UTC)")
-        reasons_en.append(f"Late-night activity ({hour:02d}:00 UTC)")
+        hour = int(row["tx_hour"])  # the simulated user's local time
+        reasons_vi.append(f"Phát sinh lúc nửa đêm ({hour:02d}:00)")
+        reasons_en.append(f"Late-night activity ({hour:02d}:00)")
 
     if is_fx and (unexp_fx >= 1.0 or float(row["amount_vnd"]) >= 8_000_000):
         reasons_vi.append(f"Giao dịch ngoại tệ giá trị cao ({row['currency']})")

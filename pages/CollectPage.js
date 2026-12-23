@@ -110,6 +110,19 @@ const CollectPage = {
   },
 
   /** Asks before something that cannot be undone. */
+  /** The server's notes on a transfer it could not match, in Vietnamese. A note the shop typed stays as it is. */
+  _matchNote(note) {
+    const text = String(note);
+    const [, code] = text.match(/^Unknown reference code: (.+)$/) || [];
+    if (code) return `Không có yêu cầu nào mang mã ${code}`;
+    if (/^No VietQR reference code/.test(text)) return 'Nội dung chuyển khoản không có mã thu tiền';
+    if (text === 'Outgoing transfer ignored') return 'Tiền ra khỏi tài khoản nên không tính là thu tiền';
+    const [, cancelled] = text.match(/^Late transfer for cancelled intent (.+)$/) || [];
+    if (cancelled) return `Tiền đến sau khi yêu cầu ${cancelled} đã hủy`;
+    const [, expired] = text.match(/^Late transfer after expiry for intent (.+)$/) || [];
+    return expired ? `Tiền đến sau khi mã ${expired} hết hạn` : text;
+  },
+
   _confirm({ title, text, label, run }) {
     UI.dialog({
       title,
@@ -412,14 +425,14 @@ const CollectPage = {
         </div>
       </section>
       ${
-        s.simulatorEnabled
+        s.simulatorEnabled && open
           ? `
         <section class="pay-sim" aria-label="Mô phỏng khách chuyển tiền">
           <h3 class="nv-h3">Mô phỏng khách chuyển tiền</h3>
           <p class="nv-small nv-muted">Chỉ để dùng thử, không có tiền thật.</p>
           <div class="nv-btns">
-            <button type="button" class="nv-btn" data-sim-type="exact"><span>Chuyển đủ ${vnd(amount)}</span></button>
-            <button type="button" class="nv-btn" data-sim-type="under"><span>Chuyển thiếu một nửa</span></button>
+            <button type="button" class="nv-btn" data-sim-type="exact"><span>${received > 0 ? 'Chuyển nốt' : 'Chuyển đủ'} ${vnd(amount - received)}</span></button>
+            ${amount - received >= 2000 ? `<button type="button" class="nv-btn" data-sim-type="under"><span>Chuyển thiếu một nửa</span></button>` : ''}
             <button type="button" class="nv-btn" data-sim-type="over"><span>Chuyển thừa 10.000 ₫</span></button>
             <button type="button" class="nv-btn" data-sim-type="unknown"><span>Chuyển sai nội dung</span></button>
           </div>
@@ -579,28 +592,33 @@ const CollectPage = {
     });
 
     const cancelBtn = document.getElementById('btn-cancel-current');
-    cancelBtn?.addEventListener('click', async () => {
-      const ready = UI.busy(cancelBtn, 'Đang hủy…');
-      try {
-        const cancelled = await api.collect.cancelIntent(intent.id);
-        s.currentIntent = { ...intent, ...cancelled };
-        CollectPage._stopPolling();
-        await CollectPage._loadIntents(true);
-        CollectPage._renderStage();
-        CollectPage._showStage();
-      } catch (err) {
-        ready();
-        Toast.error(UI.errorText(err, 'Không thể hủy yêu cầu.'));
+    cancelBtn?.addEventListener('click', () => CollectPage._confirm({
+      ...CollectPage._cancelWords(intent.referenceCode, intent.amountVnd),
+      run: async () => {
+        try {
+          const cancelled = await api.collect.cancelIntent(intent.id);
+          if (s.currentIntent?.id === intent.id) {
+            s.currentIntent = { ...s.currentIntent, ...cancelled };
+            CollectPage._stopPolling();
+          }
+          await CollectPage._loadIntents(true);
+          if (state.currentPage !== 'collect') return;
+          CollectPage._renderStage();
+          CollectPage._showStage();
+        } catch (err) {
+          Toast.error(UI.errorText(err, 'Không thể hủy yêu cầu.'));
+        }
       }
-    });
+    }));
 
     box.querySelectorAll('[data-sim-type]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const type = btn.getAttribute('data-sim-type');
-        let amountVnd = intent.amountVnd;
+        const left = intent.amountVnd - (Number(intent.receivedAmountVnd) || 0); // the customer may have paid a part already
+        let amountVnd = left;
         let content = `${intent.referenceCode} thanh toan don hang`;
-        if (type === 'under') amountVnd = Math.max(1000, Math.floor(intent.amountVnd / 2));
-        if (type === 'over') amountVnd = intent.amountVnd + 10000;
+        if (type === 'under') amountVnd = Math.max(1000, Math.floor(left / 2));
+        if (type === 'over') amountVnd = left + 10000;
         if (type === 'unknown') content = 'KHACH CHUYEN KHOAN KHONG GHI MA';
 
         btn.disabled = true;
@@ -620,6 +638,12 @@ const CollectPage = {
 
     if (intent.status === 'CREATED' || intent.status === 'UNDERPAID') CollectPage._startPollingCurrentIntent();
   },
+
+  _cancelWords: (code, amount) => ({
+    title: 'Hủy yêu cầu thu tiền?',
+    text: `Mã ${code || 'này'}${amount ? `, ${CollectPage._fmtVnd(amount)},` : ''} sẽ không thu được nữa và không mở lại được. Nếu khách đã quét, bạn báo khách đừng chuyển.`,
+    label: 'Hủy yêu cầu'
+  }),
 
   _bindOpenIntent(body) {
     const s = CollectPage._state;
@@ -736,17 +760,21 @@ const CollectPage = {
     body.querySelectorAll('[data-cancel-intent]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-cancel-intent');
-        const ready = UI.busy(btn, 'Đang hủy…');
-        try {
-          const cancelled = await api.collect.cancelIntent(id);
-          if (s.currentIntent?.id === id) s.currentIntent = { ...s.currentIntent, ...cancelled };
-          if (window.Toast) Toast.success('Đã hủy yêu cầu thu tiền.');
-          await CollectPage._loadIntents(true);
-          CollectPage._renderRoot();
-        } catch (err) {
-          ready();
-          Toast.error(UI.errorText(err, 'Không thể hủy.'));
-        }
+        const row = s.intents.find((it) => it.id === id);
+        CollectPage._confirm({
+          ...CollectPage._cancelWords(row?.referenceCode, row?.amountVnd),
+          run: async () => {
+            try {
+              const cancelled = await api.collect.cancelIntent(id);
+              if (s.currentIntent?.id === id) s.currentIntent = { ...s.currentIntent, ...cancelled };
+              Toast.success('Đã hủy yêu cầu thu tiền.');
+              await CollectPage._loadIntents(true);
+              if (state.currentPage === 'collect') CollectPage._renderRoot();
+            } catch (err) {
+              Toast.error(UI.errorText(err, 'Không thể hủy.'));
+            }
+          }
+        });
       });
     });
   },
@@ -780,7 +808,7 @@ const CollectPage = {
                     <div class="pay-item">
                       <div><b>${CollectPage._esc(ev.content || 'Không có nội dung')}</b>
                         <small>${CollectPage._when(ev.receivedAt)} · Mã giao dịch ${CollectPage._esc(ev.providerEventId)}</small>
-                        ${ev.matchNote ? `<small>Ghi chú hệ thống: ${CollectPage._esc(ev.matchNote)}</small>` : ''}</div>
+                        ${ev.matchNote ? `<small>Ghi chú hệ thống: ${CollectPage._esc(CollectPage._matchNote(ev.matchNote))}</small>` : ''}</div>
                       <div class="pay-item-money"><b class="nv-num">${CollectPage._fmtVnd(ev.amountVnd)}</b></div>
                     </div>
                     <form data-match-form="${CollectPage._esc(ev.id)}" class="pay-event-form">

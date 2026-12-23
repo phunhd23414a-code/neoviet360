@@ -1,5 +1,5 @@
 // neoviet360/pages/EkycPage.js
-// A walk through face verification. Simulated: no camera is opened and nothing is stored.
+// A walk through face verification. Simulated: no camera is opened. Only "done" is remembered, to unlock the higher limit in Cài đặt.
 const EkycPage = {
   STEPS: ['Quét khuôn mặt', 'Đọc thông tin căn cước', 'Hoàn tất'],
 
@@ -43,12 +43,13 @@ const EkycPage = {
 
       await mockDelay(1500);
       if (!here()) return;
-      EkycPage.show(3, 'Hoàn tất', 'Đang về trang chủ');
+      Prefs.set('faceVerified', true);
+      EkycPage.show(3, 'Hoàn tất', 'Đang mở phần chọn hạn mức');
 
       await mockDelay(1000);
       if (!here()) return;
-      Toast.success('Đã chạy xong phần xác thực mô phỏng');
-      router.navigate('dashboard');
+      Toast.success('Đã xác thực khuôn mặt (mô phỏng). Giờ bạn chọn được hạn mức cao hơn.');
+      router.navigate('settings', { query: 'muc=han-muc' });
     });
   }
 };

@@ -19,6 +19,7 @@ router.delete("/budgets/:id", authGuard, f.deleteBudget);
 router.get("/savings", authGuard, f.getSavingsGoals);
 router.post("/savings", authGuard, f.createSavingsGoal);
 router.put("/savings/:id", authGuard, f.updateSavingsGoal);
+router.delete("/savings/:id", authGuard, f.deleteSavingsGoal);
 
 router.get("/loans", authGuard, f.getLoans);
 router.post("/loans", authGuard, f.createLoan);
@@ -39,6 +40,7 @@ router.post("/split-bills", authGuard, f.createSplitBill);
 router.get("/rewards", authGuard, f.getRewards);
 
 router.get("/notifications", authGuard, f.getNotifications);
+router.post("/notifications/read-all", authGuard, f.markAllNotificationsRead);
 router.put("/notifications/:id/read", authGuard, f.markNotificationRead);
 
 router.get("/chat-history", authGuard, f.getChatHistory);

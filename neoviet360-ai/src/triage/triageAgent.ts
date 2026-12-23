@@ -113,7 +113,20 @@ Rules:
 3. Recommend proportional actions (FREEZE_CARD only for HIGH/CRITICAL suspicious spikes; LOWER_BUDGET_LIMIT for recurring category overruns; NOTIFY_USER or MARK_SAFE for mild/expected variance).
 4. Remember: every recommended action is a PENDING proposal awaiting explicit human confirmation; never claim an action has already been executed.
 5. Answer in Vietnamese if the user question is in Vietnamese (or by default for NeoViet 360), otherwise match English.
-6. The alert comes from a simulated dataset of synthetic users. Never say the transaction, card or money belongs to the person asking.`;
+6. The alert comes from a simulated dataset of synthetic users. Never say the transaction, card or money belongs to the person asking, and never offer to freeze a card or change a limit now: write such steps as advice for whoever handles the alert.
+7. Every time in the alert is the simulated user's own local time. Never call it UTC or convert it, even when a passage mentions UTC.`;
+
+/** The generator wrote the users' local times but tagged them UTC. Drops the wrong tag from every text of the alert. */
+export function withLocalTimes(alert: AnomalyAlertInput): AnomalyAlertInput {
+  return Object.fromEntries(
+    Object.entries(alert).map(([key, value]) => [
+      key,
+      typeof value === "string"
+        ? value.replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:Z|\+00:00)$/, "$1").replace(/(\d{1,2}:\d{2}) UTC\b/g, "$1")
+        : value,
+    ])
+  );
+}
 
 function createGeminiTriageSynthesizer(apiKey: string, preferredModel?: string): TriageSynthesizerFn {
   const candidates = getGeminiModelChain(preferredModel);
@@ -176,7 +189,7 @@ export async function runAnomalyTriage(options: RunTriageOptions): Promise<Triag
 
   const qRaw = (options.question || "Điều tra giao dịch bất thường và đề xuất hướng xử lý theo SOP.").trim();
   const qPii = redactText(qRaw);
-  const alertPii = redactObject(options.alert || {});
+  const alertPii = redactObject(withLocalTimes(options.alert || {}));
   const totalRedacted = qPii.count + alertPii.count;
 
   const lang = detectLang(qPii.redacted);

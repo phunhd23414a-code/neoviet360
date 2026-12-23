@@ -148,6 +148,8 @@ const createCardSchema = z
   .strict();
 
 const emptyBodySchema = z.object({}).strict();
+// No body: the card changes to the other state. With isFrozen: to that state, so a repeated request changes nothing.
+const freezeCardSchema = z.object({ isFrozen: z.boolean().optional() }).strict();
 
 // ==================== BILLS ====================
 const createBillSchema = z
@@ -384,6 +386,7 @@ module.exports = {
   createLoanSchema,
   createCardSchema,
   emptyBodySchema,
+  freezeCardSchema,
   createBillSchema,
   updateBillSchema,
   createSplitBillSchema,
