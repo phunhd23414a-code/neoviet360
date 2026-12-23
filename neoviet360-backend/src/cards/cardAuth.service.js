@@ -229,6 +229,9 @@ const DEADLINE_MESSAGE =
 const REVERSAL_PENDING_MESSAGE =
   "Thanh toán thẻ không thành công và tài khoản chưa bị trừ tiền. Lệnh hoàn (reversal) tới mạng thẻ chưa được xác nhận; hệ thống sẽ tự động thử lại.";
 
+const NETWORK_WAKING_MESSAGE =
+  "Mạng thẻ mô phỏng đang khởi động. Chưa có khoản tiền nào bị trừ; vui lòng thử lại sau một phút.";
+
 const OUTCOME_UNKNOWN_MESSAGE =
   "Chưa xác nhận được kết quả thanh toán thẻ; hệ thống sẽ tự đối soát. Vui lòng thử lại sau với cùng Idempotency-Key.";
 
@@ -597,6 +600,13 @@ function createCardAuthService({ db, issuer, logger, now, timing } = {}) {
     // Not enough time left to write the PENDING row, call the network and still write
     // the result: refuse now, before anything is held.
     if (networkDeadline - clock() < t.minNetworkMs + t.minDbTxMs) throw deadlineError();
+
+    // A sleeping network is woken before the key is claimed and before any money message: if it does not answer in
+    // time nothing was sent or stored, and the same key can simply be used again.
+    const wakeDeadline = networkDeadline - t.minNetworkMs - 2 * t.minDbTxMs;
+    if (issuer.wake && !(await issuer.wake({ deadline: wakeDeadline }))) {
+      throw httpError(503, NETWORK_WAKING_MESSAGE, { code: "CARD_NETWORK_WAKING" });
+    }
 
     // Claim the Idempotency-Key atomically (write-ahead PENDING row) BEFORE the balance
     // and limit pre-checks: a request that loses the claim replays the winner's stored

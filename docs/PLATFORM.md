@@ -407,6 +407,9 @@ One request deadline, 22 s by default (`CARD_AUTH_DEADLINE_MS`, capped at 25 s),
 (`req.startedAt`, so authentication and body parsing count) and kept under Vercel's 30 s:
 
 - network work must end 3 s before it (`CARD_AUTH_DB_RESERVE_MS`) so the final status write still fits;
+- the simulator's free host sleeps after 15 idle minutes: when this instance has had no answer from it for 10
+  minutes, `GET /health` is awaited first (`ISO8583_WAKE_TIMEOUT_MS`, 15 s). If it does not wake up, the answer is
+  `503 CARD_NETWORK_WAKING`: no message sent, no row written, the same key can be retried;
 - each simulator exchange gets `min(5 s, time left)` (`ISO8583_TIMEOUT_MS`), and nothing starts with less
   than 25 ms left;
 - every DB call runs with the time left: Prisma `timeout`/`maxWait` plus `SET LOCAL statement_timeout`;
@@ -468,6 +471,7 @@ Set in Vercel (backend) unless noted. None of these values belong in the reposit
 | `PAYMENTS_ENCRYPTION_KEY` | webhook signing secrets (and SePay secrets) | ≥ 32 chars; webhook topic disabled without it |
 | `ISO8583_SIM_URL` | card payments, recovery | simulator base URL; feature off when unset; must be https in production |
 | `ISO8583_TIMEOUT_MS` | issuer client | 5000 per exchange |
+| `ISO8583_WAKE_TIMEOUT_MS` | issuer client | 15000; `0` turns the wake-up call off |
 | `ISO8583_REVERSAL_ATTEMPTS` / `ISO8583_REVERSAL_BACKOFF_MS` | issuer client | 3 / 250 |
 | `ISO8583_AUTH_RETRIES_ON_91` | issuer client | 1 |
 | `ISO8583_TERMINAL_ID` / `ISO8583_MERCHANT_ID` | fields 41 / 42 | `NV000001` / `NEOVIET360` |
