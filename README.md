@@ -89,9 +89,9 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
   - **Customer Segmentation:** `StandardScaler + K-Means` (`k = 4`) behavioral clustering.
 - **TypeScript GenAI Layer (`neoviet360-ai/`):**
   - **Guardrails & Observability:** Pre-LLM PII redaction (16-digit cards, `NV/GB/AL` account IDs, emails, VN phone numbers), prompt-injection & exfiltration filter, and structured JSON logging with secret masking.
-  - **Guarded NL2SQL:** `LangGraph.js StateGraph` (`generate_sql → validate_ast → execute_sql` with 1-turn `repair_sql` loop) + Vercel AI SDK `generateText` / Zod `Output.object` + PostgreSQL-only `node-sql-parser` AST validator whitelisting 7 `analytics.*` tables, enforcing `LIMIT <= 200`, and running inside `SET LOCAL TRANSACTION READ ONLY`.
+  - **Guarded NL2SQL:** `LangGraph.js StateGraph` (`generate_sql → validate_ast → execute_sql` with 1-turn `repair_sql` loop) + Vercel AI SDK `generateText` / Zod `Output.object` + PostgreSQL-only `node-sql-parser` AST validator whitelisting 7 `analytics.*` tables, enforcing `LIMIT <= 200`, and running inside `SET LOCAL TRANSACTION READ ONLY`. Every row shown comes from the SQL shown; while the warehouse is empty or offline the answer says there is no data yet. The warehouse holds 200 synthetic users, and answers from it say so.
   - **Banking Regulation & SOP RAG:** 743 chunks embedded with `gemini-embedding-001` (768d) — 719 legal chunks parsed by `Điều / khoản` from 8 official Vietnamese Government Gazette / SBV texts (`32/2024/QH15`, `52/2024/NĐ-CP`, `40/2024/TT-NHNN`, `18/2024/TT-NHNN`, `17/2024/TT-NHNN`, `50/2024/TT-NHNN`, `15/2024/TT-NHNN`, `20/2022/TT-NHNN`, provenance in [`data/ai/sources.json`](data/ai/sources.json)) + 24 internal SOP chunks. Served via Supabase `pgvector` (HNSW cosine) + PostgreSQL `tsvector` FTS RRF, with a compact float16 binary fallback (`data/ai/kb_vectors.f16`, 1.1 MB).
-  - **HITL Anomaly Triage & SSE Copilot:** Structured investigation reports grounded in Isolation Forest alerts and retrieved SOPs. Sensitive actions (`FREEZE_CARD`, `LOWER_BUDGET_LIMIT`) are never auto-executed — they register short-lived `PENDING` proposals requiring JWT-verified owner confirmation. Real-time streaming chat via `POST /api/ai/stream` (`Vercel AI SDK streamText` + tool calling + TTL cache).
+  - **HITL Anomaly Triage & SSE Copilot:** Structured investigation reports grounded in Isolation Forest alerts and retrieved SOPs. Sensitive actions (`FREEZE_CARD`, `LOWER_BUDGET_LIMIT`) are never auto-executed — they register short-lived `PENDING` proposals requiring JWT-verified owner confirmation, stored in PostgreSQL. Questions about the signed-in user's own spending use a tool bound to that user by the server. Real-time streaming chat via `POST /api/ai/stream` (`Vercel AI SDK streamText` + tool calling + TTL cache).
 
 ---
 
@@ -177,9 +177,9 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 | `POST /api/ai/sql` | Guarded Text-to-SQL (`LangGraph.js` + PostgreSQL AST sandbox + Chart.js spec) |
 | `GET /api/ai/kb/search` | Hybrid `pgvector` + FTS RAG search (`?q=...&mode=hybrid\|vector\|fts&k=5`) |
 | `POST /api/ai/triage` | HITL Anomaly Triage report + `PENDING` action proposals |
-| `POST /api/ai/stream` | SSE Streaming Copilot with tool calling (`search_banking_kb`, `run_analytics_sql`, `propose_action`) |
+| `POST /api/ai/stream` | SSE Streaming Copilot with tool calling (`get_my_spending`, `search_banking_kb`, `run_analytics_sql`, `propose_action`) |
 | `POST /api/ai/actions/:actionId/{confirm,reject}` | JWT-gated HITL approval / rejection (owner-bound, 5-min TTL, idempotent) |
-| `POST /api/ai/kb/bootstrap` | Admin JWT-gated idempotent `pgvector` DDL + 743-chunk corpus seeder |
+| `POST /api/ai/kb/bootstrap` | Operator-only (`x-operator-secret` header checked against `AI_OPERATOR_SECRET`), idempotent `pgvector` DDL + corpus seeder |
 
 ---
 
@@ -217,7 +217,9 @@ Configure `DATABASE_URL`, `JWT_SECRET`, and `GEMINI_API_KEY` in `neoviet360-back
 ```bash
 node scripts/seed-pgvector-supabase.js
 ```
-Applies [`analytics/sql/11_pgvector_ai_knowledge.sql`](analytics/sql/11_pgvector_ai_knowledge.sql) and upserts all 743 precomputed 768d vectors into `analytics.ai_knowledge_chunks` without re-calling the embedding API.
+Applies [`analytics/sql/11_pgvector_ai_knowledge.sql`](analytics/sql/11_pgvector_ai_knowledge.sql) and upserts the committed 768d vectors into `analytics.ai_knowledge_chunks` without re-calling the embedding API, then deletes chunks that are no longer in the corpus.
+
+After editing `data/ai/banking_kb` or `data/ai/regulations`, run `node scripts/build-ai-kb-index.js` first (needs `GEMINI_API_KEY`; only new or changed chunks are embedded, `--check` lists what is out of date).
 
 ### 3. Re-run Python ETL & ML Pipeline
 ```bash
