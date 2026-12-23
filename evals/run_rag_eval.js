@@ -1,5 +1,5 @@
 /**
- * Offline + Cached-Vector Retrieval Evaluation over NeoViet 360's 743-chunk Banking Regulation & SOP Corpus.
+ * Offline + Cached-Vector Retrieval Evaluation over NeoViet 360's 746-chunk Banking Regulation & SOP Corpus.
  * Compares FTS (lexical), Vector (768d gemini-embedding-001), and Hybrid RRF on 24 labelled VI/EN questions.
  *
  * First run with GEMINI_API_KEY caches query embeddings to `evals/rag_query_vectors.json` so CI runs offline.

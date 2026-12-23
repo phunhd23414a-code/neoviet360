@@ -1,5 +1,5 @@
 -- NeoViet 360 - pgvector knowledge store for the AI banking assistant (RAG)
--- Stores 743 chunks (8 official Vietnamese banking laws/circulars + 4 internal SOPs)
+-- Stores 746 chunks (8 official Vietnamese banking laws/circulars + 4 internal SOPs)
 -- embedded with gemini-embedding-001 (768 dimensions). Idempotent: safe to re-run.
 
 CREATE SCHEMA IF NOT EXISTS analytics;

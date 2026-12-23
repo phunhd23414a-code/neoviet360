@@ -71,7 +71,7 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 ### Guarded Text-to-SQL (`LangGraph.js` + PostgreSQL AST Sandbox + Chart.js)
 ![Guarded NL2SQL with AST validation and Chart.js output](docs/screenshots/03-ai-nl2sql-chart.jpg)
 
-### Vietnamese Banking Regulation RAG (`pgvector` HNSW + FTS Hybrid RRF · 743 Chunks)
+### Vietnamese Banking Regulation RAG (`pgvector` HNSW + FTS Hybrid RRF · 746 Chunks)
 ![Hybrid pgvector Regulation RAG with official citations](docs/screenshots/04-ai-rag-pgvector.jpg)
 
 ### Human-in-the-Loop Anomaly Triage (Isolation Forest + SOP Citations + Approval Cards)
@@ -90,7 +90,7 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 - **TypeScript GenAI Layer (`neoviet360-ai/`):**
   - **Guardrails & Observability:** Pre-LLM PII redaction (16-digit cards, `NV/GB/AL` account IDs, emails, VN phone numbers), prompt-injection & exfiltration filter, and structured JSON logging with secret masking.
   - **Guarded NL2SQL:** `LangGraph.js StateGraph` (`generate_sql → validate_ast → execute_sql` with 1-turn `repair_sql` loop) + Vercel AI SDK `generateText` / Zod `Output.object` + PostgreSQL-only `node-sql-parser` AST validator whitelisting 7 `analytics.*` tables, enforcing `LIMIT <= 200`, and running inside `SET LOCAL TRANSACTION READ ONLY`. Every row shown comes from the SQL shown; while the warehouse is empty or offline the answer says there is no data yet. The warehouse holds 200 synthetic users, and answers from it say so.
-  - **Banking Regulation & SOP RAG:** 743 chunks embedded with `gemini-embedding-001` (768d) — 719 legal chunks parsed by `Điều / khoản` from 8 official Vietnamese Government Gazette / SBV texts (`32/2024/QH15`, `52/2024/NĐ-CP`, `40/2024/TT-NHNN`, `18/2024/TT-NHNN`, `17/2024/TT-NHNN`, `50/2024/TT-NHNN`, `15/2024/TT-NHNN`, `20/2022/TT-NHNN`, provenance in [`data/ai/sources.json`](data/ai/sources.json)) + 24 internal SOP chunks. Served via Supabase `pgvector` (HNSW cosine) + PostgreSQL `tsvector` FTS RRF, with a compact float16 binary fallback (`data/ai/kb_vectors.f16`, 1.1 MB).
+  - **Banking Regulation & SOP RAG:** 746 chunks embedded with `gemini-embedding-001` (768d) — 727 legal chunks parsed by `Điều / khoản` from 8 official Vietnamese Government Gazette / SBV texts (`32/2024/QH15`, `52/2024/NĐ-CP`, `40/2024/TT-NHNN`, `18/2024/TT-NHNN`, `17/2024/TT-NHNN`, `50/2024/TT-NHNN`, `15/2024/TT-NHNN`, `20/2022/TT-NHNN`, provenance in [`data/ai/sources.json`](data/ai/sources.json)) + 19 internal SOP chunks. Served via Supabase `pgvector` (HNSW cosine) + PostgreSQL `tsvector` FTS RRF, with a compact float16 binary fallback (`data/ai/kb_vectors.f16`, 1.1 MB).
   - **HITL Anomaly Triage & SSE Copilot:** Structured investigation reports grounded in Isolation Forest alerts and retrieved SOPs. Sensitive actions (`FREEZE_CARD`, `LOWER_BUDGET_LIMIT`) are never auto-executed — they register short-lived `PENDING` proposals requiring JWT-verified owner confirmation, stored in PostgreSQL. Questions about the signed-in user's own spending use a tool bound to that user by the server. Real-time streaming chat via `POST /api/ai/stream` (`Vercel AI SDK streamText` + tool calling + TTL cache).
 
 ---
@@ -134,9 +134,9 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 
 | Benchmark | Metric | Measured Result |
 | --- | --- | --- |
-| **RAG Retrieval (24 VI/EN queries, 743 chunks)** | Dense Vector (`gemini-embedding-001`, 768d) | **95.8% Hit@1**, **100.0% Hit@3**, **100.0% Hit@5**, **0.979 MRR@10** |
-| **RAG Retrieval (24 VI/EN queries, 743 chunks)** | Hybrid RRF (1.5× Vector + 1.0× FTS) | **83.3% Hit@1**, **91.7% Hit@3**, **95.8% Hit@5**, **0.885 MRR@10** |
-| **RAG Retrieval (24 VI/EN queries, 743 chunks)** | Lexical FTS Baseline | **70.8% Hit@1**, **75.0% Hit@3**, **75.0% Hit@5**, **0.733 MRR@10** |
+| **RAG Retrieval (24 VI/EN queries, 746 chunks)** | Dense Vector (`gemini-embedding-001`, 768d) | **95.8% Hit@1**, **100.0% Hit@3**, **100.0% Hit@5**, **0.979 MRR@10** |
+| **RAG Retrieval (24 VI/EN queries, 746 chunks)** | Hybrid RRF (1.5× Vector + 1.0× FTS) | **87.5% Hit@1**, **95.8% Hit@3**, **95.8% Hit@5**, **0.922 MRR@10** |
+| **RAG Retrieval (24 VI/EN queries, 746 chunks)** | Lexical FTS Baseline | **79.2% Hit@1**, **79.2% Hit@3**, **83.3% Hit@5**, **0.802 MRR@10** |
 | **Guarded NL2SQL (8 analytical + 3 adversarial)** | AST Valid / Adversarial Block / Latency | **100.0% (8/8)** / **100.0% (3/3)** / **p50 1,112 ms, p95 1,278 ms** |
 
 ### ML Pipeline (`seed=42`, `v2.0-synthetic-star-schema`)
@@ -193,7 +193,7 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 ├── pages/ & components/        # Vanilla JS SPA views (Dashboard, 6-Tab BI Hub, AI Copilot)
 ├── src/pipeline/               # Python synthetic data generator, 11 DQ checks, ETL & ML models
 ├── analytics/sql/              # Star Schema DDL, 10 analytical queries, pgvector schema (11_*.sql)
-├── data/ai/                    # 743-chunk banking regulation & SOP index (kb_chunks.json + .f16)
+├── data/ai/                    # 746-chunk banking regulation & SOP index (kb_chunks.json + .f16)
 ├── data/external/              # Public benchmark datasets (ECB FX, UCI Bank Marketing, Apress)
 ├── evals/                      # Offline RAG & live NL2SQL evaluation harnesses
 ├── scripts/                    # Build, KB index builder, pgvector seeder, secret scanner

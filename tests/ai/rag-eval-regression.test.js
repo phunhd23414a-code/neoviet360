@@ -1,5 +1,5 @@
 /**
- * Offline CI retrieval regression test over the committed 743-chunk Banking Regulation & SOP index
+ * Offline CI retrieval regression test over the committed 746-chunk Banking Regulation & SOP index
  * using cached query embeddings (`evals/rag_query_vectors.json`, zero network calls).
  */
 const assert = require("node:assert/strict");
