@@ -1,28 +1,98 @@
-const CACHE_NAME = 'neoviet360-v3';
+// Both are written by scripts/sw-assets.js; the build puts a new name on every changed deploy.
+const CACHE_NAME = 'neoviet360-v8';
 const ASSETS = [
   './',
-  './index.html',
-  './styles/globals.css',
-  './styles/theme.css',
-  './styles/components.css',
+  './analytics/spending.js',
+  './banking/accounts.js',
+  './banking/cards.js',
+  './banking/invest.js',
+  './banking/loan.js',
+  './banking/savings.js',
+  './banking/transfer.js',
+  './components/AICoachModal.js',
+  './components/AiCopilotPanel.js',
+  './components/BackButton.js',
+  './components/BottomNav.js',
+  './components/ChartTheme.js',
+  './components/Header.js',
+  './components/HomeShell.js',
+  './components/Icons.js',
+  './components/LogoutModal.js',
+  './components/Modal.js',
+  './components/ReportsModal.js',
+  './components/TransactionDetailModal.js',
+  './components/TrendAnalysisChart.js',
+  './components/UI.js',
   './config.js',
-  './utils/state.js',
+  './data/accounts.json',
+  './data/analytics_snapshot.json',
+  './data/bills.json',
+  './data/budgets.json',
+  './data/crypto.json',
+  './data/customer-bills.json',
+  './data/fx-rates.json',
+  './data/products.json',
+  './data/rewards.json',
+  './data/savings-goals.json',
+  './data/transactions.json',
+  './data/user.json',
+  './ecosystem/chatbot.js',
+  './ecosystem/marketplace.js',
+  './favicon.ico',
+  './global/crypto.js',
+  './global/fx-exchange.js',
+  './index.html',
+  './manifest.json',
+  './models/model_registry.json',
+  './pages/ActivityPage.js',
+  './pages/CarbonPage.js',
+  './pages/CollectPage.js',
+  './pages/DashboardPage.js',
+  './pages/EkycPage.js',
+  './pages/InsightsPage.js',
+  './pages/LoginPage.js',
+  './pages/PaymentsPage.js',
+  './pages/ProfilePage.js',
+  './pages/RewardsPage.js',
+  './payment/bill-pay.js',
+  './payment/ewallet.js',
+  './payment/qr-pay.js',
+  './payment/scheduled.js',
+  './payment/split-bill.js',
+  './payment/topup.js',
+  './profile/security.js',
+  './profile/settings.js',
+  './public/apple-touch-icon.png',
+  './public/favicon.svg',
+  './public/fonts/reddit-sans-latin-ext.woff2',
+  './public/fonts/reddit-sans-latin.woff2',
+  './public/fonts/reddit-sans-vietnamese.woff2',
+  './public/home-wave-small.svg',
+  './public/home-wave.svg',
+  './public/logo-mark.svg',
+  './public/vendor/chart-4.6.3.umd.min.js',
+  './public/vendor/qrcodejs-1.0.0.min.js',
+  './styles/components.css',
+  './styles/pages/insights.css',
+  './styles/pages/money.css',
+  './styles/pages/pay.css',
+  './styles/shell.css',
+  './styles/tailwind.css',
+  './styles/tokens.css',
+  './utils/advancedAnalytics.js',
+  './utils/ai-stream.js',
+  './utils/aiAnalytics.js',
+  './utils/api-adapter.js',
+  './utils/auth.js',
+  './utils/format.js',
+  './utils/mockDelay.js',
+  './utils/money-input.js',
+  './utils/monthly.js',
   './utils/router.js',
-  './public/logo.svg',
-  './public/favicon.svg'
+  './utils/start.js',
+  './utils/state.js',
+  './utils/toast.js'
 ];
-
-// API endpoints to NEVER cache - always fetch fresh
-const NEVER_CACHE_PATTERNS = [
-  /\/api\//,
-  /vercel\.app/,
-  /neoviet360-backend/,
-  /\.json$/  // Don't cache JSON data files
-];
-
-function shouldNeverCache(url) {
-  return NEVER_CACHE_PATTERNS.some(pattern => pattern.test(url));
-}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -43,18 +113,16 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  const url = request.url;
 
-  // NEVER cache API requests - always go to network
-  if (shouldNeverCache(url)) {
-    event.respondWith(fetch(request));
-    return;
-  }
+  // The API and other sites go straight to the network: account data is never kept and never served stale.
+  if (/^https?:\/\/[^/]+\/api\//.test(request.url)) return;
+  if (self.location && !request.url.startsWith(`${self.location.origin}/`)) return;
+  if (request.method && request.method !== 'GET') return;
 
-  // Static assets: network first, so a deploy reaches returning users; the cache is the offline copy.
+  // Static files: network first, so a deploy reaches returning users; the cache is the offline copy.
   event.respondWith(
     fetch(request).catch(async (error) => {
-      const cached = await caches.match(request);
+      const cached = await caches.match(request, { ignoreSearch: true });
       if (cached) return cached;
       throw error;
     })

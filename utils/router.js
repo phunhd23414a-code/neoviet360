@@ -4,6 +4,27 @@ const router = {
   _history: [],
   _maxHistory: 20,
 
+  /** Địa chỉ mở lúc chưa đăng nhập; dùng một lần sau khi đăng nhập xong. */
+  _wanted: '',
+
+  /** '#/insights?staff=ml' → { page: 'insights', query: 'staff=ml' } */
+  parse(hash = window.location.hash) {
+    const [page, query = ''] = hash.replace(/^#\/?/, '').split('?');
+    return { page, query };
+  },
+
+  /** Tham số trong địa chỉ của trang đang mở, ví dụ router.param('staff'). */
+  param(name) {
+    return new URLSearchParams(this.parse().query).get(name);
+  },
+
+  /** Sau khi đăng nhập: về trang chủ, hoặc tới liên kết mà người dùng đã mở trước đó. */
+  enter() {
+    const { page, query } = this.parse(this._wanted);
+    this._wanted = '';
+    this.navigate(page || 'dashboard', { query });
+  },
+
   /** Lưu trang trước khi điều hướng,
    *  tránh lưu nếu navigate('login') liên tục */
   _pushHistory(page) {
@@ -15,6 +36,8 @@ const router = {
       }
     }
   },
+
+  _title: document.title,
 
   /** Lấy trang trước đó trong lịch sử */
   getPreviousPage() {
@@ -44,12 +67,13 @@ const router = {
         router._pushHistory(state.currentPage);
       }
     }
+    const moved = Boolean(state.currentPage);
     state.currentPage = page;
 
     // Cập nhật URL hash cho mọi trang — tạo "địa chỉ" riêng cho từng trang
     // Dùng history.replaceState cho replace (không fire hashchange, không tạo entry mới)
     // Dùng window.location.hash cho normal (tạo entry browser history)
-    const newHash = page === 'login' ? '#/login' : `#/${page}`;
+    const newHash = `#/${page}${opts.query ? `?${opts.query}` : ''}`;
     if (window.location.hash !== newHash) {
       if (opts.replace) {
         history.replaceState(null, '', newHash);
@@ -57,6 +81,8 @@ const router = {
         window.location.hash = newHash;
       }
     }
+
+    window.HomeShell?.apply(page);
 
     const appContainer = document.getElementById('app');
     const authContainer = document.getElementById('auth-layout');
@@ -66,6 +92,7 @@ const router = {
       if (window.location.hash !== '#/login') {
         window.location.hash = '#/login';
       }
+      document.title = router._title;
 
       appContainer.classList.add('hidden');
       authContainer.classList.remove('hidden');
@@ -146,10 +173,27 @@ const router = {
       } else if (page === 'security') {
         SecurityPage.render(mainContent);
       } else {
-        mainContent.innerHTML = `<div class="p-10 text-center text-ai-muted font-mono">Module [${page}] đang được phát triển.</div>`;
+        mainContent.innerHTML = UI.page(UI.empty('Không tìm thấy trang này', { icon: 'search', action: UI.button('Về trang chủ', { kind: 'main', go: 'dashboard' }) }));
       }
 
+      const heading = mainContent.querySelector('h1')?.textContent.trim();
+      document.title = page === 'dashboard' || !heading ? router._title : `${heading} - NeoViet 360`;
+      // The clicked link is gone after the redraw: keyboard and screen reader users go on from the new page.
+      if (moved) mainContent.focus({ preventScroll: true });
     }
+  },
+
+  /** Khung trang trong lúc chờ dữ liệu lần đầu, thay cho màn hình trống. Chưa bấm được gì cho tới khi có dữ liệu. */
+  _showLoading(page) {
+    const app = document.getElementById('app');
+    app.classList.remove('hidden');
+    document.getElementById('auth-layout').classList.add('hidden');
+    Header.render(document.getElementById('header-container'), page);
+    BottomNav.render(document.getElementById('bottom-nav-container'), page);
+    const main = document.getElementById('main-content');
+    if (page === 'dashboard') DashboardPage.renderLoading(main);
+    else main.innerHTML = UI.page(UI.loading(5));
+    app.inert = true;
   },
 
   init: async () => {
@@ -159,12 +203,12 @@ const router = {
       }
 
       if (auth.isLoggedIn()) {
+        const { page = '', query } = router.parse();
+        router._showLoading(page || 'dashboard');
         await state.initData();
-
-        const hash = window.location.hash.replace('#/', '');
-        const page = hash ? hash : 'dashboard';
-        router.navigate(page);
+        router.navigate(page || 'dashboard', { query });
       } else {
+        if (!['', 'login', 'register'].includes(router.parse().page)) router._wanted = window.location.hash;
         router.navigate('login');
       }
     } catch (err) {
@@ -172,12 +216,14 @@ const router = {
       router.navigate('login');
     }
 
+    document.getElementById('app').inert = false;
+
     // Lắng nghe hashchange (Back/Forward của trình duyệt)
     window.addEventListener('hashchange', () => {
-      const hash = window.location.hash.replace('#/', '');
-      if (hash && hash !== state.currentPage) {
-        router.navigate(hash || 'login', { replace: true });
-      } else if (!hash) {
+      const { page, query } = router.parse();
+      if (page && page !== state.currentPage) {
+        router.navigate(page, { replace: true, query });
+      } else if (!page) {
         router.navigate('login', { replace: true });
       }
     });

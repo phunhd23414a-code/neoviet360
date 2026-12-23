@@ -1,5 +1,7 @@
 # NeoViet 360 — Comprehensive Project Overview
 
+> Giao diện đã đổi: phần mô tả CSS, nền ảnh, Sidebar, UserMenu và các CDN Tailwind, Lucide, Animate.css bên dưới là bản cũ. Bản hiện tại nằm trong `DESIGN.md`.
+
 > **Phiên bản tài liệu:** 1.0 — 2026-07-10  
 > **Mục đích:** Cung cấp toàn bộ cấu trúc, kiến trúc, chức năng và luồng dữ liệu của dự án NeoViet 360 để AI khác (ChatGPT, Claude) có thể đọc và hiểu hoàn toàn.
 

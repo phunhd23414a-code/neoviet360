@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 172">
+  <defs>
+    <linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#23915b"/><stop offset=".55" stop-color="#147546"/><stop offset="1" stop-color="#075032"/></linearGradient>
+    <linearGradient id="l" x1="0" y1="0" x2=".25" y2="1"><stop offset="0" stop-color="#0a5535"/><stop offset=".5" stop-color="#0c6a41"/><stop offset="1" stop-color="#07593a"/></linearGradient>
+    <linearGradient id="d" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1c8350"/><stop offset=".4" stop-color="#36a76d"/><stop offset=".75" stop-color="#249560"/><stop offset="1" stop-color="#127245"/></linearGradient>
+  </defs>
+  <path fill="url(#r)" d="M127 5q0-3 3-3l58-2q3 0 3 3v104c0 15-9 24-24 25l-17 0-23-26z"/>
+  <path fill="url(#l)" d="M5 66C5 46 16 36 36 36l31 24v100q0 6-6 6l-56 5q-4 0-3-4c2-8 3-14 3-22z"/>
+  <path fill="url(#d)" d="M22 39c5-3 10-4 17-4h27c13 0 22 5 30 15l47 58c10 12 31 21 47 3-2 15-12 25-28 25h-24c-13 0-22-5-30-14L62 62C52 50 40 41 22 39z"/>
+</svg>

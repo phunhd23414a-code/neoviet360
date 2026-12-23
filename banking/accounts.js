@@ -1,74 +1,96 @@
 // neoviet360/banking/accounts.js
+// Every account with its number and balance. Only VND accounts are added up; foreign currency is listed on its own.
 const AccountsPage = {
+  ICONS: { checking: 'wallet', savings: 'piggy-bank', wallet: 'credit-card', fx: 'globe' },
+  TYPES: { checking: 'Thanh toán', savings: 'Tiết kiệm', wallet: 'Ví điện tử', fx: 'Ngoại tệ' },
+
   render: async (container) => {
     const page = state.currentPage;
+    container.innerHTML = UI.page(`${AccountsPage._head()}${UI.loading(4, 'Đang tải tài khoản')}`);
     await state.ensureAccounts();
     if (state.currentPage !== page) return; // đã chuyển trang (hoặc hết phiên) trong lúc chờ
-    const mainAcc = state.accounts.find(a => a.isDefault) || state.accounts[0];
-    if (!mainAcc) {
-      container.innerHTML = `
-        <div class="max-w-4xl mx-auto w-full pt-4">
-          ${BackButton.render()}
-          <p role="alert" class="p-10 text-center text-ai-muted">Chưa tải được tài khoản nào. Vui lòng thử lại sau.</p>
-        </div>
-      `;
-      lucide.createIcons();
+    AccountsPage._draw(container);
+  },
+
+  _head: () => UI.pageHead({ title: 'Tài khoản', back: 'dashboard' }),
+
+  // The demo file names foreign accounts in English ("USD Account").
+  _name: (acc) => (acc.name === `${acc.currency} Account` ? `Tài khoản ${acc.currency}` : acc.name || 'Tài khoản'),
+
+  // Numbers in the demo file are already masked.
+  _number: (acc) => {
+    const number = String(acc.accountNumber || '');
+    return number.includes('*') ? number : formatUtils.maskAccount(number);
+  },
+
+  _money: (acc) => (DashboardPage.hidden() ? DashboardPage.MASK : UI.money(acc.balance, acc.currency)),
+
+  _row: (acc) => UI.row({
+    icon: AccountsPage.ICONS[acc.type] || 'wallet',
+    title: AccountsPage._name(acc),
+    note: [AccountsPage.TYPES[acc.type], AccountsPage._number(acc).replace(/ /g, '\u00a0')].filter(Boolean).join(' · '),
+    value: AccountsPage._money(acc),
+    valueClass: 'nv-num'
+  }),
+
+  _draw: (container) => {
+    const accounts = state.accounts;
+    const failed = state.loadError.accounts && (state.isLiveSession() || !accounts.length);
+
+    if (!accounts.length) {
+      container.innerHTML = UI.page(`${AccountsPage._head()}${failed
+        ? UI.problem('Chưa tải được tài khoản nào.', { retryId: 'btn-accounts-retry' })
+        : UI.empty('Chưa có tài khoản nào', { icon: 'wallet', text: 'Tài khoản của bạn sẽ hiện ở đây khi được mở.' })}`);
+      AccountsPage._bind(container);
       return;
     }
 
-    container.innerHTML = `
-      <div class="max-w-4xl mx-auto w-full pt-4 animate__animated animate__fadeIn">
-        <div class="flex items-center gap-3 mb-8">
-          ${BackButton.render()}
-          <h2 class="text-xl font-bold text-white tracking-wide">Data_Nodes (Quản lý Tài khoản)</h2>
-        </div>
+    const hidden = DashboardPage.hidden();
+    const vnd = accounts.filter((acc) => acc.currency === 'VND');
+    const foreign = accounts.filter((acc) => acc.currency !== 'VND');
+    const main = accounts.find((acc) => acc.isDefault) || accounts[0];
+    const total = vnd.reduce((sum, acc) => sum + acc.balance, 0);
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
-          <div class="card-3d-wrap h-[220px] w-full max-w-[380px] mx-auto cursor-pointer">
-            <div class="card-3d-inner relative w-full h-full">
-              <div class="card-front absolute w-full h-full rounded-2xl p-6 flex flex-col justify-between" 
-                   style="background: linear-gradient(135deg, ${mainAcc.color} 0%, #0F1A2E 100%); border: 1px solid rgba(255,255,255,0.1);">
-                <div class="flex justify-between items-start">
-                  <i data-lucide="contact" class="w-8 h-8 text-white/80"></i>
-                  <img src="./public/logo.svg" class="h-5 opacity-80 filter brightness-0 invert">
-                </div>
-                <div>
-                  <div class="text-[22px] font-mono tracking-[0.15em] text-white/90 mb-2 drop-shadow-md">
-                    ${formatUtils.maskAccount(mainAcc.accountNumber)}
-                  </div>
-                  <div class="flex justify-between items-end">
-                    <div class="uppercase text-[12px] font-medium text-white/70 tracking-widest">${auth.getUser()?.fullName}</div>
-                    <div class="uppercase text-[14px] font-bold text-white">DEBIT</div>
-                  </div>
-                </div>
-              </div>
-              <div class="card-back absolute w-full h-full rounded-2xl bg-[#0F1A2E] border border-white/10 flex flex-col">
-                <div class="w-full h-10 bg-black mt-6"></div>
-                <div class="px-6 py-4 flex justify-end">
-                  <div class="bg-white text-black font-mono px-3 py-1 text-sm rounded">CVV: ***</div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="layer-secondary rounded-3xl p-6 flex flex-col justify-center">
-            <div class="text-ai-muted text-sm font-medium mb-1">Số dư khả dụng</div>
-            <div class="text-3xl font-bold text-status-highlight mb-6">${formatUtils.currency(mainAcc.balance, mainAcc.currency)}</div>
-            
-            <div class="space-y-3">
-              <button onclick="router.navigate('transfer')" class="w-full flex items-center justify-between p-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 transition-colors">
-                <div class="flex items-center gap-3"><i data-lucide="send" class="w-5 h-5 text-status-highlight"></i><span class="text-white font-medium">Chuyển tiền</span></div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-ai-muted"></i>
-              </button>
-              <button onclick="router.navigate('savings')" class="w-full flex items-center justify-between p-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 transition-colors">
-                <div class="flex items-center gap-3"><i data-lucide="piggy-bank" class="w-5 h-5 text-status-success"></i><span class="text-white font-medium">Gửi tiết kiệm</span></div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-ai-muted"></i>
-              </button>
-            </div>
-          </div>
+    container.innerHTML = UI.page(`
+      ${AccountsPage._head()}
+      <section class="nv-mint" aria-label="Tổng số dư VND">
+        <div class="nv-fig-head">Tổng số dư VND
+          <button type="button" class="nv-tool" id="btn-accounts-hide" aria-label="${hidden ? 'Hiện số dư' : 'Ẩn số dư'}">${UI.icon(hidden ? 'eye-off' : 'eye')}</button>
+          ${UI.simulated()}</div>
+        ${hidden
+          ? `<span class="nv-amount nv-amount-lg" aria-label="Số dư đang ẩn">${DashboardPage.MASK}</span>`
+          : UI.amount(total, { size: 'lg' })}
+        ${failed ? UI.problem('Số dư này có thể chưa phải mới nhất.', { retryId: 'btn-accounts-retry' }) : ''}
+        <div class="nv-btns max-w-[420px] mt-4">
+          ${UI.button('Chuyển tiền', { kind: 'main', go: 'transfer' })}
+          ${UI.button('Gửi tiết kiệm', { go: 'savings' })}
         </div>
+      </section>
+      <div class="nv-split nv-long">
+        <div>
+          ${UI.section({ title: 'Tài khoản VND', body: vnd.length ? UI.rows(vnd.map(AccountsPage._row)) : '<p class="nv-empty">Chưa có tài khoản VND nào.</p>' })}
+          ${foreign.length ? UI.section({ title: 'Ngoại tệ', note: 'Không cộng vào tổng số dư VND.', body: UI.rows(foreign.map(AccountsPage._row)) }) : ''}
+        </div>
+        ${UI.section({
+          title: 'Tài khoản chính',
+          body: UI.facts([
+            ['Tên tài khoản', AccountsPage._name(main)],
+            ['Chủ tài khoản', auth.getUser()?.fullName || 'Chưa có tên'],
+            ['Số tài khoản', AccountsPage._number(main)],
+            ['Số dư khả dụng', AccountsPage._money(main)]
+          ])
+        })}
       </div>
-    `;
-    lucide.createIcons();
+    `);
+    AccountsPage._bind(container);
+  },
+
+  _bind: (container) => {
+    document.getElementById('btn-accounts-retry')?.addEventListener('click', () => AccountsPage.render(container));
+    document.getElementById('btn-accounts-hide')?.addEventListener('click', () => {
+      try { localStorage.setItem(DashboardPage.HIDE_KEY, DashboardPage.hidden() ? '0' : '1'); } catch { /* private mode: nothing to remember */ }
+      AccountsPage._draw(container);
+      document.getElementById('btn-accounts-hide').focus();
+    });
   }
 };

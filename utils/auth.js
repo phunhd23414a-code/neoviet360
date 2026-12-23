@@ -14,8 +14,8 @@ const DEMO_CREDENTIALS = {
     user: {
       id: 'mock-001',
       email: 'admin@neoviet360.vn',
-      name: 'Nguyễn Minh Phú',
-      fullName: 'Nguyễn Minh Phú',
+      name: 'NeoViet Admin',
+      fullName: 'NeoViet Admin',
       phone: '0909123456',
       kycStatus: 'VERIFIED',
       tier: 'VIP',
@@ -28,8 +28,8 @@ const DEMO_CREDENTIALS = {
     user: {
       id: 'mock-002',
       email: 'demo@neoviet360.vn',
-      name: 'Demo User',
-      fullName: 'Demo User',
+      name: 'Nguyễn Hoàng Đức Phú', // as data/user.json
+      fullName: 'Nguyễn Hoàng Đức Phú',
       phone: '0909123457',
       kycStatus: 'VERIFIED',
       tier: 'Thành viên',
@@ -219,7 +219,7 @@ const auth = {
       const user = this.establishSession(result.token, result.user, remember, mode);
 
       if (mode === 'demo' && window.Toast) {
-        window.Toast.info('Đang chạy chế độ Demo tức thì (DB đang khởi động nền)');
+        window.Toast.info('Bạn đang xem chế độ Demo với dữ liệu mô phỏng');
       }
       return user;
     } catch (error) {
@@ -234,7 +234,7 @@ const auth = {
         console.warn('[Auth] Backend unavailable; activating seamless local demo session.');
         const demoUser = this._createLocalDemoSession(normalizedEmail, remember);
         if (window.Toast) {
-          window.Toast.info('Đang chạy chế độ Demo tức thì (DB đang khởi động nền)');
+          window.Toast.info('Bạn đang xem chế độ Demo với dữ liệu mô phỏng');
         }
         return demoUser;
       }
@@ -257,7 +257,7 @@ const auth = {
           window.Toast.success(
             mode === 'live'
               ? 'Đăng nhập Demo thành công (Live DB)'
-              : 'Đã vào nhanh chế độ Demo tức thì!'
+              : 'Đã mở chế độ Demo'
           );
         }
         return user;
@@ -271,7 +271,7 @@ const auth = {
       window.api.system.wake().catch(() => {});
     }
     if (window.Toast) {
-      window.Toast.info('Đang chạy chế độ Demo tức thì (DB đang khởi động nền)');
+      window.Toast.info('Bạn đang xem chế độ Demo với dữ liệu mô phỏng');
     }
     return demoUser;
   },

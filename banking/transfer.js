@@ -1,19 +1,35 @@
 // neoviet360/banking/transfer.js
+// Send money in two steps: who and how much, then check the details and enter the password.
 const TransferPage = {
-  _esc: (val) =>
-    String(val ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;'),
+  // Danh bạ thụ hưởng gợi ý
+  CONTACTS: [
+    { id: 'c1', name: 'Mẹ', account: '0011002233445', bank: 'Vietcombank' },
+    { id: 'c2', name: 'Tech Co.', account: '1903123456789', bank: 'Techcombank' },
+    { id: 'c3', name: 'Chủ nhà trọ', account: '1012345678', bank: 'SHB' },
+    { id: 'c4', name: 'Em gái', account: '987654321', bank: 'MBBank' },
+    { id: 'c5', name: 'Đóng học phí', account: '0909090909', bank: 'BIDV' }
+  ],
+  MIN: 1000,
+
+  _sourceOptions: (accounts) =>
+    accounts.map((a) => `<option value="${UI.esc(a.id)}">${UI.esc(a.name)} - ${UI.money(a.balance, a.currency)}</option>`).join(''),
+
+  _vndAccounts: () => state.accounts.filter((a) => a.currency === 'VND'),
+
+  /** What to say above the form when the source accounts are missing or may be old. */
+  _accountsProblem: (accounts) => {
+    if (state.loadError.accounts && (state.isLiveSession() || !accounts.length)) {
+      return UI.problem(accounts.length ? 'Số dư này có thể chưa phải mới nhất.' : 'Chưa tải được tài khoản của bạn, nên chưa thể chuyển tiền.', { retryId: 'btn-transfer-retry' });
+    }
+    return accounts.length ? '' : UI.notice('Bạn chưa có tài khoản VND nào để chuyển tiền.', { tone: 'warn' });
+  },
 
   render: async (container) => {
     const page = state.currentPage;
+    container.innerHTML = UI.page(`${UI.pageHead({ title: 'Chuyển tiền', back: 'dashboard' })}${UI.loading(4, 'Đang tải tài khoản')}`, { narrow: true });
     await state.ensureAccounts();
     if (state.currentPage !== page) return; // đã chuyển trang (hoặc hết phiên) trong lúc chờ
-    const accounts = state.accounts.filter(a => a.currency === 'VND');
-    const accOptions = accounts.map(a => `<option value="${TransferPage._esc(a.id)}">${TransferPage._esc(a.name)} - ${formatUtils.currency(a.balance, a.currency)}</option>`).join('');
+    const accounts = TransferPage._vndAccounts();
     const currentUser = window.auth?.getUser?.() || null;
     const isOAuthWithoutPassword = Boolean(
       currentUser &&
@@ -21,178 +37,189 @@ const TransferPage = {
         (currentUser.provider && currentUser.provider !== 'LOCAL' && currentUser.hasPassword !== true))
     );
 
-    // Danh bạ thụ hưởng gợi ý
-    const savedContacts = [
-      { id: 'c1', name: 'Mẹ', account: '0011002233445', bank: 'Vietcombank', avatar: 'https://ui-avatars.com/api/?name=Me&background=FF5F56&color=fff' },
-      { id: 'c2', name: 'Tech Co.', account: '1903123456789', bank: 'Techcombank', avatar: 'https://ui-avatars.com/api/?name=TC&background=00BCD4&color=fff' },
-      { id: 'c3', name: 'Chủ nhà trọ', account: '1012345678', bank: 'SHB', avatar: 'https://ui-avatars.com/api/?name=CN&background=A855F7&color=fff' },
-      { id: 'c4', name: 'Em gái', account: '987654321', bank: 'MBBank', avatar: 'https://ui-avatars.com/api/?name=EG&background=00E676&color=fff' },
-      { id: 'c5', name: 'Đóng học phí', account: '0909090909', bank: 'BIDV', avatar: 'https://ui-avatars.com/api/?name=HP&background=FFB800&color=fff' }
-    ];
+    container.innerHTML = UI.page(`
+      ${UI.pageHead({ title: 'Chuyển tiền', back: 'dashboard' })}
 
-    const contactsHtml = savedContacts.map(c => `
-      <div onclick="document.getElementById('tf-target').value = '${c.account}'; document.getElementById('tf-target-name').textContent = 'Người nhận: ${c.name} - ${c.bank}'; document.getElementById('tf-target-name').classList.remove('hidden');" 
-           class="flex flex-col items-center gap-2 cursor-pointer min-w-[72px] group">
-        <img src="${c.avatar}" class="w-12 h-12 rounded-full border border-white/10 group-hover:border-status-highlight group-hover:scale-105 transition-all shadow-md">
-        <span class="text-[11px] text-ai-muted group-hover:text-white text-center whitespace-nowrap overflow-hidden text-ellipsis w-full px-1">${c.name}</span>
+      <div id="step-form">
+        <div id="tf-accounts-problem">${TransferPage._accountsProblem(accounts)}</div>
+        <section class="mt-3" aria-label="Người nhận đã lưu">
+          <h2 class="nv-h3 mb-1">Người nhận đã lưu</h2>
+          <ul class="nv-people">${TransferPage.CONTACTS.map((c) => `
+            <li><button type="button" class="nv-person" data-contact="${UI.esc(c.id)}" aria-pressed="false" title="${UI.esc(`${c.name}, ${c.bank} ${c.account}`)}">${UI.avatar(c.name)}<span>${UI.esc(c.name)}</span></button></li>`).join('')}
+          </ul>
+        </section>
+
+        <form id="transfer-form" class="nv-form mt-5" novalidate>
+          <div>
+            ${UI.field({ id: 'tf-target', label: 'Số tài khoản hoặc số thẻ người nhận', placeholder: 'Nhập số tài khoản hoặc tên người dùng', required: true, attrs: 'maxlength="64" autocomplete="off"' })}
+            <p id="tf-target-name" class="hidden mt-2 font-semibold nv-in-money" role="status"></p>
+          </div>
+          ${UI.field({ id: 'tf-amount', label: 'Số tiền', money: true, help: `Tối thiểu ${UI.money(TransferPage.MIN)}`, required: true })}
+          ${UI.field({ id: 'tf-source', label: 'Từ tài khoản', type: 'select' })}
+          ${UI.field({ id: 'tf-note', label: 'Nội dung chuyển khoản', value: `${currentUser?.fullName || 'Khach hang'} chuyen tien`, required: true, attrs: 'maxlength="500"' })}
+          ${UI.button('Tiếp tục', { kind: 'main', type: 'submit', block: true })}
+        </form>
       </div>
-    `).join('');
 
-    container.innerHTML = `
-      <div class="max-w-2xl mx-auto w-full pt-4 animate__animated animate__fadeIn pb-24 md:pb-8">
-        <div class="flex items-center gap-3 mb-8">
-          ${BackButton.render()}
-          <h2 class="text-xl font-bold text-white tracking-wide">Chuyển tiền</h2>
+      <section id="step-confirm" class="hidden" aria-labelledby="tf-confirm-title">
+        <h2 class="nv-h2 mb-3" id="tf-confirm-title" tabindex="-1">Kiểm tra rồi chuyển</h2>
+        <div class="nv-mint">
+          <div class="nv-fig-head">Số tiền chuyển</div>
+          <span id="conf-amount" class="nv-amount nv-amount-lg"></span>
         </div>
+        <div class="my-3">${UI.facts([
+          ['Người nhận', { html: '<b id="conf-target-name"></b>' }],
+          ['Tài khoản nhận', { html: '<b id="conf-target"></b>' }],
+          ['Từ tài khoản', { html: '<span id="conf-source"></span>' }],
+          ['Phí giao dịch', 'Miễn phí'],
+          ['Nội dung', { html: '<span id="conf-note"></span>' }]
+        ])}</div>
 
-        <div id="step-form" class="layer-primary rounded-3xl p-6 md:p-8 block">
-          
-          <div class="mb-8">
-            <div class="flex justify-between items-center mb-4">
-              <label class="block text-[12px] font-mono text-ai-muted uppercase tracking-widest">Danh bạ thụ hưởng</label>
-              <button class="text-status-highlight text-[12px] font-medium flex items-center gap-1 hover:underline">
-                <i data-lucide="users" class="w-3 h-3"></i> Quản lý
-              </button>
-            </div>
-            <div class="flex gap-4 overflow-x-auto pb-2 native-scrollbar">
-               <div class="flex flex-col items-center gap-2 cursor-pointer min-w-[72px] group">
-                  <div class="w-12 h-12 rounded-full border border-dashed border-white/30 flex items-center justify-center text-white/50 group-hover:border-status-highlight group-hover:text-status-highlight transition-colors">
-                    <i data-lucide="search" class="w-5 h-5"></i>
-                  </div>
-                  <span class="text-[11px] text-ai-muted group-hover:text-white">Tìm kiếm</span>
-               </div>
-               ${contactsHtml}
-            </div>
+        <div class="nv-form">
+          <div id="tf-password-confirm-group" class="nv-f ${isOAuthWithoutPassword ? 'hidden' : ''}">
+            <label for="tf-confirm-password">Mật khẩu đăng nhập</label>
+            <div class="nv-input-box">${UI.icon('lock')}<input type="password" id="tf-confirm-password" autocomplete="current-password" placeholder="Nhập mật khẩu để xác nhận" aria-describedby="confirm-password-error"></div>
+            <p id="confirm-password-error" class="nv-f-error hidden" role="alert"></p>
           </div>
-
-          <form id="transfer-form" class="space-y-6">
-            <div>
-              <label class="block text-[12px] font-mono text-ai-muted mb-2 uppercase tracking-widest">Từ tài khoản</label>
-              <select id="tf-source" class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3.5 text-white outline-none focus:border-status-highlight/50 transition-colors appearance-none">
-                ${accOptions}
-              </select>
-            </div>
-            <div>
-              <label class="block text-[12px] font-mono text-ai-muted mb-2 uppercase tracking-widest">Số tài khoản / Thẻ người nhận</label>
-              <input type="text" id="tf-target" placeholder="Nhập số tài khoản hoặc tên người dùng" required
-                     class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3.5 text-white placeholder-ai-muted/50 outline-none focus:border-status-highlight/50 transition-colors">
-              <div id="tf-target-name" class="hidden mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-status-success/10 border border-status-success/20 text-[12px] text-status-success font-medium ml-1"></div>
-            </div>
-            <div>
-              <label class="block text-[12px] font-mono text-ai-muted mb-2 uppercase tracking-widest">Số tiền (VND)</label>
-              <div class="relative">
-                <input type="number" id="tf-amount" placeholder="0" required min="1000"
-                       class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-4 text-2xl font-bold text-status-highlight placeholder-ai-muted/30 outline-none focus:border-status-highlight/50 transition-colors">
-                <div class="absolute right-4 top-1/2 -translate-y-1/2 text-ai-muted font-bold">VND</div>
-              </div>
-            </div>
-            <div>
-              <label class="block text-[12px] font-mono text-ai-muted mb-2 uppercase tracking-widest">Nội dung chuyển khoản</label>
-              <input type="text" id="tf-note" value="${TransferPage._esc(window.auth?.getUser()?.fullName || 'Khach hang')} chuyen tien" required
-                     class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-status-highlight/50 transition-colors">
-            </div>
-            <button type="submit" class="w-full bg-status-highlight/20 hover:bg-status-highlight/30 text-status-highlight border border-status-highlight/50 py-4 rounded-xl font-bold tracking-wide transition-all mt-4">
-              TIẾP TỤC
-            </button>
-          </form>
-        </div>
-
-        <div id="step-confirm" class="layer-primary rounded-3xl p-6 md:p-8 hidden">
-          <h3 class="text-white text-lg font-bold mb-6 text-center">Xác nhận giao dịch</h3>
-          <div class="space-y-4 mb-6 bg-ai-surface p-6 rounded-2xl border border-white/5">
-            <div class="flex justify-between border-b border-white/10 pb-3">
-              <span class="text-ai-muted text-sm">Tài khoản nhận</span>
-              <span id="conf-target" class="text-white font-semibold"></span>
-            </div>
-            <div class="flex justify-between border-b border-white/10 pb-3">
-              <span class="text-ai-muted text-sm">Người nhận</span>
-              <span id="conf-target-name" class="text-status-success font-semibold"></span>
-            </div>
-            <div class="flex justify-between border-b border-white/10 pb-3">
-              <span class="text-ai-muted text-sm">Số tiền</span>
-              <span id="conf-amount" class="text-status-highlight font-bold text-lg"></span>
-            </div>
-            <div class="flex justify-between border-b border-white/10 pb-3">
-              <span class="text-ai-muted text-sm">Phí giao dịch</span>
-              <span class="text-status-success font-semibold">Miễn phí</span>
-            </div>
-            <div class="flex justify-between pt-1">
-              <span class="text-ai-muted text-sm">Nội dung</span>
-              <span id="conf-note" class="text-white font-medium text-right max-w-[60%] truncate"></span>
-            </div>
-          </div>
-
-          <div id="tf-password-confirm-group" class="mb-6 ${isOAuthWithoutPassword ? 'hidden' : ''}">
-            <label class="block text-[12px] font-mono text-ai-muted mb-2 uppercase tracking-widest">Xác nhận mật khẩu đăng nhập</label>
-            <input type="password" id="tf-confirm-password" autocomplete="current-password" placeholder="Nhập mật khẩu tài khoản để xác thực"
-                   class="w-full bg-ai-surface border border-white/10 rounded-xl px-4 py-3.5 text-white outline-none focus:border-status-highlight/50 transition-colors">
-            <p id="confirm-password-error" class="text-status-alert text-xs font-medium mt-2 hidden"></p>
-          </div>
-          ${
-            isOAuthWithoutPassword
-              ? `<div class="mb-6 rounded-xl bg-white/5 border border-white/10 px-4 py-3 text-xs text-ai-muted">
-                   Tài khoản đăng nhập qua OAuth không dùng mật khẩu cục bộ. Nhấn <b class="text-white">Xác nhận & Chuyển tiền</b> để thực hiện giao dịch.
-                 </div>`
-              : ''
-          }
-
-          <div class="flex gap-4">
-            <button id="btn-back-confirm" class="w-1/3 bg-white/5 hover:bg-white/10 text-white py-3.5 rounded-xl font-semibold transition-colors">Quay lại</button>
-            <button id="btn-submit-confirm" class="w-2/3 bg-status-highlight text-black py-3.5 rounded-xl font-bold transition-all shadow-[0_0_15px_rgba(0,245,255,0.4)] flex justify-center items-center gap-2">
-              Xác nhận & Chuyển tiền
-            </button>
+          ${isOAuthWithoutPassword ? UI.notice('Bạn đăng nhập bằng Google hoặc Zalo nên không cần nhập mật khẩu. Bấm “Chuyển tiền” để thực hiện giao dịch.') : ''}
+          <div id="tf-error" class="hidden"></div>
+          <div class="nv-btns">
+            ${UI.button('Quay lại sửa', { id: 'btn-back-confirm' })}
+            ${UI.button('Chuyển tiền', { kind: 'main', id: 'btn-submit-confirm' })}
           </div>
         </div>
+      </section>
+    `, { narrow: true });
 
-      </div>
-    `;
-    lucide.createIcons();
     TransferPage.bindEvents(accounts, { requiresPasswordConfirm: !isOAuthWithoutPassword });
   },
 
+  /** The words for a failed transfer. sent: the request to move money left this browser, so without an answer the result is unknown. */
+  _failure: (error, sent) => {
+    const text = UI.errorText(error, 'Không thể thực hiện chuyển tiền. Vui lòng thử lại.');
+    if (sent && (error.isNetworkError || !error.status || error.status === 504)) {
+      return UI.notice(text, {
+        tone: 'warn',
+        title: 'Chưa rõ giao dịch đã xong hay chưa',
+        body: '<p class="mt-2">Bạn xem số dư và lịch sử trước. Nếu bấm “Chuyển tiền” lại mà không sửa gì, giao dịch này chỉ được thực hiện một lần.</p>'
+      });
+    }
+    return UI.notice(text, { tone: 'bad', title: 'Giao dịch chưa thực hiện được' });
+  },
+
+  /** Shown over the home page after the transfer. A demo server answers without moving money, and says so. */
+  _receipt: (transferData, result) => {
+    const demo = result.mode === 'demo' || !state.isLiveSession();
+    UI.dialog({
+      title: 'Đã chuyển tiền',
+      body: `<p class="nv-tx-amount">${UI.money(transferData.amount)}</p>
+        <p class="flex items-center gap-2 mt-1 mb-2">${UI.status('Thành công', 'ok', { icon: 'check' })}${demo ? UI.simulated() : ''}</p>
+        ${UI.facts([
+          ['Người nhận', transferData.merchantName],
+          ['Tài khoản nhận', transferData.targetStr],
+          ['Từ tài khoản', transferData.sourceAcc.name],
+          ['Nội dung', transferData.note],
+          result.id && ['Mã giao dịch', result.id]
+        ])}
+        ${demo ? `<div class="mt-3">${UI.notice('Đây là giao dịch mô phỏng. Số dư và lịch sử của bạn không thay đổi.')}</div>` : ''}`,
+      actions: UI.button('Xong', { kind: 'main', attrs: 'data-do="close"' })
+    });
+  },
+
   bindEvents: (accounts, { requiresPasswordConfirm = true } = {}) => {
-    const stepForm = document.getElementById('step-form');
-    const stepConfirm = document.getElementById('step-confirm');
+    const byId = (id) => document.getElementById(id);
+    const stepForm = byId('step-form');
+    const stepConfirm = byId('step-confirm');
+    const target = byId('tf-target');
+    const targetNameEl = byId('tf-target-name');
+    const amountInput = byId('tf-amount');
+    const source = byId('tf-source');
+    const people = [...document.querySelectorAll('.nv-person')];
 
     let transferData = {};
     let transferIdempotencyKey = null;
     let transferFingerprint = null;
 
-    document.getElementById('transfer-form').addEventListener('submit', (e) => {
+    const passwordError = (message = '') => {
+      const line = byId('confirm-password-error');
+      line.textContent = message;
+      line.classList.toggle('hidden', !message);
+      byId('tf-password-confirm-group').classList.toggle('nv-f-bad', Boolean(message));
+    };
+    const clearFailure = () => {
+      byId('tf-error').classList.add('hidden');
+      byId('tf-error').innerHTML = '';
+    };
+
+    const showBalance = () => {
+      const acc = accounts.find((a) => a.id === source.value);
+      byId('tf-source-help').hidden = !acc;
+      byId('tf-source-help').textContent = acc ? `Số dư: ${UI.money(acc.balance, acc.currency)}` : '';
+    };
+    const showAccounts = () => {
+      source.innerHTML = TransferPage._sourceOptions(accounts);
+      byId('tf-accounts-problem').innerHTML = TransferPage._accountsProblem(accounts);
+      showBalance();
+      byId('btn-transfer-retry')?.addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        e.currentTarget.textContent = 'Đang tải…';
+        const chosen = source.value;
+        await state.ensureAccounts();
+        if (!source.isConnected) return; // đã rời trang trong lúc chờ
+        accounts.splice(0, accounts.length, ...TransferPage._vndAccounts());
+        showAccounts(); // everything typed so far stays
+        if (accounts.some((a) => a.id === chosen)) source.value = chosen;
+        if (accounts.length) UI.fieldError('tf-source');
+        showBalance();
+      });
+    };
+    showAccounts();
+    source.addEventListener('change', () => {
+      showBalance();
+      UI.fieldError('tf-source');
+      UI.fieldError('tf-amount');
+    });
+
+    people.forEach((button) => button.addEventListener('click', () => {
+      const contact = TransferPage.CONTACTS.find((c) => c.id === button.dataset.contact);
+      target.value = contact.account;
+      targetNameEl.textContent = `Người nhận: ${contact.name} - ${contact.bank}`;
+      targetNameEl.classList.remove('hidden');
+      people.forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+      UI.fieldError('tf-target');
+    }));
+    // Another number is another person: do not keep the name of the saved one.
+    target.addEventListener('input', () => {
+      targetNameEl.classList.add('hidden');
+      people.forEach((b) => b.setAttribute('aria-pressed', 'false'));
+      UI.fieldError('tf-target');
+    });
+    amountInput.addEventListener('input', () => UI.fieldError('tf-amount'));
+    byId('tf-note').addEventListener('input', () => UI.fieldError('tf-note'));
+
+    byId('transfer-form').addEventListener('submit', (e) => {
       e.preventDefault();
-      
-      const sourceId = document.getElementById('tf-source').value;
-      const amount = parseFloat(document.getElementById('tf-amount').value);
-      
+
+      const sourceId = source.value;
+      const amount = MoneyInput.read(amountInput);
+      const targetStr = target.value.trim();
+      const note = byId('tf-note').value.trim();
       const sourceAcc = accounts.find(a => a.id === sourceId);
-      if (!sourceAcc) {
-        if (window.Toast) Toast.error('Chưa tải được tài khoản nguồn. Vui lòng tải lại trang và thử lại.');
-        return;
-      }
-      if (sourceAcc.balance < amount) {
-        Modal.open(`
-          <div class="p-6 text-center border-b border-white/5 relative">
-            <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">
-              <i data-lucide="x" class="w-5 h-5"></i>
-            </button>
-            <div class="w-16 h-16 rounded-full bg-status-error/20 border border-status-error/30 flex items-center justify-center mx-auto mb-4">
-              <i data-lucide="alert-circle" class="w-8 h-8 text-status-error"></i>
-            </div>
-            <h3 class="text-white text-lg font-bold mb-1">Số dư không đủ</h3>
-            <p class="text-[14px] text-ai-muted">Tài khoản nguồn không đủ số dư để thực hiện giao dịch này.</p>
-          </div>
-          <div class="p-6 bg-white/5">
-            <button onclick="Modal.close()" class="w-full bg-white/10 hover:bg-white/20 text-white py-3 rounded-xl font-bold transition-all">
-              ĐÃ HIỂU
-            </button>
-          </div>
-        `);
-        lucide.createIcons();
+
+      const errors = [
+        ['tf-target', targetStr ? '' : 'Nhập số tài khoản hoặc số thẻ người nhận.'],
+        ['tf-amount', amount < TransferPage.MIN ? `Nhập từ ${UI.money(TransferPage.MIN)} trở lên.`
+          : sourceAcc && sourceAcc.balance < amount ? `Số dư không đủ. Tài khoản này còn ${UI.money(sourceAcc.balance)}.` : ''],
+        ['tf-source', sourceAcc ? '' : 'Chưa tải được tài khoản nguồn. Bạn thử tải lại rồi chuyển tiền.'],
+        ['tf-note', note ? '' : 'Nhập nội dung chuyển khoản.']
+      ];
+      errors.forEach(([id, message]) => UI.fieldError(id, message));
+      const first = errors.find(([, message]) => message);
+      if (first) {
+        byId(first[0]).focus();
         return;
       }
 
-      const targetStr = document.getElementById('tf-target').value.trim();
-      const targetNameEl = document.getElementById('tf-target-name');
       const targetDisplayName = targetNameEl.classList.contains('hidden') ? 'Người nhận chưa xác định' : targetNameEl.textContent.replace('Người nhận: ', '');
 
       transferData = {
@@ -201,7 +228,7 @@ const TransferPage = {
         targetStr: targetStr,
         merchantName: targetDisplayName,
         amount: amount,
-        note: document.getElementById('tf-note').value.trim()
+        note: note
       };
       // Sửa lại rồi gửi đúng giao dịch cũ (ví dụ sau khi quá thời gian chờ) phải dùng lại khóa cũ,
       // nếu không máy chủ sẽ chuyển tiền hai lần. Chỉ giao dịch có nội dung khác mới có khóa mới.
@@ -214,45 +241,54 @@ const TransferPage = {
             : `tf-${Date.now()}`;
       }
 
-      document.getElementById('conf-target').textContent = transferData.targetStr;
-      document.getElementById('conf-target-name').textContent = transferData.merchantName;
-      document.getElementById('conf-amount').textContent = formatUtils.currency(transferData.amount, 'VND');
-      document.getElementById('conf-note').textContent = transferData.note;
-      const pwInput = document.getElementById('tf-confirm-password');
+      const confAmount = byId('conf-amount');
+      confAmount.textContent = UI.money(transferData.amount);
+      confAmount.style.setProperty('--len', confAmount.textContent.length);
+      byId('conf-target').textContent = transferData.targetStr;
+      byId('conf-target-name').textContent = transferData.merchantName;
+      byId('conf-source').textContent = sourceAcc.name;
+      byId('conf-note').textContent = transferData.note;
+      const pwInput = byId('tf-confirm-password');
       if (pwInput) pwInput.value = '';
-      document.getElementById('confirm-password-error')?.classList.add('hidden');
+      passwordError();
+      clearFailure();
 
       stepForm.classList.add('hidden');
       stepConfirm.classList.remove('hidden');
-      if (requiresPasswordConfirm && pwInput) pwInput.focus();
+      window.scrollTo(0, 0);
+      (requiresPasswordConfirm && pwInput ? pwInput : byId('tf-confirm-title')).focus({ preventScroll: true });
     });
 
-    document.getElementById('btn-back-confirm').addEventListener('click', () => {
+    byId('btn-back-confirm').addEventListener('click', () => {
       stepConfirm.classList.add('hidden');
       stepForm.classList.remove('hidden');
+      window.scrollTo(0, 0);
+      amountInput.focus({ preventScroll: true });
     });
 
-    document.getElementById('btn-submit-confirm').addEventListener('click', async () => {
-      const passwordInput = document.getElementById('tf-confirm-password');
-      const errorMsg = document.getElementById('confirm-password-error');
-      const btnConfirm = document.getElementById('btn-submit-confirm');
-      const btnBack = document.getElementById('btn-back-confirm');
+    byId('tf-confirm-password').addEventListener('input', () => passwordError());
+    byId('tf-confirm-password').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') byId('btn-submit-confirm').click(); // does nothing while the button is disabled
+    });
+
+    byId('btn-submit-confirm').addEventListener('click', async () => {
+      const passwordInput = byId('tf-confirm-password');
+      const btnConfirm = byId('btn-submit-confirm');
+      const btnBack = byId('btn-back-confirm');
       const password = passwordInput ? passwordInput.value : '';
 
       if (requiresPasswordConfirm && !password) {
-        if (errorMsg) {
-          errorMsg.textContent = 'Vui lòng nhập mật khẩu đăng nhập để xác nhận giao dịch.';
-          errorMsg.classList.remove('hidden');
-        }
+        passwordError('Vui lòng nhập mật khẩu đăng nhập để xác nhận giao dịch.');
         passwordInput?.focus();
         return;
       }
-      errorMsg?.classList.add('hidden');
+      passwordError();
+      clearFailure();
 
-      btnConfirm.disabled = true;
+      const ready = UI.busy(btnConfirm, 'Đang gửi…');
       btnBack.disabled = true;
-      btnConfirm.innerHTML = `<i class="animate-spin w-4 h-4" data-lucide="loader"></i> ĐANG XÁC THỰC & CHUYỂN TIỀN...`;
-      lucide.createIcons();
+      let sent = false;
+      let result = null;
 
       try {
         let stepUpToken = null;
@@ -265,7 +301,8 @@ const TransferPage = {
         if (transferIdempotencyKey) headers['Idempotency-Key'] = transferIdempotencyKey;
         if (stepUpToken) headers['X-Step-Up-Token'] = stepUpToken;
 
-        const result = await api.transfer.execute(
+        sent = true;
+        result = await api.transfer.execute(
           {
             fromAccountId: transferData.sourceId,
             toAccountNumber: transferData.targetStr,
@@ -285,46 +322,26 @@ const TransferPage = {
           throw new Error('Máy chủ không xác nhận giao dịch. Vui lòng thử lại.');
         }
 
-        btnConfirm.innerHTML = `<i data-lucide="check-circle" class="w-5 h-5"></i> GIAO DỊCH THÀNH CÔNG`;
-        btnConfirm.classList.replace('bg-status-highlight', 'bg-status-success');
-        lucide.createIcons();
-
         // Trang chủ và lịch sử phải có giao dịch vừa thực hiện
         if (state.isLiveSession()) await Promise.all([state.refreshAccounts(), state.refreshTransactions()]);
         await mockDelay(1200);
         router.navigate('dashboard');
       } catch (error) {
-        btnConfirm.disabled = false;
+        ready();
         btnBack.disabled = false;
-        btnConfirm.innerHTML = `Xác nhận & Chuyển tiền`;
-        lucide.createIcons();
 
-        if ((error.status === 401 || error.status === 403) && requiresPasswordConfirm && errorMsg) {
-          errorMsg.textContent = error.message || 'Mật khẩu xác nhận không chính xác.';
-          errorMsg.classList.remove('hidden');
+        if ((error.status === 401 || error.status === 403) && requiresPasswordConfirm) {
+          passwordError(UI.errorText(error, 'Mật khẩu xác nhận không chính xác.'));
           passwordInput?.focus();
           return;
         }
 
-        Modal.open(`
-          <div class="p-6 text-center border-b border-white/5 relative">
-            <button onclick="Modal.close()" class="absolute top-6 right-6 text-ai-muted hover:text-white transition-colors">
-              <i data-lucide="x" class="w-5 h-5"></i>
-            </button>
-            <div class="w-16 h-16 rounded-full bg-status-error/20 border border-status-error/30 flex items-center justify-center mx-auto mb-4">
-              <i data-lucide="alert-circle" class="w-8 h-8 text-status-error"></i>
-            </div>
-            <h3 class="text-white text-lg font-bold mb-1">Giao dịch thất bại</h3>
-            <p class="text-[14px] text-ai-muted">${TransferPage._esc(error.message || 'Không thể thực hiện chuyển tiền. Vui lòng thử lại.')}</p>
-          </div>
-          <div class="p-6 bg-white/5">
-            <button onclick="Modal.close()" class="w-full bg-white/10 hover:bg-white/20 text-white py-3 rounded-xl font-bold transition-all">
-              ĐÃ HIỂU
-            </button>
-          </div>
-        `);
-        lucide.createIcons();
+        byId('tf-error').innerHTML = TransferPage._failure(error, sent);
+        byId('tf-error').classList.remove('hidden');
+        byId('tf-error').scrollIntoView?.({ block: 'center' });
+        return;
       }
+      if (state.currentPage === 'dashboard') TransferPage._receipt(transferData, result); // outside the try: the money has moved, nothing here may read as a failure
     });
   }
 };

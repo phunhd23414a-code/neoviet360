@@ -1,4 +1,6 @@
-// NeoViet 360 — AI Financial Copilot, Guarded NL2SQL, Hybrid Regulation RAG & HITL Triage Panel
+// neoviet360/components/AiCopilotPanel.js
+// Staff assistant: questions with sources, questions over the data (guarded SQL), regulation search, and alert investigation
+// where every action waits for a person to approve it.
 const AiCopilotPanel = {
   _mode: 'copilot', // 'copilot' | 'nl2sql' | 'rag' | 'triage'
   _history: [],
@@ -11,12 +13,12 @@ const AiCopilotPanel = {
   PRESETS: {
     copilot: [
       'Quy định xác thực sinh trắc học giao dịch trực tuyến theo Thông tư 50/2024/TT-NHNN?',
-      'Top 5 danh mục chi tiêu cao nhất và tỷ trọng ngân sách hiện tại?',
+      'Top 5 danh mục chi tiêu cao nhất trong dữ liệu mô phỏng và tỷ trọng ngân sách?',
       'Quy định chuyển tiền một chiều ra nước ngoài cho mục đích du học theo 20/2022/TT-NHNN?'
     ],
     nl2sql: [
       'Top 5 danh mục chi tiêu cao nhất và tổng số giao dịch hoàn tất',
-      'So sánh tổng chi tiêu ngày cuối tuần so với ngày thường trên analytics.fact_transaction',
+      'So sánh tổng chi tiêu ngày cuối tuần so với ngày thường',
       'Tổng khối lượng giao dịch theo từng loại tiền tệ (VND, USD, EUR, SGD, JPY)'
     ],
     rag: [
@@ -26,13 +28,13 @@ const AiCopilotPanel = {
     ]
   },
 
-  _esc: (v) =>
-    String(v === undefined || v === null ? '' : v)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;'),
+  FAILED: 'Trợ lý AI chưa trả lời được. Bạn thử lại nhé.',
+
+  _esc: (v) => UI.esc(v),
+
+  ACTIONS: { FREEZE_CARD: 'Khóa thẻ', LOWER_BUDGET_LIMIT: 'Giảm hạn mức ngân sách', NOTIFY_USER: 'Gửi lời nhắc', MARK_SAFE: 'Đánh dấu an toàn' },
+  TOOLS: { get_my_spending: 'xem giao dịch của bạn', search_banking_kb: 'tra cứu quy định', run_analytics_sql: 'truy vấn số liệu', propose_action: 'tạo đề xuất' },
+  RISK: { LOW: ['Rủi ro thấp', 'ok'], MEDIUM: ['Rủi ro vừa', 'warn'], HIGH: ['Rủi ro cao', 'bad'], CRITICAL: ['Rủi ro rất cao', 'bad'] },
 
   _destroyCharts: () => {
     AiCopilotPanel._charts.forEach((c) => {
@@ -61,111 +63,55 @@ const AiCopilotPanel = {
 
   render: (container) => {
     const P = AiCopilotPanel;
-    const E = P._esc;
     P._destroyCharts();
 
     const modes = [
-      { id: 'copilot', label: 'SSE Copilot', sub: 'Vercel AI SDK · Streaming' },
-      { id: 'nl2sql', label: 'Guarded NL2SQL', sub: 'LangGraph · AST Sandbox' },
-      { id: 'rag', label: 'Regulation RAG', sub: 'pgvector · 743 Chunks' },
-      { id: 'triage', label: 'HITL Triage', sub: 'Isolation Forest · Approval' }
+      ['copilot', 'Hỏi đáp', { icon: 'spark' }],
+      ['nl2sql', 'Hỏi số liệu', { icon: 'database' }],
+      ['rag', 'Tra cứu quy định', { icon: 'landmark' }],
+      ['triage', 'Điều tra cảnh báo', { icon: 'shield-alert' }]
     ];
-
-    const modeBar = modes
-      .map((m) => {
-        const active = P._mode === m.id;
-        return `
-          <button type="button" onclick="AiCopilotPanel.setMode('${m.id}')"
-            class="px-3.5 py-2 rounded-xl border text-left transition-all ${
-              active
-                ? 'bg-status-highlight/15 border-status-highlight/40 text-status-highlight'
-                : 'bg-white/5 border-white/10 text-ai-muted hover:text-white'
-            }">
-            <div class="text-[12px] font-bold">${E(m.label)}</div>
-            <div class="text-[10px] font-mono opacity-80">${E(m.sub)}</div>
-          </button>`;
-      })
-      .join('');
-
-    const presets = (P.PRESETS[P._mode] || P.PRESETS.copilot)
-      .map(
-        (q, i) => `
-          <button type="button" onclick="AiCopilotPanel.submitPreset(${i})"
-            class="text-left px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-white/90 transition-colors">
-            <span class="font-mono text-status-highlight mr-1.5">${i + 1}.</span>${E(q)}
-          </button>`
-      )
-      .join('');
-
-    const ragModeSelect =
-      P._mode === 'rag'
-        ? `<select id="ai-rag-mode" class="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-[12px] text-white">
-            <option value="hybrid">Hybrid RRF (Vector + FTS)</option>
-            <option value="vector">Dense Vector (768d)</option>
-            <option value="fts">Lexical FTS</option>
-           </select>`
-        : '';
-
-    const placeholder =
-      P._mode === 'nl2sql'
-        ? 'Đặt câu hỏi dữ liệu trên 99,201 giao dịch (analytics.* Star Schema)...'
-        : P._mode === 'rag'
-          ? 'Tra cứu 8 văn bản pháp luật NHNN/Chính phủ & 4 quy trình SOP...'
-          : P._mode === 'triage'
-            ? 'Nhập ghi chú bổ sung cho phiên điều tra bất thường (hoặc bấm Chạy Triage)...'
-            : 'Hỏi về quy định NHNN, biểu phí FX, số liệu chi tiêu hoặc yêu cầu khóa thẻ (HITL)...';
+    const about = {
+      copilot: 'Trả lời kèm nguồn, dựa trên quy định ngân hàng và số liệu chi tiêu.',
+      nl2sql: 'Đặt câu hỏi bằng tiếng Việt về dữ liệu mô phỏng của 200 người dùng. Câu lệnh SQL được kiểm tra trước và chỉ được đọc dữ liệu.',
+      rag: 'Tìm trong 8 văn bản của Chính phủ, Ngân hàng Nhà nước và 4 quy trình nội bộ.',
+      triage: 'Tìm hiểu một giao dịch bất thường. Mọi đề xuất chỉ được thực hiện khi có người duyệt.'
+    };
+    const placeholder = {
+      copilot: 'Ví dụ: phí chuyển tiền ra nước ngoài',
+      nl2sql: 'Ví dụ: 5 danh mục chi nhiều nhất trong dữ liệu mô phỏng',
+      rag: 'Ví dụ: xác thực sinh trắc học khi chuyển tiền',
+      triage: 'Ghi chú thêm cho lần điều tra này (không bắt buộc)'
+    }[P._mode];
+    const presets = P.PRESETS[P._mode] || P.PRESETS.copilot;
 
     container.innerHTML = `
-      <div class="space-y-5">
-        <div class="layer-primary rounded-3xl p-6 border border-white/5 space-y-4">
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h3 class="font-bold text-white text-[17px] flex items-center gap-2">
-                <i data-lucide="sparkles" class="w-5 h-5 text-status-highlight" aria-hidden="true"></i>
-                NeoViet 360 AI Copilot · Guarded NL2SQL · Banking Regulation RAG
-              </h3>
-              <p class="text-[12px] text-ai-muted mt-1">
-                PII Redaction · Prompt-Injection Filter · PostgreSQL AST Sandbox · 8 văn bản Công báo Chính phủ/NHNN + 4 SOP · Human-in-the-Loop
-              </p>
-            </div>
-            <div class="flex flex-wrap gap-2">${modeBar}</div>
-          </div>
+      <div class="nv nv-copilot">
+        <div class="nv-section-head"><h2>Trợ lý AI cho nhân viên</h2></div>
+        ${UI.tabs({ label: 'Kiểu hỗ trợ', items: modes, active: P._mode, attr: 'data-copilot-mode' })}
+        <p class="nv-muted">${about[P._mode]} Thông tin cá nhân được che trước khi gửi cho AI.</p>
 
-          ${
-            P._mode === 'triage'
-              ? `<div class="p-4 rounded-2xl bg-status-alert/10 border border-status-alert/25 flex flex-wrap items-center justify-between gap-3">
-                  <div class="text-[12px] text-white">
-                    <span class="font-mono text-status-alert font-bold mr-2">HITL ANOMALY TRIAGE</span>
-                    ${
-                      P._pendingAlert
-                        ? `Đang chọn giao dịch <span class="font-mono font-bold">${E(P._pendingAlert.transaction_id || P._pendingAlert.category)}</span> (${E(P._pendingAlert.severity || 'HIGH')})`
-                        : 'Chưa chọn dòng cụ thể — hệ thống sẽ điều tra cảnh báo Isolation Forest rủi ro cao nhất.'
-                    }
-                  </div>
-                  <button type="button" onclick="AiCopilotPanel.runTriageNow()"
-                    class="px-4 py-2 rounded-xl bg-status-alert/20 hover:bg-status-alert/30 border border-status-alert/40 text-white text-[12px] font-bold">
-                    Chạy điều tra HITL ngay
-                  </button>
-                </div>`
-              : `<div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">${presets}</div>`
-          }
+        ${P._mode === 'triage'
+          ? UI.notice(P._pendingAlert
+            ? `Đang chọn giao dịch ${P._pendingAlert.transaction_id || P._pendingAlert.category}.`
+            : 'Chưa chọn giao dịch nào. Hệ thống sẽ lấy cảnh báo có rủi ro cao nhất.',
+          { tone: 'warn', body: `<div style="margin-top:10px">${UI.button('Điều tra ngay', { icon: 'search', attrs: 'onclick="AiCopilotPanel.runTriageNow()"' })}</div>` })
+          : UI.rows(presets.map((q, i) => UI.row({ title: q, tap: true, attrs: `onclick="AiCopilotPanel.submitPreset(${i})"`, end: UI.icon('arrow-right') })))}
 
-          <form onsubmit="AiCopilotPanel.onSubmit(event)" class="flex flex-wrap gap-2.5">
-            ${ragModeSelect}
-            <input id="ai-copilot-input" type="text" maxlength="1000" placeholder="${E(placeholder)}"
-              class="flex-1 min-w-[240px] bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-[13px] text-white placeholder:text-ai-muted focus:outline-none focus:border-status-highlight/50" />
-            <button id="ai-copilot-submit" type="submit"
-              class="px-5 py-2.5 rounded-xl bg-status-highlight/20 hover:bg-status-highlight/30 border border-status-highlight/40 text-status-highlight text-[13px] font-bold transition-all">
-              Gửi
-            </button>
-          </form>
-        </div>
-
-        <div id="ai-copilot-feed" class="space-y-4"></div>
+        <form onsubmit="AiCopilotPanel.onSubmit(event)" class="nv-copilot-form">
+          ${P._mode === 'rag' ? UI.field({ id: 'ai-rag-mode', label: 'Cách tìm', type: 'select', value: 'hybrid', options: [['hybrid', 'Theo nghĩa và từ khóa'], ['vector', 'Theo nghĩa'], ['fts', 'Theo từ khóa']] }) : ''}
+          ${UI.field({ id: 'ai-copilot-input', label: P._mode === 'triage' ? 'Ghi chú' : 'Câu hỏi', placeholder, attrs: 'maxlength="1000" autocomplete="off"' })}
+          ${UI.button('Gửi', { kind: 'main', type: 'submit', id: 'ai-copilot-submit' })}
+        </form>
+        <div id="ai-copilot-feed" aria-live="polite"></div>
       </div>`;
 
+    container.querySelectorAll('[data-copilot-mode]').forEach((b) => b.addEventListener('click', () => {
+      P.setMode(b.dataset.copilotMode);
+      document.querySelector(`[data-copilot-mode="${P._mode}"]`)?.focus();
+    }));
+
     P._renderFeed();
-    if (window.lucide) lucide.createIcons();
 
     if (P._mode === 'triage' && P._pendingAlert && !P._busy) {
       const target = P._pendingAlert;
@@ -210,7 +156,7 @@ const AiCopilotPanel = {
       question,
       askedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
       status: 'pending',
-      statusText: mode === 'copilot' ? 'Đang kiểm tra PII & kết nối SSE...' : 'Đang xử lý...',
+      statusText: mode === 'copilot' ? 'Đang che thông tin cá nhân và kết nối…' : 'Đang xử lý…',
       answer: '',
       tools: [],
       artifacts: [],
@@ -230,10 +176,10 @@ const AiCopilotPanel = {
           onStatus: (s) => {
             entry.statusText =
               s.stage === 'guardrails'
-                ? `Guardrails OK (PII masked: ${s.pii_redacted_count || 0})`
+                ? `Đã che ${s.pii_redacted_count || 0} thông tin cá nhân`
                 : s.stage === 'cache_hit'
-                  ? `Cache hit (${s.model || ''})`
-                  : `Streaming (${s.model || 'gemini'})...`;
+                  ? 'Dùng lại câu trả lời đã lưu'
+                  : 'Đang trả lời…';
             P._renderFeed();
           },
           onTool: (t) => {
@@ -253,7 +199,7 @@ const AiCopilotPanel = {
             P._renderFeed();
           },
           onError: (e) => {
-            entry.error = e.message || 'Lỗi streaming AI.';
+            entry.error = UI.errorText(e, P.FAILED);
             P._renderFeed();
           },
           onDone: (d) => {
@@ -273,7 +219,7 @@ const AiCopilotPanel = {
         if (res.ok && res.data) {
           entry.sqlResult = res.data;
         } else {
-          entry.error = res.error;
+          entry.error = UI.errorText(res.error, P.FAILED);
         }
       } else if (mode === 'rag') {
         const sel = document.getElementById('ai-rag-mode');
@@ -283,7 +229,7 @@ const AiCopilotPanel = {
         if (res.ok && res.data) {
           entry.ragResult = res.data;
         } else {
-          entry.error = res.error;
+          entry.error = UI.errorText(res.error, P.FAILED);
         }
       }
     } finally {
@@ -299,7 +245,7 @@ const AiCopilotPanel = {
     const id = ++P._seq;
     const label = alertObj
       ? `Điều tra bất thường: ${alertObj.category_label_vi || alertObj.category || alertObj.transaction_id}`
-      : question || 'Điều tra giao dịch bất thường Isolation Forest rủi ro cao nhất';
+      : question || 'Điều tra giao dịch bất thường có rủi ro cao nhất';
 
     const entry = {
       id,
@@ -307,7 +253,7 @@ const AiCopilotPanel = {
       question: label,
       askedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
       status: 'pending',
-      statusText: 'Đang chạy LangGraph HITL Triage (PII Redaction -> RAG SOP -> Structured Output)...',
+      statusText: 'Đang tìm hiểu giao dịch và quy trình liên quan…',
       proposals: [],
       triageResult: null,
       error: null
@@ -322,7 +268,7 @@ const AiCopilotPanel = {
         entry.triageResult = res.data;
         entry.proposals = Array.isArray(res.data.pending_actions) ? res.data.pending_actions : [];
       } else {
-        entry.error = res.error;
+        entry.error = UI.errorText(res.error, P.FAILED);
       }
     } finally {
       P._busy = false;
@@ -335,24 +281,26 @@ const AiCopilotPanel = {
     const entry = P._entries.find((e) => e.id === entryId);
     if (!entry) return;
     const prop = (entry.proposals || []).find((a) => a.action_id === actionId);
-    if (!prop) return;
+    if (!prop || prop.busy) return;
 
+    prop.busy = true; // a second click must not send the decision twice
     const res =
       decision === 'confirm'
         ? await aiClient.confirmAction(actionId)
         : await aiClient.rejectAction(actionId);
 
-    if (res.ok && res.data && res.data.proposal) {
-      Object.assign(prop, res.data.proposal);
-      if (typeof toast !== 'undefined' && toast.success) {
-        toast.success(
-          decision === 'confirm'
-            ? `Đã xác nhận & thực thi ${prop.action_type}`
-            : `Đã từ chối đề xuất ${prop.action_type}`
-        );
-      }
-    } else if (typeof toast !== 'undefined' && toast.error) {
-      toast.error(res.error || 'Cần đăng nhập (JWT) để xác nhận hành động HITL.');
+    prop.busy = false;
+
+    // A refused decision also says what the proposal is now: expired, failed or already handled.
+    if (res.data?.proposal) Object.assign(prop, res.data.proposal);
+    const name = P.ACTIONS[prop.action_type] || prop.action_type;
+    const done = res.ok && res.data?.proposal && prop.status === (decision === 'confirm' ? 'EXECUTED' : 'REJECTED');
+    if (done) {
+      prop.note = res.data.message || '';
+      window.Toast?.success(prop.note || (decision === 'confirm' ? `Đã duyệt: ${name}` : `Đã từ chối: ${name}`));
+    } else {
+      prop.note = UI.errorText(res.data?.message || res.error, 'Chưa xử lý được đề xuất này. Bạn thử lại nhé.');
+      window.Toast?.error(prop.note);
     }
     P._renderFeed();
   },
@@ -360,109 +308,69 @@ const AiCopilotPanel = {
   _renderCitations: (hits) => {
     const E = AiCopilotPanel._esc;
     if (!Array.isArray(hits) || !hits.length) return '';
-    return `
-      <div class="mt-3 p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
-        <div class="text-[10px] font-mono uppercase tracking-wider text-status-highlight">Trích dẫn nguồn (${hits.length})</div>
-        ${hits
-          .map(
-            (h) => `
-            <div class="text-[11px] leading-relaxed border-t border-white/5 pt-1.5 first:border-0 first:pt-0">
-              <span class="font-mono text-status-highlight font-bold">[${E(h.ref)}]</span>
-              ${
-                h.url
-                  ? `<a href="${E(h.url)}" target="_blank" rel="noopener noreferrer" class="text-white underline decoration-white/30 hover:text-status-highlight font-semibold">${E(h.citation || h.title)}</a>`
-                  : `<span class="text-white font-semibold">${E(h.citation || h.title)}</span>`
-              }
-              <span class="ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-mono bg-white/5 text-ai-muted">${E(h.kind || 'regulation')}</span>
-              ${h.vector_rank || h.fts_rank ? `<span class="ml-1 font-mono text-[10px] text-ai-muted">(vec #${h.vector_rank || '-'} · fts #${h.fts_rank || '-'})</span>` : ''}
-              <div class="text-ai-muted mt-0.5">${E((h.snippet || '').slice(0, 220))}...</div>
-            </div>`
-          )
-          .join('')}
-      </div>`;
+    return `<h3 class="nv-h3">Nguồn (${hits.length})</h3>
+      <ul class="nv-rows">${hits.map((h) => `<li class="nv-source">
+        <b>[${E(h.ref)}] ${h.url
+          ? `<a class="nv-link" href="${E(h.url)}" target="_blank" rel="noopener noreferrer">${E(h.citation || h.title)}</a>`
+          : E(h.citation || h.title)}</b>
+        <span class="nv-small nv-muted">${h.kind === 'sop' ? 'Quy trình nội bộ' : 'Văn bản pháp luật'}</span>
+        <p class="nv-muted">${E((h.snippet || '').slice(0, 220))}…</p></li>`).join('')}</ul>`;
+  },
+
+  /** Which card or budget the proposal is about, in words; the raw id only when the server sends nothing better. */
+  _target: (p) => {
+    if (p.params?.label) return p.params.label;
+    if (p.action_type !== 'LOWER_BUDGET_LIMIT') return p.target_id;
+    const limit = Number(p.params?.limitAmount);
+    return `${UI.category(normalizeBudget({ category: p.target_id }))[0]}${limit > 0 ? `, xuống ${UI.money(limit)}` : ''}`;
   },
 
   _renderProposals: (entryId, proposals) => {
     const E = AiCopilotPanel._esc;
     if (!Array.isArray(proposals) || !proposals.length) return '';
-    return `
-      <div class="mt-3 space-y-2">
-        ${proposals
-          .map((p) => {
-            const pending = p.status === 'PENDING';
-            const badgeCls =
-              p.status === 'EXECUTED'
-                ? 'bg-status-success/20 text-status-success border-status-success/40'
-                : p.status === 'REJECTED'
-                  ? 'bg-white/10 text-ai-muted border-white/20'
-                  : 'bg-status-alert/20 text-status-alert border-status-alert/40';
-            return `
-              <div class="p-3.5 rounded-xl bg-status-alert/5 border border-status-alert/25 flex flex-wrap items-center justify-between gap-3">
-                <div class="space-y-1">
-                  <div class="flex items-center gap-2">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${badgeCls}">${E(p.status)}</span>
-                    <span class="font-mono text-[12px] font-bold text-white">${E(p.action_type)}</span>
-                    <span class="font-mono text-[11px] text-ai-muted">target: ${E(p.target_id)}</span>
-                  </div>
-                  <div class="text-[12px] text-white/90">${E(p.reason)}</div>
-                </div>
-                ${
-                  pending
-                    ? `<div class="flex gap-2">
-                        <button type="button" onclick="AiCopilotPanel.handleHitlDecision(${entryId}, '${E(p.action_id)}', 'confirm')"
-                          class="px-3 py-1.5 rounded-lg bg-status-highlight/20 hover:bg-status-highlight/30 border border-status-highlight/40 text-status-highlight text-[11px] font-bold">
-                          Duyệt &amp; Thực thi
-                        </button>
-                        <button type="button" onclick="AiCopilotPanel.handleHitlDecision(${entryId}, '${E(p.action_id)}', 'reject')"
-                          class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-ai-muted text-[11px] font-semibold">
-                          Từ chối
-                        </button>
-                      </div>`
-                    : ''
-                }
-              </div>`;
-          })
-          .join('')}
+    const states = { PENDING: ['Chờ duyệt', 'warn'], EXECUTED: ['Đã thực hiện', 'ok'], REJECTED: ['Đã từ chối', ''], FAILED: ['Chưa thực hiện được', 'bad'], EXPIRED: ['Đã hết hạn', ''] };
+    return `<h3 class="nv-h3">Đề xuất</h3>${proposals.map((p) => {
+      const simulated = p.status === 'EXECUTED' && p.execution_result?.mode === 'demo';
+      const [label, tone] = simulated ? ['Đã mô phỏng', 'note'] : states[p.status] || [p.status, ''];
+      const decide = (decision) => `onclick="AiCopilotPanel.handleHitlDecision(${entryId}, '${E(p.action_id)}', '${decision}')"`;
+      return `<div class="nv-proposal">
+        <div>${UI.status(label, tone)} <b>${E(AiCopilotPanel.ACTIONS[p.action_type] || p.action_type)}</b> <span class="nv-muted">${E(AiCopilotPanel._target(p))}</span><p>${E(p.reason)}</p>${p.note ? `<p role="status"><b>${E(p.note)}</b></p>` : ''}</div>
+        ${p.status === 'PENDING' ? `<div class="nv-btns">${UI.button('Từ chối', { attrs: decide('reject') })}${UI.button('Duyệt và thực hiện', { kind: 'main', attrs: decide('confirm') })}</div>` : ''}
       </div>`;
+    }).join('')}`;
   },
+
+  _table: (heads, rows) => `<div class="nv-table-box"><table class="nv-table"><thead><tr>${heads.map((h) => `<th scope="col">${AiCopilotPanel._esc(h)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${AiCopilotPanel._esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
 
   _renderSqlBlock: (canvasId, sqlObj) => {
     const E = AiCopilotPanel._esc;
     if (!sqlObj) return '';
     const rows = Array.isArray(sqlObj.rows) ? sqlObj.rows : [];
     const cols = rows.length ? Object.keys(rows[0]).slice(0, 6) : [];
-    const tableHtml = rows.length
-      ? `<div class="overflow-x-auto mt-3 max-h-60 overflow-y-auto">
-          <table class="w-full text-[11px] text-ai-muted">
-            <thead><tr class="border-b border-white/10 text-left font-mono text-[10px] uppercase">
-              ${cols.map((c) => `<th class="py-1.5 pr-3">${E(c)}</th>`).join('')}
-            </tr></thead>
-            <tbody>
-              ${rows
-                .slice(0, 12)
-                .map(
-                  (r) =>
-                    `<tr class="border-b border-white/5">${cols
-                      .map((c) => `<td class="py-1.5 pr-3 font-mono text-white/90">${E(r[c])}</td>`)
-                      .join('')}</tr>`
-                )
-                .join('')}
-            </tbody>
-          </table>
-        </div>`
-      : '';
-
+    // no_data, unavailable, none: no query result stands behind this answer, so it must not look verified.
+    const ran = !['no_data', 'unavailable', 'none'].includes(sqlObj.execution_mode);
     return `
-      <div class="mt-3 p-3.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-          <span class="text-status-highlight font-bold">AST-VERIFIED SQL (${E(sqlObj.execution_mode || 'snapshot')})</span>
-          <span class="text-ai-muted">${rows.length} dòng ${sqlObj.repaired ? '· self-repaired' : ''}</span>
-        </div>
-        ${sqlObj.explanation ? `<div class="text-[12px] text-white">${E(sqlObj.explanation)}</div>` : ''}
-        <pre class="p-2.5 rounded-lg bg-black/40 border border-white/5 text-[11px] font-mono text-cyan-300 overflow-x-auto whitespace-pre-wrap">${E(sqlObj.sql || '')}</pre>
-        ${sqlObj.chart_spec && rows.length >= 2 && sqlObj.chart_spec.type !== 'table' ? `<div class="h-52 mt-2"><canvas id="${E(canvasId)}"></canvas></div>` : ''}
-        ${tableHtml}
-      </div>`;
+      ${sqlObj.explanation ? `<p>${E(sqlObj.explanation)}</p>` : ''}
+      ${AiCopilotPanel._note(sqlObj.dataset_note, sqlObj.explanation)}
+      ${ran ? '' : (sqlObj.explanation ? '' : UI.notice('Chưa lấy được số liệu cho câu hỏi này.', { tone: 'warn' }))}
+      ${sqlObj.chart_spec && rows.length >= 2 && sqlObj.chart_spec.type !== 'table' ? `<div class="nv-chart"><canvas id="${E(canvasId)}"></canvas></div>` : ''}
+      ${rows.length ? AiCopilotPanel._table(cols, rows.slice(0, 12).map((r) => cols.map((c) => r[c]))) : ''}
+      ${ran ? `<details class="nv-details"><summary>Câu lệnh SQL đã kiểm tra · ${rows.length} dòng${sqlObj.repaired ? ' · đã tự sửa một lần' : ''}${sqlObj.execution_mode ? ` · ${sqlObj.execution_mode === 'snapshot' ? 'dữ liệu chụp sẵn' : E(sqlObj.execution_mode)}` : ''}</summary>
+        <pre class="nv-code">${E(sqlObj.sql || '')}</pre></details>` : ''}`;
+  },
+
+  /** Where the figures come from, unless the text above already says it. */
+  _note: (note, text = '') => (note && !String(text).includes(note) ? `<p class="nv-small nv-muted">${AiCopilotPanel._esc(note)}</p>` : ''),
+
+  /** The signed-in user's own spending, per month, category and currency; currencies are never added together. */
+  _renderSpending: (own) => {
+    const rows = (Array.isArray(own.by_month_and_category) ? own.by_month_and_category : []).filter((r) => r.kind !== 'income');
+    const total = Object.entries(own.total_spending || {}).map(([currency, amount]) => UI.money(amount, currency)).join(', ');
+    const day = (iso) => String(iso || '').split('-').reverse().join('/');
+    return `<h3 class="nv-h3">Chi tiêu của bạn, ${AiCopilotPanel._esc(day(own.start_date))} đến ${AiCopilotPanel._esc(day(own.end_date))}</h3>
+      <p>${total ? `Tổng ${AiCopilotPanel._esc(total)}` : 'Không có khoản chi nào trong thời gian này.'}${own.mode === 'demo' ? ' (dữ liệu mẫu)' : ''}</p>
+      ${rows.length ? AiCopilotPanel._table(['Tháng', 'Danh mục', 'Số tiền', 'Giao dịch'], rows.slice(0, 12).map((r) => [String(r.month).split('-').reverse().join('/'), r.label_vi || r.category, UI.money(r.amount, r.currency), r.transactions])) : ''}`;
   },
 
   _drawDynamicChart: (canvasId, sqlObj) => {
@@ -483,34 +391,14 @@ const AiCopilotPanel = {
     if (!xKey || !yKey) return;
 
     const chartType = sqlObj.chart_spec.type === 'pie' ? 'doughnut' : sqlObj.chart_spec.type === 'line' ? 'line' : 'bar';
-    const colors = ['#00E676', '#00F5FF', '#A855F7', '#FFB800', '#FF5F56', '#38BDF8'];
+    const values = rows.map((r) => Number(r[yKey] || 0));
+    const make = { doughnut: () => ChartTheme.doughnut(values), line: () => ChartTheme.line(yKey, values), bar: () => ChartTheme.bar(yKey, values) };
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', `Biểu đồ ${yKey} theo ${xKey}`);
     const c = new Chart(el.getContext('2d'), {
       type: chartType,
-      data: {
-        labels: rows.map((r) => String(r[xKey] ?? '').slice(0, 24)),
-        datasets: [
-          {
-            label: yKey,
-            data: rows.map((r) => Number(r[yKey] || 0)),
-            backgroundColor: chartType === 'doughnut' ? rows.map((_, i) => colors[i % colors.length]) : 'rgba(0, 230, 118, 0.65)',
-            borderColor: '#00F5FF',
-            borderWidth: chartType === 'line' ? 2 : 1,
-            borderRadius: chartType === 'bar' ? 4 : 0
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { labels: { color: '#cbd5e1', font: { size: 11 } } } },
-        scales:
-          chartType === 'doughnut'
-            ? undefined
-            : {
-                x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { display: false } },
-                y: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.06)' } }
-              }
-      }
+      data: { labels: rows.map((r) => String(r[xKey] ?? '').slice(0, 24)), datasets: [make[chartType]()] },
+      options: ChartTheme.options({ money: false, legend: chartType === 'doughnut', axes: chartType !== 'doughnut' })
     });
     AiCopilotPanel._charts.push(c);
   },
@@ -523,10 +411,7 @@ const AiCopilotPanel = {
     P._destroyCharts();
 
     if (!P._entries.length) {
-      feed.innerHTML = `
-        <div class="layer-primary rounded-3xl p-8 border border-white/5 text-center text-[13px] text-ai-muted">
-          Chọn một câu hỏi gợi ý ở trên hoặc nhập câu hỏi bất kỳ về quy định ngân hàng (50/2024/TT-NHNN, 18/2024/TT-NHNN, 52/2024/NĐ-CP, 20/2022/TT-NHNN, 32/2024/QH15...) hay truy vấn SQL dữ liệu giao dịch.
-        </div>`;
+      feed.innerHTML = '';
       return;
     }
 
@@ -549,66 +434,39 @@ const AiCopilotPanel = {
         }
 
         let triageHtml = '';
-        if (e.triageResult && e.triageResult.report) {
-          const r = e.triageResult.report;
-          const evRows = (r.evidence || [])
-            .map(
-              (ev) =>
-                `<tr class="border-b border-white/5"><td class="py-1.5 pr-3 font-mono text-white">${E(ev.metric)}</td><td class="py-1.5 pr-3 font-mono text-status-alert">${E(ev.observed)}</td><td class="py-1.5 pr-3 font-mono">${E(ev.baseline)}</td><td class="py-1.5">${E(ev.note)}</td></tr>`
-            )
-            .join('');
-          triageHtml = `
-            <div class="space-y-3">
-              <div class="flex items-center gap-2">
-                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-status-alert/20 text-status-alert border border-status-alert/40">RISK: ${E(r.risk_level)}</span>
-                <span class="text-[11px] font-mono text-ai-muted">PII redacted: ${e.triageResult.pii_redacted_count || 0} · ${e.triageResult.latency_ms}ms</span>
-              </div>
-              <div class="text-[13px] text-white leading-relaxed">${E(r.summary)}</div>
-              ${evRows ? `<table class="w-full text-[11px] text-ai-muted"><thead><tr class="border-b border-white/10 text-left font-mono text-[10px]"><th>Metric</th><th>Observed</th><th>Baseline</th><th>Note</th></tr></thead><tbody>${evRows}</tbody></table>` : ''}
-              ${P._renderCitations(e.triageResult.citations || [])}
-            </div>`;
+        const r = e.triageResult?.report;
+        if (r) {
+          const [risk, tone] = P.RISK[String(r.risk_level).toUpperCase()] || [`Rủi ro: ${r.risk_level}`, 'warn'];
+          triageHtml = `<p>${UI.status(risk, tone)}</p><p>${E(r.summary)}</p>
+            ${r.evidence?.length ? P._table(['Chỉ số', 'Quan sát', 'Mức thường', 'Ghi chú'], r.evidence.map((ev) => [ev.metric, ev.observed, ev.baseline, ev.note])) : ''}
+            ${P._note(e.triageResult.dataset_note, r.summary)}
+            ${P._renderCitations(e.triageResult.citations || [])}`;
+        }
+        const skipped = e.triageResult?.skipped_actions || [];
+        if (skipped.length) {
+          triageHtml += `<h3 class="nv-h3">Đề xuất không thực hiện được</h3>${UI.rows(skipped.map((a) => UI.row({ title: P.ACTIONS[a.action_type] || a.action_type, note: a.message })))}`;
         }
 
-        const ragHtml = e.ragResult
-          ? `<div class="text-[11px] font-mono text-ai-muted mb-1">Backend: ${E(e.ragResult.backend)} · mode: ${E(e.ragResult.mode_used)} · corpus: ${e.ragResult.corpus_size} chunks · ${e.ragResult.latency_ms}ms</div>${P._renderCitations(e.ragResult.hits || [])}`
-          : '';
+        const ragHits = e.ragResult ? e.ragResult.hits || [] : null;
+        const ragHtml = ragHits ? (ragHits.length ? P._renderCitations(ragHits) : UI.empty('Không tìm thấy đoạn nào phù hợp', { icon: 'search', text: 'Thử từ khóa khác hoặc đổi cách tìm.' })) : '';
 
-        const toolBadges = (e.tools || [])
-          .filter((t) => t.status !== 'running')
-          .map(
-            (t) =>
-              `<span class="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[10px] font-mono text-cyan-300">${E(t.tool)} (${E(t.status)})</span>`
-          )
-          .join('');
+        const usedTools = (e.tools || []).filter((t) => t.status !== 'running').map((t) => P.TOOLS[t.tool] || t.tool);
 
         return `
-          <article class="layer-primary rounded-3xl p-5 border border-white/10 space-y-3">
-            <header class="flex flex-wrap items-center gap-2 text-[12px] border-b border-white/5 pb-2.5">
-              <span class="font-mono text-[10px] text-ai-muted">${E(e.askedAt)}</span>
-              <span class="px-2 py-0.5 rounded-md bg-status-highlight/15 text-status-highlight font-mono text-[10px] uppercase">${E(e.mode)}</span>
-              <span class="font-semibold text-white">${E(e.question)}</span>
-            </header>
-
-            ${e.status === 'pending' && !e.answer ? `<div class="text-[12px] font-mono text-status-highlight animate-pulse">${E(e.statusText)}</div>` : ''}
-            ${e.error ? `<div class="p-3 rounded-xl bg-status-alert/15 border border-status-alert/30 text-[12px] text-status-alert">${E(e.error)}</div>` : ''}
-            ${toolBadges ? `<div class="flex flex-wrap gap-1.5">${toolBadges}</div>` : ''}
-            ${e.answer ? `<div class="text-[13px] text-white/95 leading-relaxed whitespace-pre-line">${E(e.answer)}</div>` : ''}
+          <article class="nv-section">
+            <div class="nv-section-head"><h3 class="nv-h3">${E(e.question)}</h3><span class="nv-small nv-muted">${E(e.askedAt)}</span></div>
+            ${e.status === 'pending' && !e.answer ? `<p class="nv-muted" role="status">${E(e.statusText)}</p>` : ''}
+            ${e.error ? UI.notice(e.error, { tone: 'bad' }) : ''}
+            ${e.answer ? `<p style="white-space:pre-line;max-width:75ch">${E(e.answer)}</p>` : ''}
+            ${(e.artifacts || []).filter((a) => a.type === 'user_spending').map(P._renderSpending).join('')}
             ${sqlHtmls.join('')}
             ${directSqlHtml}
             ${allCites.length ? P._renderCitations(allCites) : ''}
             ${ragHtml}
             ${triageHtml}
             ${P._renderProposals(e.id, e.proposals)}
-            ${
-              e.meta
-                ? `<footer class="pt-2 border-t border-white/5 flex flex-wrap gap-3 text-[10px] font-mono text-ai-muted">
-                    <span>Model: ${E(e.meta.model || '—')}</span>
-                    <span>Latency: ${E(e.meta.latency_ms || 0)}ms</span>
-                    ${e.meta.total_tokens ? `<span>Tokens: ${E(e.meta.total_tokens)}</span>` : ''}
-                    ${e.meta.cache_hit ? '<span class="text-status-highlight">Cache HIT</span>' : ''}
-                  </footer>`
-                : ''
-            }
+            ${usedTools.length ? `<p class="nv-small nv-muted">Công cụ đã dùng: ${E(usedTools.join(', '))}</p>` : ''}
+            ${e.meta ? `<p class="nv-small nv-muted">Mô hình ${E(e.meta.model || 'không rõ')} · ${E((Number(e.meta.latency_ms || 0) / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 1 }))} giây${e.meta.cache_hit ? ' · câu trả lời đã lưu' : ''}</p>` : ''}
           </article>`;
       })
       .join('');

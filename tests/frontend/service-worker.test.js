@@ -45,3 +45,23 @@ test('activation drops old caches; offline serves the current copy', async () =>
   assert.equal(await worker.get('http://x/utils/state.js'), 'cached');
   await assert.rejects(worker.get('http://x/not-cached.js'));
 });
+
+test('the API is left to the network; other files on any host have an offline copy', async () => {
+  const worker = loadWorker({ online: false });
+  await worker.run('install');
+  assert.equal(await worker.get('http://x/styles/components.css'), 'cached');
+  await assert.rejects(Promise.race([worker.get('http://x/api/accounts'), new Promise((_, no) => setTimeout(() => no(new Error('not handled')), 20))]));
+});
+
+test('sw.js lists what index.html loads, and a deploy with changed files gets its own cache', () => {
+  const { listAssets, buildWorker } = require('../../scripts/sw-assets');
+  const source = fs.readFileSync(path.resolve(__dirname, '../../sw.js'), 'utf8');
+  const listed = [...source.match(/const ASSETS = \[([\s\S]*?)\]/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(listed, listAssets(), 'run: node scripts/sw-assets.js');
+  assert.match(buildWorker(), /const CACHE_NAME = 'neoviet360-[0-9a-f]{12}';/);
+});
+
+test('no page script comes from another site', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../../index.html'), 'utf8');
+  assert.deepEqual([...html.matchAll(/<script[^>]*src="(?:https?:)?\/\/[^"]*"/g)], []);
+});
