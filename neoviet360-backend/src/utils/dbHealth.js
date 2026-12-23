@@ -4,7 +4,9 @@ const demoData = require("./demoData");
 
 const { DEMO_USER, ADMIN_DEMO_USER } = demoData;
 
-const CACHE_TTL_MS = 30 * 1000;
+const CACHE_TTL_MS = 60 * 1000;
+// A failed check is believed for less time, so one slow answer does not hold everybody in demo mode.
+const FAILURE_TTL_MS = 10 * 1000;
 const RESTORE_COOLDOWN_MS = 5 * 60 * 1000;
 const DEFAULT_DB_HEALTH_TIMEOUT_MS = 8000;
 
@@ -25,11 +27,21 @@ const resetDbHealthCache = () => {
   lastRestoreAttemptMs = 0;
 };
 
+/** The last known state while it is still valid, else null. */
+const cachedDbStatus = () => {
+  const ttl = cachedStatus?.available ? CACHE_TTL_MS : FAILURE_TTL_MS;
+  return cachedStatus && Date.now() - cachedAtMs < ttl ? cachedStatus : null;
+};
+
+/** A query that answered (or could not reach the database) is as good as a separate check. */
+const noteDbStatus = (available, reason = available ? "connected" : "Database unavailable") => {
+  cachedStatus = { available, ok: available, latencyMs: null, checkedAt: new Date().toISOString(), reason };
+  cachedAtMs = Date.now();
+};
+
 const checkDbAvailability = async ({ force = false, timeoutMs = DEFAULT_DB_HEALTH_TIMEOUT_MS } = {}) => {
-  const now = Date.now();
-  if (!force && cachedStatus && now - cachedAtMs < CACHE_TTL_MS) {
-    return { ...cachedStatus, cached: true };
-  }
+  const cached = !force && cachedDbStatus();
+  if (cached) return { ...cached, cached: true };
 
   const startedAt = Date.now();
   let timer = null;
@@ -181,6 +193,8 @@ module.exports = {
   DEMO_USERS,
   DEMO_PASSWORDS,
   checkDbAvailability,
+  cachedDbStatus,
+  noteDbStatus,
   triggerSupabaseRestore,
   shouldUseDemoFallback,
   resetDbHealthCache,
