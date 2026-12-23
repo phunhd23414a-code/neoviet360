@@ -1,23 +1,23 @@
 # NeoViet 360 — AI Evaluation Report (`neoviet360-ai/`)
 
-Measured on **2026-12-06** using `gemini-flash-lite-latest` and `gemini-embedding-001` (768d, L2-normalized, float16 binary index). All benchmarks are reproducible via `evals/run_rag_eval.js`, `evals/run_nl2sql_eval.js`, and CI regression test `tests/ai/rag-eval-regression.test.js`.
+Retrieval measured on **2026-12-23**, NL2SQL on **2026-12-06**, using `gemini-flash-lite-latest` and `gemini-embedding-001` (768d, L2-normalized, float16 binary index). All benchmarks are reproducible via `evals/run_rag_eval.js`, `evals/run_nl2sql_eval.js`, and CI regression test `tests/ai/rag-eval-regression.test.js`.
 
 ---
 
-## 1. Banking Regulation & SOP RAG Corpus (`743` chunks)
+## 1. Banking Regulation & SOP RAG Corpus (`746` chunks)
 
 | Kind | Document | Doc Number | Issuer | Chunks |
 |---|---|---|---|---:|
-| Official Regulation | Luật Các tổ chức tín dụng | `32/2024/QH15` | Quốc hội | 196 |
-| Official Regulation | Thanh toán không dùng tiền mặt | `52/2024/NĐ-CP` | Chính phủ | 119 |
+| Official Regulation | Luật Các tổ chức tín dụng | `32/2024/QH15` | Quốc hội | 194 |
+| Official Regulation | Thanh toán không dùng tiền mặt | `52/2024/NĐ-CP` | Chính phủ | 123 |
 | Official Regulation | Hoạt động cung ứng dịch vụ trung gian thanh toán | `40/2024/TT-NHNN` | NHNN | 117 |
 | Official Regulation | Cung ứng dịch vụ thanh toán không dùng tiền mặt | `15/2024/TT-NHNN` | NHNN | 70 |
-| Official Regulation | Hoạt động thẻ ngân hàng | `18/2024/TT-NHNN` | NHNN | 69 |
+| Official Regulation | Hoạt động thẻ ngân hàng | `18/2024/TT-NHNN` | NHNN | 67 |
 | Official Regulation | Mở và sử dụng tài khoản thanh toán (eKYC) | `17/2024/TT-NHNN` | NHNN | 65 |
-| Official Regulation | An toàn, bảo mật dịch vụ trực tuyến ngành Ngân hàng | `50/2024/TT-NHNN` | NHNN | 55 |
-| Official Regulation | Chuyển tiền một chiều ra nước ngoài & giao dịch vãng lai | `20/2022/TT-NHNN` | NHNN | 28 |
-| Internal SOP | FX Fees, Card Freeze, Budget Limits, Anomaly Triage (4 docs) | `SOP-01..04` | NeoViet 360 (illustrative) | 24 |
-| **Total** | **12 documents** | — | — | **743** |
+| Official Regulation | An toàn, bảo mật dịch vụ trực tuyến ngành Ngân hàng | `50/2024/TT-NHNN` | NHNN | 62 |
+| Official Regulation | Chuyển tiền một chiều ra nước ngoài & giao dịch vãng lai | `20/2022/TT-NHNN` | NHNN | 29 |
+| Internal SOP | FX Fees, Card Freeze, Budget Limits, Anomaly Triage (4 docs) | `SOP-01..04` | NeoViet 360 (illustrative) | 19 |
+| **Total** | **12 documents** | — | — | **746** |
 
 Source URLs (Công báo Chính phủ `congbaocdn.chinhphu.vn` & `datafiles.chinhphu.vn`), issue dates, access dates, and amendment status notes are recorded in [`data/ai/sources.json`](../data/ai/sources.json).
 
@@ -25,15 +25,15 @@ Source URLs (Công báo Chính phủ `congbaocdn.chinhphu.vn` & `datafiles.chinh
 
 ## 2. Retrieval Evaluation (`24` labelled VI/EN questions)
 
-Evaluated via `node evals/run_rag_eval.js` over all 743 chunks (18 Vietnamese + 6 English cross-lingual queries):
+Evaluated via `node evals/run_rag_eval.js` over all 746 chunks (18 Vietnamese + 6 English cross-lingual queries):
 
 | Retriever | Hit@1 | Hit@3 | Hit@5 | MRR@10 | Misses (@10) |
 |---|---:|---:|---:|---:|---:|
-| Lexical FTS (diacritic-folded uni+bigrams) | 70.8% | 75.0% | 75.0% | 0.733 | 4 |
-| Hybrid RRF (1.5× Vector + 1.0× FTS) | 83.3% | 91.7% | 95.8% | 0.885 | 1 |
+| Lexical FTS (diacritic-folded uni+bigrams) | 79.2% | 79.2% | 83.3% | 0.802 | 4 |
+| Hybrid RRF (1.5× Vector + 1.0× FTS) | 87.5% | 95.8% | 95.8% | 0.922 | 0 |
 | **Dense Vector (`gemini-embedding-001`, 768d)** | **95.8%** | **100.0%** | **100.0%** | **0.979** | **0** |
 
-**Measured observation:** On cross-lingual English queries targeting Vietnamese-only legal texts (e.g., *"Cross-border one-way foreign currency remittance rules"* against `20/2022/TT-NHNN`), lexical FTS cannot match across languages and pulls Hybrid RRF slightly below pure dense vector search (`0.885` vs `0.979` MRR@10). Both `pgvector` HNSW cosine and local float16 vector fallback therefore prioritize semantic vector retrieval with automatic FTS fallback when embeddings are unavailable, while exposing `hybrid` / `vector` / `fts` modes on `GET /api/ai/kb/search`.
+**Measured observation:** On cross-lingual English queries targeting Vietnamese-only legal texts (e.g., *"Cross-border one-way foreign currency remittance rules"* against `20/2022/TT-NHNN`), lexical FTS cannot match across languages and pulls Hybrid RRF slightly below pure dense vector search (`0.922` vs `0.979` MRR@10). Both `pgvector` HNSW cosine and local float16 vector fallback therefore prioritize semantic vector retrieval with automatic FTS fallback when embeddings are unavailable, while exposing `hybrid` / `vector` / `fts` modes on `GET /api/ai/kb/search`.
 
 ---
 
