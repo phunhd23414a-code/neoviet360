@@ -22,7 +22,7 @@ So với `docs/ui-before/NUMBERS.md`. Đo ngày 23/12/2026 trên trang đã hi�
 | Phân tích | Tài sản ròng 147.733.651 ₫ | 147.730.000 ₫, ngoại tệ ghi riêng | Số cũ cộng thẳng USD và EUR như tiền đồng |
 | Phân tích | Mở ra là báo cáo toàn hệ thống | Mở ra là chi tiêu của khách: 5.720.000 ₫ tháng 6/2026 | Báo cáo toàn hệ thống nằm ở Góc nhìn nhân viên |
 | AI Coach | Tháng này 0 ₫ | Tháng mới nhất có dữ liệu, 6/2026 | Dữ liệu mẫu cũ hơn 30 ngày |
-| Ngân sách | 14.500.000 / 20.000.000 ₫ (73%), số tiêu viết cứng | 870.000 / 10.000.000 ₫ (9%); cả tháng 5.720.000 ₫ | Hạn mức lấy từ `data/budgets.json` (Demo) hoặc `/api/budgets` (live), tổng bằng tổng các mục, số tiêu lấy từ giao dịch |
+| Ngân sách | 14.500.000 / 20.000.000 ₫ (73%), số tiêu viết cứng | 4.520.000 / 18.000.000 ₫ (25%), hạn mức 8 / 5 / 3 / 2 triệu; cả tháng 5.720.000 ₫ | Hạn mức lấy từ `data/budgets.json` (Demo) hoặc `/api/budgets` (live), tổng bằng tổng các mục, số tiêu lấy từ giao dịch |
 | Tiết kiệm | Chỉ mục tiêu lưu trên trình duyệt | Thêm mục tiêu của tài khoản từ `/api/savings`: 55 / 500 triệu, 20 / 80 triệu, 25 / 120 triệu | Trang cũ không đọc máy chủ |
 | Đầu tư | +12.4% | +152.150.000 ₫ (+50,7%) từ T1 đến T6 | Tính từ chính chuỗi giá trị trên biểu đồ |
 | Điểm thưởng | NaN điểm, còn NaN | 12.450 điểm, còn 2.550 để lên Bạch kim | Lỗi đọc dữ liệu |
@@ -31,6 +31,8 @@ So với `docs/ui-before/NUMBERS.md`. Đo ngày 23/12/2026 trên trang đã hi�
 | Chia tiền nhóm | Mỗi phần làm tròn riêng, tổng có thể lệch | Người trả chịu phần lẻ, tổng luôn bằng hóa đơn | Ví dụ 100.000 ₫ chia 3: 33.334 + 33.333 + 33.333 |
 | Báo cáo thuế (CSV) | 15,99 và 50 USD nằm trong cột tiền đồng; tiền gửi tiết kiệm tính là chi tiêu | Có cột loại tiền và số tiền gốc; các khoản này không vào cột VND | Cùng quy tắc với các trang khác |
 
-## Sẽ còn đổi
+## Dữ liệu dùng để đo
 
-Hạn mức mẫu trong `data/budgets.json` lúc đo là 5 / 3 / 2 triệu. Khi file được chỉnh thành 8 / 5 / 3 / 2 triệu, trang Ngân sách tự hiện tổng 18.000.000 ₫. Ảnh trong thư mục này chụp trước lần chỉnh đó.
+Các file `data/budgets.json`, `user.json`, `savings-goals.json`, `recurring-payments.json` lấy từ nhánh `fix/audit-api` (chưa gộp vào nhánh giao diện lúc đo). Với file cũ trong nhánh giao diện, trang Ngân sách hiện 870.000 / 10.000.000 ₫.
+
+Lịch sử điểm mẫu lấy từ `data/rewards.json`: 650 + 1.250 + 10.550 = 12.450 điểm, khớp tổng. Bản cũ là 5 dòng viết cứng, cộng lại không khớp.
