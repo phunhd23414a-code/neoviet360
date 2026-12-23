@@ -1,13 +1,19 @@
 const fs = require("fs");
 const path = require("path");
 const prisma = require("../config/prisma");
-const { checkDbAvailability, DEMO_USER } = require("../utils/dbHealth");
+const crypto = require("crypto");
+const { checkDbAvailability, isSharedAccount, DEMO_USER } = require("../utils/dbHealth");
+const { getUserSpending } = require("../utils/userSpending");
+const { createActionValidator, executeAction, createPgActionStore } = require("../utils/aiActions");
+const { redactUntrusted } = require("../observability/redact");
+const { logger } = require("../observability/logger");
 const { seedPgVectorCorpus } = require("../utils/pgvectorSeed");
 
 // Per-feature lazy loaders with STATIC string literals so Vercel's @vercel/nft
 // file tracer bundles every compiled AI module and its npm dependencies cleanly,
 // while keeping cold starts and /api/health instantaneous.
 let cachedConfig = null;
+let cachedLang = null;
 let cachedKb = null;
 let cachedHitl = null;
 let cachedNl2Sql = null;
@@ -37,6 +43,53 @@ function loadConfigModule() {
     },
     () => require("../../../neoviet360-ai/dist/config")
   );
+}
+
+function loadLangModule() {
+  return safeLoad(
+    () => cachedLang,
+    (m) => {
+      cachedLang = m;
+    },
+    () => require("../../../neoviet360-ai/dist/lang")
+  );
+}
+
+/** 503 in the language of the question; the reason is only in the server log. */
+function sendUnavailable(res, question, reason) {
+  logger.warn("AI request refused", { type: "ai", reason });
+  const lang = loadLangModule();
+  return res.status(503).json({
+    ok: false,
+    message: lang
+      ? lang.aiUnavailableMessage(lang.detectLang(question))
+      : "Trợ lý AI chưa được bật trên máy chủ này. Vui lòng thử lại sau."
+  });
+}
+
+/** Text for an upstream failure; provider errors (model names, quotas, urls) stay in the server log. */
+function upstreamMessage(err, question) {
+  logger.error("AI upstream error", {
+    type: "ai",
+    error_message: redactUntrusted(err instanceof Error ? err.message : String(err), 300)
+  });
+  const lang = loadLangModule();
+  return lang
+    ? lang.aiErrorMessage(lang.detectLang(question))
+    : "Trợ lý AI đang gặp sự cố hoặc quá tải. Vui lòng thử lại sau ít phút.";
+}
+
+const sessionUserId = (req) => String(req.userId || req.user?.id || DEMO_USER.id);
+
+/** Demo sessions, and every session while the database is down, work on demo data. */
+async function sessionContext(req) {
+  const databaseUp = (await checkDbAvailability()).available;
+  return { userId: sessionUserId(req), databaseUp, demo: Boolean(req.user?.mock) || !databaseUp };
+}
+
+/** Proposals are shared by all server instances through Postgres; memory is only for running without a database. */
+function actionStore(hitlMod, databaseUp) {
+  return databaseUp ? createPgActionStore(hitlMod) : hitlMod.defaultHitlStore;
 }
 
 function loadKbModule() {
@@ -123,54 +176,25 @@ function loadAnalyticsSnapshot() {
   return JSON.parse(fs.readFileSync(filePath, "utf8"));
 }
 
-function loadSnapshotRowsForFallback(sql) {
-  const snap = loadAnalyticsSnapshot();
-  if (!snap) return [];
-  const lower = String(sql || "").toLowerCase();
-  const limMatch = lower.match(/\blimit\s+(\d+)/);
-  const limit = limMatch ? Math.max(1, Math.min(Number(limMatch[1]), 50)) : 20;
+const WAREHOUSE_FILLED_TTL_MS = 5 * 60 * 1000;
+let warehouseFilledAt = 0;
 
-  if (lower.includes("category")) {
-    const list = Array.isArray(snap.category_breakdown) ? snap.category_breakdown : [];
-    return list.slice(0, limit);
-  }
-  if (lower.includes("currency") || lower.includes("fx")) {
-    const list = Array.isArray(snap.fx_breakdown) ? snap.fx_breakdown : [];
-    return list.slice(0, limit);
-  }
-  if (lower.includes("monthly") || lower.includes("month") || lower.includes("cashflow")) {
-    const list = Array.isArray(snap.monthly_spending) ? snap.monthly_spending : [];
-    return list.slice(0, limit);
-  }
-  if (lower.includes("segment") || lower.includes("dim_user")) {
-    const list = Array.isArray(snap.user_segments?.groups)
-      ? snap.user_segments.groups
-      : Array.isArray(snap.user_segments)
-        ? snap.user_segments
-        : [];
-    if (list.length > 0) return list.slice(0, limit);
-  }
-  if (lower.includes("cohort")) {
-    const list = Array.isArray(snap.cohort_retention?.cohorts) ? snap.cohort_retention.cohorts : [];
-    if (list.length > 0) return list.slice(0, limit);
-  }
-  if (lower.includes("anomal")) {
-    const list = Array.isArray(snap.anomalies?.top_alerts) ? snap.anomalies.top_alerts : [];
-    if (list.length > 0) return list.slice(0, limit);
-  }
-  return snap.summary ? [snap.summary] : [];
-}
-
+/** Rows always come from the validated SQL. An empty or unreachable warehouse is reported as such, never filled in. */
 function buildSqlExecutor() {
   return async (validatedSql) => {
     const t0 = Date.now();
-    const dbStatus = await checkDbAvailability();
-    if (!dbStatus.available) {
-      return {
-        rows: loadSnapshotRowsForFallback(validatedSql),
-        executionMode: "snapshot_fallback",
-        latencyMs: Date.now() - t0
-      };
+    const noRows = (executionMode) => ({ rows: [], executionMode, latencyMs: Date.now() - t0 });
+    if (!(await checkDbAvailability()).available) return noRows("unavailable");
+
+    if (Date.now() - warehouseFilledAt > WAREHOUSE_FILLED_TTL_MS) {
+      let probe;
+      try {
+        probe = await prisma.$queryRawUnsafe("SELECT EXISTS(SELECT 1 FROM analytics.fact_transaction) AS has_rows");
+      } catch {
+        return noRows("unavailable");
+      }
+      if (!probe?.[0]?.has_rows) return noRows("no_data");
+      warehouseFilledAt = Date.now();
     }
 
     const rows = await prisma.$transaction(
@@ -181,32 +205,7 @@ function buildSqlExecutor() {
       },
       { timeout: 4500 }
     );
-
-    const arr = Array.isArray(rows) ? rows : [];
-    // If live analytics.* Star Schema tables have not been populated by ETL yet (0 rows in fact_transaction),
-    // transparently serve the precomputed analytics_snapshot.json tables while keeping AST validation live.
-    if (arr.length === 0) {
-      try {
-        const probe = await prisma.$queryRawUnsafe(
-          "SELECT EXISTS(SELECT 1 FROM analytics.fact_transaction LIMIT 1) AS has_rows"
-        );
-        if (!probe?.[0]?.has_rows) {
-          return {
-            rows: loadSnapshotRowsForFallback(validatedSql),
-            executionMode: "snapshot_fallback",
-            latencyMs: Date.now() - t0
-          };
-        }
-      } catch {
-        // Ignore probe failure and return live empty result
-      }
-    }
-
-    return {
-      rows: arr,
-      executionMode: "live_postgres",
-      latencyMs: Date.now() - t0
-    };
+    return { rows: Array.isArray(rows) ? rows : [], executionMode: "live_postgres", latencyMs: Date.now() - t0 };
   };
 }
 
@@ -306,18 +305,12 @@ async function nl2sqlHandler(req, res) {
     }
 
     if (!isGeminiKeyConfigured()) {
-      return res.status(503).json({
-        ok: false,
-        message: "AI NL2SQL unavailable: GEMINI_API_KEY is not configured on the server."
-      });
+      return sendUnavailable(res, question, "GEMINI_API_KEY is not configured");
     }
 
     const nl2sqlMod = loadNl2SqlModule();
     if (!nl2sqlMod) {
-      return res.status(503).json({
-        ok: false,
-        message: "AI NL2SQL module is unavailable. Run `npm run build:ai`."
-      });
+      return sendUnavailable(res, question, "AI build output is missing");
     }
 
     const result = await nl2sqlMod.runGuardedNl2Sql({
@@ -329,11 +322,7 @@ async function nl2sqlHandler(req, res) {
     }
     return res.status(200).json(result);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(502).json({
-      ok: false,
-      message: `AI upstream error: ${msg.slice(0, 180)}`
-    });
+    return res.status(502).json({ ok: false, message: upstreamMessage(err, req.body?.question) });
   }
 }
 
@@ -350,7 +339,7 @@ async function kbSearchHandler(req, res) {
 
     const kbMod = loadKbModule();
     if (!kbMod) {
-      return res.status(503).json({ ok: false, message: "AI KB retriever module is unavailable." });
+      return sendUnavailable(res, q, "AI build output is missing");
     }
 
     const result = await kbMod.searchBankingKb({
@@ -361,24 +350,20 @@ async function kbSearchHandler(req, res) {
     });
     return res.status(200).json({ ok: true, ...result });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(502).json({ ok: false, message: msg.slice(0, 180) });
+    return res.status(502).json({ ok: false, message: upstreamMessage(err, req.query?.q) });
   }
 }
 
 async function triageHandler(req, res) {
   try {
     if (!isGeminiKeyConfigured()) {
-      return res.status(503).json({
-        ok: false,
-        message: "AI Triage unavailable: GEMINI_API_KEY is not configured on the server."
-      });
+      return sendUnavailable(res, req.body?.question, "GEMINI_API_KEY is not configured");
     }
 
     const triageMod = loadTriageModule();
     const kbMod = loadKbModule();
-    if (!triageMod || !kbMod) {
-      return res.status(503).json({ ok: false, message: "AI Triage module is unavailable." });
+    if (!triageMod || !kbMod || !loadHitlModule()) {
+      return sendUnavailable(res, req.body?.question, "AI build output is missing");
     }
 
     const snap = loadAnalyticsSnapshot();
@@ -403,11 +388,14 @@ async function triageHandler(req, res) {
       };
     }
 
-    const userId = String(req.userId || req.user?.id || DEMO_USER.id);
+    const session = await sessionContext(req);
+    const hitlMod = loadHitlModule();
     const question = typeof req.body?.question === "string" ? req.body.question.trim() : undefined;
 
     const result = await triageMod.runAnomalyTriage({
-      userId,
+      userId: session.userId,
+      hitlStore: actionStore(hitlMod, session.databaseUp),
+      validateAction: createActionValidator(session),
       alert,
       question,
       forecastContext: snap?.forecast
@@ -424,8 +412,7 @@ async function triageHandler(req, res) {
     }
     return res.status(200).json(result);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(502).json({ ok: false, message: `AI triage error: ${msg.slice(0, 180)}` });
+    return res.status(502).json({ ok: false, message: upstreamMessage(err, req.body?.question) });
   }
 }
 
@@ -436,17 +423,17 @@ async function streamCopilotHandler(req, res) {
       return res.status(400).json({ ok: false, message: "question must be 2-1000 characters." });
     }
     if (!isGeminiKeyConfigured()) {
-      return res.status(503).json({
-        ok: false,
-        message: "AI Copilot unavailable: GEMINI_API_KEY is not configured on the server."
-      });
+      return sendUnavailable(res, question, "GEMINI_API_KEY is not configured");
     }
 
     const streamMod = loadStreamModule();
     const kbMod = loadKbModule();
-    if (!streamMod || !kbMod) {
-      return res.status(503).json({ ok: false, message: "AI Copilot module is unavailable." });
+    const hitlMod = loadHitlModule();
+    if (!streamMod || !kbMod || !hitlMod) {
+      return sendUnavailable(res, question, "AI build output is missing");
     }
+
+    const session = await sessionContext(req);
 
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -461,14 +448,19 @@ async function streamCopilotHandler(req, res) {
       }
     };
 
-    const userId = String(req.userId || req.user?.id || DEMO_USER.id);
-    const history = Array.isArray(req.body?.history) ? req.body.history : [];
+    const history = (Array.isArray(req.body?.history) ? req.body.history : [])
+      .filter((m) => m && ["user", "assistant"].includes(m.role) && typeof m.content === "string")
+      .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
 
     try {
       await streamMod.runStreamingCopilot({
         question,
-        userId,
+        userId: session.userId,
         history,
+        hitlStore: actionStore(hitlMod, session.databaseUp),
+        validateAction: createActionValidator(session),
+        // The user comes from the verified session, never from the model or the request body.
+        userSpending: (range) => getUserSpending({ ...range, userId: session.userId, demo: session.demo }),
         sqlExecutor: buildSqlExecutor(),
         kbSearch: (opts) =>
           kbMod.searchBankingKb({
@@ -478,8 +470,7 @@ async function streamCopilotHandler(req, res) {
         writer
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      writer.writeEvent("error", { message: `AI stream error: ${msg.slice(0, 180)}` });
+      writer.writeEvent("error", { message: upstreamMessage(err, question) });
       writer.writeEvent("done", { ok: false });
     } finally {
       if (!res.writableEnded) res.end();
@@ -489,117 +480,72 @@ async function streamCopilotHandler(req, res) {
       if (!res.writableEnded) res.end();
       return;
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(502).json({ ok: false, message: `AI stream init error: ${msg.slice(0, 180)}` });
+    return res.status(502).json({ ok: false, message: upstreamMessage(err, req.body?.question) });
   }
 }
 
 async function listActionsHandler(req, res) {
   try {
     const hitlMod = loadHitlModule();
-    if (!hitlMod) return res.status(503).json({ ok: false, message: "AI HITL module not available." });
-    const userId = String(req.userId || req.user?.id || DEMO_USER.id);
-    return res.status(200).json({
-      ok: true,
-      actions: hitlMod.defaultHitlStore.listForUser(userId)
-    });
+    if (!hitlMod) return sendUnavailable(res, "", "AI build output is missing");
+    const { userId, databaseUp } = await sessionContext(req);
+    // The published demo accounts are used by many visitors: do not show one visitor's requests to another.
+    const actions =
+      req.user?.mock || isSharedAccount(req.user) ? [] : await actionStore(hitlMod, databaseUp).listForUser(userId);
+    return res.status(200).json({ ok: true, actions });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(500).json({ ok: false, message: msg.slice(0, 180) });
+    return res.status(500).json({ ok: false, message: actionErrorMessage(err) });
   }
 }
 
-async function confirmActionHandler(req, res) {
+function actionErrorMessage(err) {
+  logger.error("AI action failed", {
+    type: "ai",
+    error_message: redactUntrusted(err instanceof Error ? err.message : String(err), 300)
+  });
+  return "Chưa xử lý được đề xuất do lỗi hệ thống, không có gì thay đổi. Vui lòng thử lại.";
+}
+
+/** Shared by confirm and reject: who is asking, and the store that holds their proposals. */
+async function resolveAction(req, res, work) {
   try {
     const hitlMod = loadHitlModule();
-    if (!hitlMod) return res.status(503).json({ ok: false, message: "AI HITL module not available." });
-
-    const actionId = String(req.params.actionId || "").trim();
+    if (!hitlMod) return sendUnavailable(res, "", "AI build output is missing");
     const actorUserId = String(req.userId || req.user?.id || "");
     if (!actorUserId) {
-      return res.status(401).json({ ok: false, message: "Authentication required to confirm actions." });
+      return res.status(401).json({ ok: false, message: "Bạn cần đăng nhập để xử lý đề xuất này." });
     }
-
-    const outcome = await hitlMod.defaultHitlStore.confirmProposal(actionId, actorUserId, async (proposal) => {
-      const dbStatus = await checkDbAvailability();
-      if (!dbStatus.available || req.user?.mock) {
-        return {
-          mode: "demo_fallback",
-          executed_action: proposal.action_type,
-          target_id: proposal.target_id,
-          params: proposal.params,
-          message: `Confirmed ${proposal.action_type} on ${proposal.target_id} (demo mode).`
-        };
-      }
-
-      if (proposal.action_type === "FREEZE_CARD") {
-        const card = await prisma.card.findFirst({
-          where: { userId: actorUserId, id: proposal.target_id }
-        });
-        if (card) {
-          const updated = await prisma.card.update({
-            where: { id: card.id },
-            data: { isFrozen: true }
-          });
-          return { mode: "live_postgres", card_id: updated.id, isFrozen: updated.isFrozen };
-        }
-        return { mode: "live_postgres", note: "Card not found in OLTP; security alert recorded." };
-      }
-
-      if (proposal.action_type === "LOWER_BUDGET_LIMIT" && Number(proposal.params?.limitAmount) > 0) {
-        const budget = await prisma.budget.findFirst({
-          where: { userId: actorUserId, category: proposal.target_id }
-        });
-        if (budget) {
-          const updated = await prisma.budget.update({
-            where: { id: budget.id },
-            data: { limitAmount: Number(proposal.params.limitAmount) }
-          });
-          return { mode: "live_postgres", budget_id: updated.id, limitAmount: Number(updated.limitAmount) };
-        }
-      }
-
-      await prisma.notification.create({
-        data: {
-          userId: actorUserId,
-          type: "SECURITY",
-          title: `HITL Confirmed: ${proposal.action_type}`,
-          message: `${proposal.reason} (target: ${proposal.target_id})`
-        }
-      });
-      return { mode: "live_postgres", logged_notification: true };
-    });
-
-    return res.status(outcome.statusCode).json(outcome);
+    const session = await sessionContext(req);
+    const store = actionStore(hitlMod, session.databaseUp);
+    const outcome = await work(store, String(req.params.actionId || "").trim(), actorUserId, session);
+    return res.status(outcome.statusCode).json({ ...outcome, message: outcome.message || outcome.error });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(500).json({ ok: false, message: msg.slice(0, 180) });
+    return res.status(500).json({ ok: false, message: actionErrorMessage(err) });
   }
 }
 
-async function rejectActionHandler(req, res) {
-  try {
-    const hitlMod = loadHitlModule();
-    if (!hitlMod) return res.status(503).json({ ok: false, message: "AI HITL module not available." });
-    const actionId = String(req.params.actionId || "").trim();
-    const actorUserId = String(req.userId || req.user?.id || "");
-    const outcome = hitlMod.defaultHitlStore.rejectProposal(actionId, actorUserId);
-    return res.status(outcome.statusCode).json(outcome);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(500).json({ ok: false, message: msg.slice(0, 180) });
-  }
+const confirmActionHandler = (req, res) =>
+  resolveAction(req, res, (store, actionId, userId, { demo }) =>
+    store.confirmProposal(actionId, userId, (proposal, client) => executeAction(proposal, { demo, client }))
+  );
+
+const rejectActionHandler = (req, res) =>
+  resolveAction(req, res, (store, actionId, userId) => store.rejectProposal(actionId, userId));
+
+/** AI_OPERATOR_SECRET in the x-operator-secret header; closed when the variable is unset or short. */
+function isOperator(req) {
+  const secret = String(process.env.AI_OPERATOR_SECRET || "");
+  const given = String(req.headers?.["x-operator-secret"] || "");
+  if (secret.length < 16 || !given) return false;
+  const digest = (v) => crypto.createHash("sha256").update(v).digest();
+  return crypto.timingSafeEqual(digest(given), digest(secret));
 }
 
 async function bootstrapKbHandler(req, res) {
   try {
-    const email = String(req.user?.email || "").trim().toLowerCase();
-    const adminEmail = String(process.env.ADMIN_EMAIL || "").trim().toLowerCase();
-    if (!adminEmail || email !== adminEmail || req.user?.mock) {
-      return res.status(403).json({
-        ok: false,
-        message: "Admin database session required to bootstrap pgvector corpus."
-      });
+    // Not tied to the admin account: its password is published on the login page.
+    if (!isOperator(req)) {
+      return res.status(403).json({ ok: false, message: "Chỉ người vận hành hệ thống được nạp lại kho tri thức." });
     }
     const dbStatus = await checkDbAvailability({ force: true });
     if (!dbStatus.available) {
@@ -618,6 +564,7 @@ async function bootstrapKbHandler(req, res) {
 
 module.exports = {
   getAiCapabilities,
+  buildSqlExecutor,
   nl2sqlHandler,
   kbSearchHandler,
   bootstrapKbHandler,

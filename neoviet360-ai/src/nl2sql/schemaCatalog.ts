@@ -58,7 +58,12 @@ export const ANALYTICS_SCHEMA_CATALOG: TableSchemaDef[] = [
     description: "Transaction category dimension.",
     columns: [
       { name: "category_key", type: "INTEGER", notes: "Surrogate PK" },
-      { name: "category_name", type: "TEXT" },
+      {
+        name: "category_name",
+        type: "TEXT",
+        notes:
+          "SALARY, FREELANCE (income); FOOD_DINING, GROCERIES, TRANSPORT, HOUSING_RENT, UTILITIES, SHOPPING, ENTERTAINMENT, HEALTHCARE, EDUCATION, TRAVEL_FX, INVESTMENT, SUBSCRIPTION (expense)",
+      },
       { name: "category_group", type: "TEXT", notes: "INCOME, EXPENSE, or MIXED" },
       { name: "is_income", type: "BOOLEAN" },
       { name: "is_expense", type: "BOOLEAN" },
@@ -67,14 +72,15 @@ export const ANALYTICS_SCHEMA_CATALOG: TableSchemaDef[] = [
   {
     schema: "analytics",
     table: "fact_transaction",
-    description: "Granular multi-currency banking transaction fact table (~99,201 rows).",
+    description: "Simulated multi-currency banking transactions of 200 synthetic users.",
     columns: [
       { name: "transaction_id", type: "TEXT", notes: "PK" },
       { name: "user_key", type: "INTEGER", notes: "FK -> analytics.dim_user.user_key" },
       { name: "date_key", type: "INTEGER", notes: "FK -> analytics.dim_date.date_key" },
       { name: "account_key", type: "INTEGER", notes: "Nullable FK -> analytics.dim_account.account_key" },
       { name: "category_key", type: "INTEGER", notes: "FK -> analytics.dim_category.category_key" },
-      { name: "amount", type: "NUMERIC(18,2)", notes: "Transaction amount in VND equivalent or native currency" },
+      { name: "amount", type: "NUMERIC(18,2)", notes: "Original amount in `currency`. Never add it across currencies" },
+      { name: "amount_vnd", type: "NUMERIC(18,2)", notes: "VND value of the transaction. Use it for every total, average and ranking" },
       { name: "currency", type: "TEXT", notes: "VND, USD, EUR, SGD, JPY" },
       { name: "transaction_type", type: "TEXT", notes: "INCOME, EXPENSE, TRANSFER, TOPUP, PAYMENT, WITHDRAWAL" },
       { name: "transaction_status", type: "TEXT", notes: "COMPLETED, PENDING, FAILED, CANCELLED" },
@@ -84,7 +90,7 @@ export const ANALYTICS_SCHEMA_CATALOG: TableSchemaDef[] = [
   {
     schema: "analytics",
     table: "fact_daily_cashflow",
-    description: "Daily user-level cashflow rollup.",
+    description: "Daily user-level cashflow rollup, in VND.",
     columns: [
       { name: "user_key", type: "INTEGER" },
       { name: "date_key", type: "INTEGER", notes: "FK -> analytics.dim_date.date_key" },
@@ -97,7 +103,7 @@ export const ANALYTICS_SCHEMA_CATALOG: TableSchemaDef[] = [
   {
     schema: "analytics",
     table: "fact_monthly_spending",
-    description: "Monthly user-level income, expense, net cashflow, and saving rate rollup.",
+    description: "Monthly user-level income, expense, net cashflow, and saving rate rollup, in VND.",
     columns: [
       { name: "user_key", type: "INTEGER" },
       { name: "month_key", type: "INTEGER", notes: "YYYYMM01 (first day of month as YYYYMMDD integer)" },

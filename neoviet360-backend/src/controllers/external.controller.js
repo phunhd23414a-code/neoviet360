@@ -10,20 +10,32 @@ const {
   getDemoAccounts,
   getDemoBudgets,
   getDemoSavings,
-  getDemoTransactions,
+  getDemoBills,
   getDemoCarbonTracks
 } = require("../utils/dbHealth");
+const { getUserSpending, recentMonths } = require("../utils/userSpending");
+const { buildRuleBasedReply } = require("../utils/chatReply");
 
-let cachedAiConfig = null;
-function resolveDefaultGeminiModel() {
-  if (!cachedAiConfig) {
+/** Compiled AI modules (npm run build:ai); null when missing, and then no message is sent to the model. */
+let cachedAi;
+function loadAi() {
+  if (cachedAi === undefined) {
     try {
-      cachedAiConfig = require("../../../neoviet360-ai/dist/config");
+      cachedAi = {
+        config: require("../../../neoviet360-ai/dist/config"),
+        lang: require("../../../neoviet360-ai/dist/lang"),
+        inspectPrompt: require("../../../neoviet360-ai/dist/guardrails/injectionGuard").inspectPrompt,
+        redactText: require("../../../neoviet360-ai/dist/guardrails/piiRedactor").redactText
+      };
     } catch {
-      cachedAiConfig = {};
+      cachedAi = null;
     }
   }
-  const models = cachedAiConfig?.DEFAULT_GEMINI_MODELS;
+  return cachedAi;
+}
+
+function resolveDefaultGeminiModel() {
+  const models = loadAi()?.config.DEFAULT_GEMINI_MODELS;
   return Array.isArray(models) && models.length > 0 ? models[0] : "gemini-flash-lite-latest";
 }
 
@@ -47,73 +59,54 @@ const describeForeign = (totals) =>
     .map(([currency, amount]) => `${amount.toLocaleString("vi-VN", { maximumFractionDigits: 2 })} ${currency}`)
     .join(", ");
 
-const buildSmartRuleBasedReply = (message, { totalBalance, foreign, totalBudget, totalSavings, userName }) => {
-  const lower = String(message || "").toLowerCase();
-  const fmt = (n) => `${Math.round(Number(n) || 0).toLocaleString("vi-VN")} ₫`;
-  const foreignNote = foreign ? `, ngoài ra có ${foreign} (chưa cộng vào tổng)` : "";
-
-  if (lower.includes("số dư") || lower.includes("tài khoản") || lower.includes("tiền")) {
-    return `Chào ${userName || "bạn"}, tổng số dư hiện tại trên các tài khoản NeoViet 360 của bạn là ${fmt(totalBalance)}${foreignNote}. Quỹ tiết kiệm mục tiêu đạt ${fmt(totalSavings)}. Gợi ý: bạn nên giữ khoảng 3–6 tháng chi tiêu ở quỹ dự phòng và trích tự động 20% thu nhập ngay khi nhận lương.`;
-  }
-
-  if (lower.includes("tiết kiệm") || lower.includes("mục tiêu") || lower.includes("saving")) {
-    return `Tổng tiền tích lũy mục tiêu hiện tại của bạn là ${fmt(totalSavings)}. Theo quy tắc 50/30/20, bạn có thể thiết lập chuyển tiền định kỳ hàng tháng sang Tài khoản Tiết kiệm Thông minh để tối ưu lãi kép và sớm hoàn thành mục tiêu.`;
-  }
-
-  if (lower.includes("chi tiêu") || lower.includes("ngân sách") || lower.includes("budget")) {
-    return `Tổng hạn mức ngân sách tháng này của bạn là ${fmt(totalBudget)}. Để kiểm soát chi tiêu hiệu quả, hãy đặt cảnh báo khi danh mục Ăn uống hoặc Mua sắm vượt 80% hạn mức và xem mục Phân tích (Insights) để phát hiện giao dịch bất thường.`;
-  }
-
-  if (lower.includes("đầu tư") || lower.includes("crypto") || lower.includes("chứng khoán") || lower.includes("vàng")) {
-    return `Với tổng thanh khoản ${fmt(totalBalance)}, bạn có thể cân nhắc phân bổ danh mục theo mức chấp nhận rủi ro: 50% tài sản an toàn (tiết kiệm/trái phiếu), 35% quỹ chỉ số ETF dài hạn, và tối đa 10–15% vào tài sản tăng trưởng cao như Crypto. Luôn duy trì quỹ khẩn cấp trước khi đầu tư.`;
-  }
-
-  if (lower.includes("hóa đơn") || lower.includes("bill") || lower.includes("điện") || lower.includes("nước")) {
-    return `Bạn có thể bật tính năng Thanh toán định kỳ trong mục Hóa đơn (Bill Pay) để tự động thanh toán Điện, Nước, Internet đúng hạn và tích thêm điểm thưởng NeoPoints mà không lo trễ kỳ cước.`;
-  }
-
-  return `Xin chào ${userName || "bạn"}! Hiện tại tổng số dư của bạn là ${fmt(totalBalance)}, tổng ngân sách tháng ${fmt(totalBudget)} và tiết kiệm tích lũy ${fmt(totalSavings)}. Bạn có thể hỏi tôi cụ thể về: phân tích chi tiêu, tối ưu ngân sách 50/30/20, kế hoạch tiết kiệm hoặc phân bổ đầu tư.`;
-};
-
 // FX rates and crypto prices: services/marketData.js
 
-// AI Chat with Gemini + Smart Vietnamese Fallback
+const MAX_CHAT_CHARS = 1000;
+const CHAT_MONTHS_BACK = 11;
+
+// AI Chat with Gemini, or a reply computed from the user's figures when the model is not available
 const chat = asyncHandler(async (req, res) => {
-  const { message } = req.body || {};
-  if (!message) throw httpError(400, "Message is required");
+  const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+  if (!message) throw httpError(400, "Vui lòng nhập nội dung câu hỏi.");
+  if (message.length > MAX_CHAT_CHARS) throw httpError(400, "Câu hỏi quá dài, vui lòng rút gọn còn tối đa 1.000 ký tự.");
 
   const useDemo = await shouldUseDemoFallback(req);
-  let userContext;
+  const mode = useDemo ? "demo" : "live";
+  const ai = loadAi();
+  const lang = ai ? ai.lang.detectLang(message) : "vi";
 
-  if (useDemo) {
-    const accounts = getDemoAccounts(req.userId);
-    const budgets = getDemoBudgets(req.userId);
-    const savingsGoals = getDemoSavings(req.userId);
-    const transactions = getDemoTransactions(req.userId);
-    userContext = {
-      name: req.user?.fullName || req.user?.name || "Khách hàng NeoViet",
-      email: req.user?.email || "demo@neoviet360.vn",
-      accounts,
-      budgets,
-      savingsGoals,
-      transactions
-    };
-  } else {
-    userContext = await prisma.user.findUnique({
-      where: { id: req.userId },
-      include: {
-        accounts: true,
-        budgets: true,
-        savingsGoals: true,
-        transactions: { take: 20, orderBy: { createdAt: "desc" } }
-      }
-    });
+  const guard = ai ? ai.inspectPrompt(message) : { safe: true };
+  if (!guard.safe) {
+    return res.json({ reply: ai.lang.guardMessage(guard.category, lang), source: "guard", blocked: true, mode });
   }
+
+  const [userContext, spending] = await Promise.all([
+    useDemo
+      ? {
+          accounts: getDemoAccounts(req.userId),
+          budgets: getDemoBudgets(req.userId),
+          savingsGoals: getDemoSavings(req.userId),
+          bills: getDemoBills(req.userId).filter((b) => b.status !== "PAID")
+        }
+      : prisma.user.findUnique({
+          where: { id: req.userId },
+          include: {
+            accounts: true,
+            budgets: true,
+            savingsGoals: true,
+            bills: { where: { status: { in: ["PENDING", "OVERDUE"] } }, orderBy: { dueDate: "asc" }, take: 10 }
+          }
+        }),
+    getUserSpending({ userId: req.userId, demo: useDemo, ...recentMonths(CHAT_MONTHS_BACK) }).catch((err) => {
+      console.warn("[AI Chat] Could not read spending:", err.code || err.name);
+      return null;
+    })
+  ]);
 
   const accounts = userContext?.accounts || [];
   const budgets = userContext?.budgets || [];
   const savingsGoals = userContext?.savingsGoals || [];
-  const transactions = userContext?.transactions || [];
+  const bills = userContext?.bills || [];
 
   const balances = sumByCurrency(accounts);
   const totalBalance = balances.VND || 0;
@@ -124,40 +117,45 @@ const chat = asyncHandler(async (req, res) => {
   let reply = null;
   let source = "smart_assistant";
 
-  if (process.env.GEMINI_API_KEY) {
-    const context = `User: ${userContext?.name || "NeoViet User"}, Email: ${userContext?.email || ""}
-Accounts: ${accounts.length} accounts, Total VND Balance: ${totalBalance.toLocaleString()} VND
+  if (ai && process.env.GEMINI_API_KEY) {
+    const spendingLines = spending
+      ? spending.by_month_and_category
+          .map((r) => `${r.month} ${r.kind} ${r.category} (${r.label_vi}): ${r.amount.toLocaleString("vi-VN")} ${r.currency}, ${r.transactions} transactions`)
+          .join("\n") || "no transactions"
+      : "could not be read";
+    // No name, email or account number: the model does not need to know who is asking.
+    const context = `Today: ${recentMonths().endDate} (Vietnam)
+Accounts: ${accounts.length} accounts, Total VND Balance: ${totalBalance.toLocaleString("vi-VN")} VND
 Foreign currency balances (not included in the VND total, do not add them): ${foreign || "none"}
-Budgets: ${budgets.length} active budgets, Total: ${totalBudget.toLocaleString()} VND
-Savings Goals: ${savingsGoals.length} goals, Total Saved: ${totalSavings.toLocaleString()} VND
-Recent Transactions: ${transactions.length} transactions`;
+Budgets: ${budgets.map((b) => `${b.category} ${Number(b.limitAmount).toLocaleString("vi-VN")} VND`).join(", ") || "none"}; Total: ${totalBudget.toLocaleString("vi-VN")} VND
+Savings Goals: ${savingsGoals.length} goals, Total Saved: ${totalSavings.toLocaleString("vi-VN")} VND
+Unpaid bills: ${bills.map((b) => `${b.name} ${Number(b.amount).toLocaleString("vi-VN")} VND`).join(", ") || "none"}
+Completed transactions of the last 12 months, by month and category (transfers between accounts are left out):
+${spendingLines}`;
 
-    const systemPrompt = `You are NeoViet360 AI Financial Coach. User context:\n${context}\n\nProvide helpful, accurate financial advice in Vietnamese. Keep responses concise and actionable.`;
+    const systemPrompt = `You are the NeoViet 360 personal finance assistant.${useDemo ? " The figures below are sample data of a demo account: say so when you quote them." : ""} User context:
+${ai.redactText(context).redacted}
+
+Every figure you state about the user must come from this context. If it is not there, say you do not have it. Never add different currencies together. You cannot carry out transactions. Answer in ${lang === "en" ? "English" : "Vietnamese"}, short and concrete.`;
 
     try {
       const model = getGeminiChatModel();
       const { data } = await axios.post(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${process.env.GEMINI_API_KEY}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         {
-          contents: [{ parts: [{ text: `${systemPrompt}\n\nUser: ${message}` }] }]
+          contents: [{ parts: [{ text: `${systemPrompt}\n\nUser: ${ai.redactText(message).redacted}` }] }]
         },
-        { headers: { "Content-Type": "application/json" }, timeout: 8000 }
+        { headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY }, timeout: 8000 }
       );
       reply = data.candidates?.[0]?.content?.parts?.[0]?.text || null;
       if (reply) source = "gemini";
     } catch (geminiError) {
-      console.warn("[AI Chat] Gemini request failed, using smart rule-based fallback:", geminiError.message);
+      console.warn("[AI Chat] Gemini request failed, using the computed reply:", geminiError.message);
     }
   }
 
   if (!reply) {
-    reply = buildSmartRuleBasedReply(message, {
-      totalBalance,
-      foreign,
-      totalBudget,
-      totalSavings,
-      userName: userContext?.name
-    });
+    reply = buildRuleBasedReply(message, { lang, totalBalance, foreign, totalBudget, totalSavings, spending, bills, demo: useDemo });
   }
 
   if (!useDemo && !isSharedAccount(req.user)) {
@@ -176,7 +174,7 @@ Recent Transactions: ${transactions.length} transactions`;
   res.json({
     reply,
     source,
-    mode: useDemo ? "demo" : "live",
+    mode,
     context: { totalBalance, totalBudget, totalSavings }
   });
 });

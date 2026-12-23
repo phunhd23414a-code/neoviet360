@@ -21,7 +21,7 @@ async function main() {
   for (const c of validCases) {
     const res = await runGuardedNl2Sql({
       question: c.q,
-      sqlExecutor: async () => ({ rows: [{ ok: 1 }], executionMode: "snapshot_fallback", latencyMs: 1 })
+      sqlExecutor: async () => ({ rows: [{ ok: 1 }], executionMode: "live_postgres", latencyMs: 1 })
     });
     if (res.ok) astValid += 1;
     if (res.repaired) repaired += 1;

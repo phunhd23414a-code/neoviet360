@@ -54,6 +54,8 @@ Evaluated via `node evals/run_nl2sql_eval.js` (`LangGraph.js StateGraph` + `Verc
 
 ## 4. Transparent Limitations
 1. **Promulgated regulation texts:** All 8 official regulation texts are the promulgated versions published on Công báo Chính phủ / `datafiles.chinhphu.vn`, not consolidated with any later amendments; every citation carries that `status_note`.
-2. **Illustrative internal SOPs:** The 4 internal NeoViet 360 SOP files (`SOP-01..04`) contain synthetic operational fee/threshold examples and are explicitly tagged `kind: "internal_sop"` so they are never confused with official laws.
+2. **Illustrative internal SOPs:** The 4 internal NeoViet 360 SOP files (`SOP-01..04`) describe what the demo application does and are explicitly tagged `kind: "internal_sop"` so they are never confused with official laws.
 3. **Evaluation set size:** The RAG benchmark (24 questions) and live NL2SQL benchmark (11 queries) are compact regression suites, not large-scale production traffic benchmarks.
-4. **Supabase Free Tier fallback:** When Supabase PostgreSQL is paused, `POST /api/ai/sql` and `GET /api/ai/kb/search` execute transparently against `data/analytics_snapshot.json` and `data/ai/kb_vectors.f16` (float16 binary, 1.1 MB) rather than failing with HTTP 504.
+4. **When Supabase PostgreSQL is paused:** `GET /api/ai/kb/search` uses the committed vectors (`data/ai/kb_vectors.f16`). `POST /api/ai/sql` has no substitute: it shows the validated SQL and says that the data is not available.
+5. **Law on Credit Institutions is partial:** the corpus holds Articles 1 to 131 of `32/2024/QH15`; the source PDF ends there and the rest is in the next Gazette issue.
+6. **Synthetic warehouse:** `analytics.*` holds 200 generated users. Answers from it say so and never describe the signed-in user.

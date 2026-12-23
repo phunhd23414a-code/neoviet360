@@ -1,51 +1,34 @@
-# NeoViet 360 – Expense Anomaly Triage SOP / Quy trình phân loại giao dịch bất thường
+# NeoViet 360 – Expense Anomaly Triage / Xử lý cảnh báo giao dịch bất thường
 
-Doc ID: anomaly_triage_sop · Category: anomaly_sop · Persona: Global Multi-Currency
+## 1. Where alerts come from / Nguồn cảnh báo Isolation Forest
 
-## 1. Isolation Forest Signals / Tín hiệu từ Isolation Forest
+Cảnh báo được tính bằng mô hình Isolation Forest trên bộ dữ liệu mô phỏng 200 người dùng giả lập, không phải trên giao dịch thật của người đang đăng nhập. Mô hình xét số tiền so với lịch sử của người dùng trong cùng danh mục, giờ giao dịch, tần suất và loại tiền. Cảnh báo là dấu hiệu cần xem lại, không phải bằng chứng gian lận.
+Alerts come from an Isolation Forest model on a simulated dataset of 200 synthetic users, not on the signed-in user's transactions. An alert is a reason to look, not proof of fraud.
 
-- The analytics pipeline scores each expense with an Isolation Forest model; a lower score means more anomalous.
-- Features: amount (base currency), category, hour of day, day of week, merchant novelty, currency, deviation from the user's 30-day median per category.
-- An anomaly is a flag for review, not proof of fraud. Many anomalies are legitimate (annual fees, travel, one-off purchases).
-- Mô hình chấm điểm từng khoản chi; điểm càng thấp càng bất thường, nhưng chưa phải bằng chứng gian lận.
+## 2. Severity / Mức độ rủi ro
 
-## 2. Risk Tiers / Các mức rủi ro
+- Điểm rủi ro từ 0 đến 100, càng cao càng bất thường. Mức HIGH từ 82 điểm trở lên, dưới đó là MEDIUM.
+- Mô hình đánh dấu khoảng 1,5% số giao dịch chi tiêu.
+- Risk score 0 to 100; HIGH from 82, otherwise MEDIUM. About 1.5% of expenses are flagged.
 
-| Tier | Typical criteria | Response time | Default action |
-|---|---|---|---|
-| LOW | Mild outlier, known merchant, daytime | Next daily digest | Log only |
-| MEDIUM | Strong outlier or new merchant, normal hours | Within 24 hours | Notify user, ask to confirm |
-| HIGH | High value (> 3x category median) or late-night or FX spike | Within 1 hour | Push alert, recommend review |
-| CRITICAL | HIGH plus multiple signals (e.g. new foreign merchant + late night + repeated) | Immediate | Urgent alert, recommend card freeze |
+## 3. Reasons shown / Lý do cảnh báo
 
-- Escalate one tier when two or more independent signals co-occur.
-- Mỗi mức rủi ro có thời gian phản hồi và hành động mặc định khác nhau.
+- Số tiền cao bất thường so với lịch sử cá nhân (Z-score từ 2,5; từ 4 là vượt trội).
+- Giao dịch lúc nửa đêm, từ 01:00 đến 04:59 giờ UTC.
+- Giao dịch ngoại tệ giá trị cao, từ 8 triệu đồng, hoặc loại tiền người dùng ít dùng.
+- Khi không có lý do nào ở trên: tổ hợp giờ giao dịch, tần suất và giá trị lệch chuẩn.
+- Unusual amount for this user, late-night activity (UTC), a high-value foreign currency charge, or an unusual combination of these.
 
-## 3. Late-Night High-Value Spikes / Chi tiêu giá trị cao ban đêm
+## 4. How to review / Các bước kiểm tra
 
-- Late-night window: 00:00–05:00 Vietnam time, or the user's local time when travelling.
-- Rule: a transaction in this window above 2x the user's typical per-transaction amount is at least HIGH.
-- Check: is the merchant known, is the device recognised, was the card used physically (chip/PIN) or online?
-- Repeated attempts within 30 minutes, or several declined then approved charges, are CRITICAL.
-- Nếu giao dịch ban đêm vượt gấp đôi mức thông thường thì tối thiểu là mức HIGH.
+1. Xem số tiền, danh mục, thời điểm và lý do cảnh báo.
+2. So với chi tiêu thường ngày của cùng người dùng và danh mục.
+3. Nếu có lời giải thích hợp lý (phí hằng năm, chuyến đi, mua sắm một lần), đánh dấu an toàn.
+4. Nếu không giải thích được, đề xuất khóa thẻ hoặc gửi lời nhắc.
 
-## 4. FX Spike Checks / Kiểm tra bất thường ngoại tệ
+## 5. Human confirmation / Bắt buộc con người xác nhận (HITL) trước khi khóa thẻ
 
-- Flag a charge in a currency (USD, EUR, SGD, JPY) the user has not spent in during the last 90 days.
-- Compare the charged rate with the daily reference rate: deviation above 2% suggests a poor merchant conversion (dynamic currency conversion) and should be flagged.
-- If the user's spending in a foreign currency rises by more than 300% week over week, check for travel evidence before alerting.
-- Cross-border charges from two distant countries within 6 hours are CRITICAL (impossible travel).
-- Gợi ý người dùng chọn thanh toán bằng tiền tệ của người bán để tránh phí quy đổi kép.
-
-## 5. Human-in-the-Loop Approval / Bắt buộc người dùng phê duyệt
-
-Mandatory rule: the AI assistant must never freeze a card or lower a budget limit on its own.
-
-1. The assistant explains the anomaly: amount, merchant, time, tier and the signals behind it.
-2. It proposes one action: freeze via `PUT /api/cards/:id/freeze`, or lower via `PUT /api/budgets/:id`, with the exact new value.
-3. The user explicitly approves in the app (button or OTP for freeze); silence is never consent.
-4. Only after approval is the API called; the action, approver and reason are written to the audit log.
-5. If the user rejects, record the feedback as a label to reduce similar false positives.
-
-- CRITICAL tier with no response in 15 minutes: send a second alert through SMS and email and escalate to the support team; the freeze still needs user or authorized staff approval.
-- Trợ lý không bao giờ tự động khóa thẻ hoặc hạ hạn mức ngân sách khi chưa có sự đồng ý rõ ràng của người dùng.
+- Trợ lý AI không bao giờ tự khóa thẻ hay tự hạ hạn mức ngân sách. Trợ lý tạo đề xuất, người dùng bấm xác nhận hoặc từ chối.
+- Chỉ đề xuất được thẻ và ngân sách của chính người dùng. Đề xuất hết hạn sau 5 phút; im lặng không phải là đồng ý.
+- Nếu khi xác nhận không còn thẻ hoặc ngân sách đó, hệ thống báo thất bại và không thay đổi gì.
+- The assistant only proposes. A proposal covers the user's own cards and budgets, expires after 5 minutes, and runs only after the user confirms.

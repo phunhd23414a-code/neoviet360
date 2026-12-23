@@ -15,7 +15,7 @@ const saved = { user: prisma.user, chatHistory: prisma.chatHistory, raw: prisma.
 const set = (key, value) => Object.defineProperty(prisma, key, { value, configurable: true, writable: true });
 
 function withAccounts(accounts) {
-  set("$queryRaw", async () => [{ ok: 1 }]);
+  set("$queryRaw", async () => []);
   set("$queryRawUnsafe", async () => [{ ok: 1 }]);
   set("user", { findUnique: async () => ({ id: "u1", name: "Lan", accounts, budgets: [], savingsGoals: [], transactions: [] }) });
   set("chatHistory", { createMany: async () => ({ count: 2 }) });

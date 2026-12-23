@@ -11,9 +11,9 @@ WITH user_activity AS (
         u.created_date,
         COUNT(DISTINCT (f.date_key / 100)) AS active_months,
         COUNT(*) AS total_transactions,
-        SUM(f.amount) FILTER (WHERE f.transaction_type = 'INCOME' AND f.transaction_status = 'COMPLETED') AS lifetime_income,
-        SUM(f.amount) FILTER (WHERE f.transaction_type = 'EXPENSE' AND f.transaction_status = 'COMPLETED') AS lifetime_expense,
-        SUM(f.amount) FILTER (WHERE f.currency <> 'VND' AND f.transaction_status = 'COMPLETED') AS lifetime_fx_volume,
+        SUM(f.amount_vnd) FILTER (WHERE f.transaction_type = 'INCOME' AND f.transaction_status = 'COMPLETED') AS lifetime_income,
+        SUM(f.amount_vnd) FILTER (WHERE f.transaction_type = 'EXPENSE' AND f.transaction_status = 'COMPLETED') AS lifetime_expense,
+        SUM(f.amount_vnd) FILTER (WHERE f.currency <> 'VND' AND f.transaction_status = 'COMPLETED') AS lifetime_fx_volume,
         COUNT(*) FILTER (WHERE f.currency <> 'VND') AS fx_transaction_count
     FROM analytics.dim_user AS u
     LEFT JOIN analytics.fact_transaction AS f ON f.user_key = u.user_key

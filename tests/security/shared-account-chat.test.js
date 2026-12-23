@@ -17,7 +17,7 @@ const set = (key, value) => Object.defineProperty(prisma, key, { value, configur
 function fakeDatabase() {
   const calls = [];
   const rows = [{ id: "c1", userId: "u1", role: "USER", content: "private to another visitor" }];
-  set("$queryRaw", async () => [{ ok: 1 }]);
+  set("$queryRaw", async () => []);
   set("$queryRawUnsafe", async () => [{ ok: 1 }]);
   set("user", { findUnique: async () => ({ id: "u1", accounts: [], budgets: [], savingsGoals: [], transactions: [] }) });
   set("chatHistory", {
