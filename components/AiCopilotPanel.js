@@ -13,7 +13,7 @@ const AiCopilotPanel = {
   PRESETS: {
     copilot: [
       'Quy định xác thực sinh trắc học giao dịch trực tuyến theo Thông tư 50/2024/TT-NHNN?',
-      'Top 5 danh mục chi tiêu cao nhất và tỷ trọng ngân sách hiện tại?',
+      'Top 5 danh mục chi tiêu cao nhất trong dữ liệu mô phỏng và tỷ trọng ngân sách?',
       'Quy định chuyển tiền một chiều ra nước ngoài cho mục đích du học theo 20/2022/TT-NHNN?'
     ],
     nl2sql: [
@@ -32,8 +32,8 @@ const AiCopilotPanel = {
 
   _esc: (v) => UI.esc(v),
 
-  ACTIONS: { FREEZE_CARD: 'Khóa thẻ', LOWER_BUDGET_LIMIT: 'Giảm hạn mức ngân sách' },
-  TOOLS: { search_banking_kb: 'tra cứu quy định', run_analytics_sql: 'truy vấn số liệu', propose_action: 'tạo đề xuất' },
+  ACTIONS: { FREEZE_CARD: 'Khóa thẻ', LOWER_BUDGET_LIMIT: 'Giảm hạn mức ngân sách', NOTIFY_USER: 'Gửi lời nhắc', MARK_SAFE: 'Đánh dấu an toàn' },
+  TOOLS: { get_my_spending: 'xem giao dịch của bạn', search_banking_kb: 'tra cứu quy định', run_analytics_sql: 'truy vấn số liệu', propose_action: 'tạo đề xuất' },
   RISK: { LOW: ['Rủi ro thấp', 'ok'], MEDIUM: ['Rủi ro vừa', 'warn'], HIGH: ['Rủi ro cao', 'bad'], CRITICAL: ['Rủi ro rất cao', 'bad'] },
 
   _destroyCharts: () => {
@@ -73,13 +73,13 @@ const AiCopilotPanel = {
     ];
     const about = {
       copilot: 'Trả lời kèm nguồn, dựa trên quy định ngân hàng và số liệu chi tiêu.',
-      nl2sql: 'Đặt câu hỏi bằng tiếng Việt. Câu lệnh SQL được kiểm tra trước và chỉ được đọc dữ liệu.',
+      nl2sql: 'Đặt câu hỏi bằng tiếng Việt về dữ liệu mô phỏng của 200 người dùng. Câu lệnh SQL được kiểm tra trước và chỉ được đọc dữ liệu.',
       rag: 'Tìm trong 8 văn bản của Chính phủ, Ngân hàng Nhà nước và 4 quy trình nội bộ.',
       triage: 'Tìm hiểu một giao dịch bất thường. Mọi đề xuất chỉ được thực hiện khi có người duyệt.'
     };
     const placeholder = {
       copilot: 'Ví dụ: phí chuyển tiền ra nước ngoài',
-      nl2sql: 'Ví dụ: 5 danh mục chi nhiều nhất',
+      nl2sql: 'Ví dụ: 5 danh mục chi nhiều nhất trong dữ liệu mô phỏng',
       rag: 'Ví dụ: xác thực sinh trắc học khi chuyển tiền',
       triage: 'Ghi chú thêm cho lần điều tra này (không bắt buộc)'
     }[P._mode];
@@ -281,24 +281,26 @@ const AiCopilotPanel = {
     const entry = P._entries.find((e) => e.id === entryId);
     if (!entry) return;
     const prop = (entry.proposals || []).find((a) => a.action_id === actionId);
-    if (!prop) return;
+    if (!prop || prop.busy) return;
 
+    prop.busy = true; // a second click must not send the decision twice
     const res =
       decision === 'confirm'
         ? await aiClient.confirmAction(actionId)
         : await aiClient.rejectAction(actionId);
 
-    if (res.ok && res.data && res.data.proposal) {
-      Object.assign(prop, res.data.proposal);
-      if (window.Toast) {
-        Toast.success(
-          decision === 'confirm'
-            ? `Đã duyệt: ${P.ACTIONS[prop.action_type] || prop.action_type}`
-            : `Đã từ chối: ${P.ACTIONS[prop.action_type] || prop.action_type}`
-        );
-      }
-    } else if (window.Toast) {
-      Toast.error(UI.errorText(res.error, 'Chưa xử lý được đề xuất này. Bạn thử lại nhé.'));
+    prop.busy = false;
+
+    // A refused decision also says what the proposal is now: expired, failed or already handled.
+    if (res.data?.proposal) Object.assign(prop, res.data.proposal);
+    const name = P.ACTIONS[prop.action_type] || prop.action_type;
+    const done = res.ok && res.data?.proposal && prop.status === (decision === 'confirm' ? 'EXECUTED' : 'REJECTED');
+    if (done) {
+      prop.note = res.data.message || '';
+      window.Toast?.success(prop.note || (decision === 'confirm' ? `Đã duyệt: ${name}` : `Đã từ chối: ${name}`));
+    } else {
+      prop.note = UI.errorText(res.data?.message || res.error, 'Chưa xử lý được đề xuất này. Bạn thử lại nhé.');
+      window.Toast?.error(prop.note);
     }
     P._renderFeed();
   },
@@ -315,15 +317,24 @@ const AiCopilotPanel = {
         <p class="nv-muted">${E((h.snippet || '').slice(0, 220))}…</p></li>`).join('')}</ul>`;
   },
 
+  /** Which card or budget the proposal is about, in words; the raw id only when the server sends nothing better. */
+  _target: (p) => {
+    if (p.params?.label) return p.params.label;
+    if (p.action_type !== 'LOWER_BUDGET_LIMIT') return p.target_id;
+    const limit = Number(p.params?.limitAmount);
+    return `${UI.category(normalizeBudget({ category: p.target_id }))[0]}${limit > 0 ? `, xuống ${UI.money(limit)}` : ''}`;
+  },
+
   _renderProposals: (entryId, proposals) => {
     const E = AiCopilotPanel._esc;
     if (!Array.isArray(proposals) || !proposals.length) return '';
-    const states = { PENDING: ['Chờ duyệt', 'warn'], EXECUTED: ['Đã thực hiện', 'ok'], REJECTED: ['Đã từ chối', ''] };
+    const states = { PENDING: ['Chờ duyệt', 'warn'], EXECUTED: ['Đã thực hiện', 'ok'], REJECTED: ['Đã từ chối', ''], FAILED: ['Chưa thực hiện được', 'bad'], EXPIRED: ['Đã hết hạn', ''] };
     return `<h3 class="nv-h3">Đề xuất</h3>${proposals.map((p) => {
-      const [label, tone] = states[p.status] || [p.status, ''];
+      const simulated = p.status === 'EXECUTED' && p.execution_result?.mode === 'demo';
+      const [label, tone] = simulated ? ['Đã mô phỏng', 'note'] : states[p.status] || [p.status, ''];
       const decide = (decision) => `onclick="AiCopilotPanel.handleHitlDecision(${entryId}, '${E(p.action_id)}', '${decision}')"`;
       return `<div class="nv-proposal">
-        <div>${UI.status(label, tone)} <b>${E(AiCopilotPanel.ACTIONS[p.action_type] || p.action_type)}</b> <span class="nv-muted">${E(p.target_id)}</span><p>${E(p.reason)}</p></div>
+        <div>${UI.status(label, tone)} <b>${E(AiCopilotPanel.ACTIONS[p.action_type] || p.action_type)}</b> <span class="nv-muted">${E(AiCopilotPanel._target(p))}</span><p>${E(p.reason)}</p>${p.note ? `<p role="status"><b>${E(p.note)}</b></p>` : ''}</div>
         ${p.status === 'PENDING' ? `<div class="nv-btns">${UI.button('Từ chối', { attrs: decide('reject') })}${UI.button('Duyệt và thực hiện', { kind: 'main', attrs: decide('confirm') })}</div>` : ''}
       </div>`;
     }).join('')}`;
@@ -337,12 +348,29 @@ const AiCopilotPanel = {
     if (!sqlObj) return '';
     const rows = Array.isArray(sqlObj.rows) ? sqlObj.rows : [];
     const cols = rows.length ? Object.keys(rows[0]).slice(0, 6) : [];
+    // no_data, unavailable, none: no query result stands behind this answer, so it must not look verified.
+    const ran = !['no_data', 'unavailable', 'none'].includes(sqlObj.execution_mode);
     return `
       ${sqlObj.explanation ? `<p>${E(sqlObj.explanation)}</p>` : ''}
+      ${AiCopilotPanel._note(sqlObj.dataset_note, sqlObj.explanation)}
+      ${ran ? '' : (sqlObj.explanation ? '' : UI.notice('Chưa lấy được số liệu cho câu hỏi này.', { tone: 'warn' }))}
       ${sqlObj.chart_spec && rows.length >= 2 && sqlObj.chart_spec.type !== 'table' ? `<div class="nv-chart"><canvas id="${E(canvasId)}"></canvas></div>` : ''}
       ${rows.length ? AiCopilotPanel._table(cols, rows.slice(0, 12).map((r) => cols.map((c) => r[c]))) : ''}
-      <details class="nv-details"><summary>Câu lệnh SQL đã kiểm tra · ${rows.length} dòng${sqlObj.repaired ? ' · đã tự sửa một lần' : ''}${sqlObj.execution_mode ? ` · ${sqlObj.execution_mode === 'snapshot' ? 'dữ liệu chụp sẵn' : E(sqlObj.execution_mode)}` : ''}</summary>
-        <pre class="nv-code">${E(sqlObj.sql || '')}</pre></details>`;
+      ${ran ? `<details class="nv-details"><summary>Câu lệnh SQL đã kiểm tra · ${rows.length} dòng${sqlObj.repaired ? ' · đã tự sửa một lần' : ''}${sqlObj.execution_mode ? ` · ${sqlObj.execution_mode === 'snapshot' ? 'dữ liệu chụp sẵn' : E(sqlObj.execution_mode)}` : ''}</summary>
+        <pre class="nv-code">${E(sqlObj.sql || '')}</pre></details>` : ''}`;
+  },
+
+  /** Where the figures come from, unless the text above already says it. */
+  _note: (note, text = '') => (note && !String(text).includes(note) ? `<p class="nv-small nv-muted">${AiCopilotPanel._esc(note)}</p>` : ''),
+
+  /** The signed-in user's own spending, per month, category and currency; currencies are never added together. */
+  _renderSpending: (own) => {
+    const rows = (Array.isArray(own.by_month_and_category) ? own.by_month_and_category : []).filter((r) => r.kind !== 'income');
+    const total = Object.entries(own.total_spending || {}).map(([currency, amount]) => UI.money(amount, currency)).join(', ');
+    const day = (iso) => String(iso || '').split('-').reverse().join('/');
+    return `<h3 class="nv-h3">Chi tiêu của bạn, ${AiCopilotPanel._esc(day(own.start_date))} đến ${AiCopilotPanel._esc(day(own.end_date))}</h3>
+      <p>${total ? `Tổng ${AiCopilotPanel._esc(total)}` : 'Không có khoản chi nào trong thời gian này.'}${own.mode === 'demo' ? ' (dữ liệu mẫu)' : ''}</p>
+      ${rows.length ? AiCopilotPanel._table(['Tháng', 'Danh mục', 'Số tiền', 'Giao dịch'], rows.slice(0, 12).map((r) => [String(r.month).split('-').reverse().join('/'), r.label_vi || r.category, UI.money(r.amount, r.currency), r.transactions])) : ''}`;
   },
 
   _drawDynamicChart: (canvasId, sqlObj) => {
@@ -411,7 +439,12 @@ const AiCopilotPanel = {
           const [risk, tone] = P.RISK[String(r.risk_level).toUpperCase()] || [`Rủi ro: ${r.risk_level}`, 'warn'];
           triageHtml = `<p>${UI.status(risk, tone)}</p><p>${E(r.summary)}</p>
             ${r.evidence?.length ? P._table(['Chỉ số', 'Quan sát', 'Mức thường', 'Ghi chú'], r.evidence.map((ev) => [ev.metric, ev.observed, ev.baseline, ev.note])) : ''}
+            ${P._note(e.triageResult.dataset_note, r.summary)}
             ${P._renderCitations(e.triageResult.citations || [])}`;
+        }
+        const skipped = e.triageResult?.skipped_actions || [];
+        if (skipped.length) {
+          triageHtml += `<h3 class="nv-h3">Đề xuất không thực hiện được</h3>${UI.rows(skipped.map((a) => UI.row({ title: P.ACTIONS[a.action_type] || a.action_type, note: a.message })))}`;
         }
 
         const ragHits = e.ragResult ? e.ragResult.hits || [] : null;
@@ -425,6 +458,7 @@ const AiCopilotPanel = {
             ${e.status === 'pending' && !e.answer ? `<p class="nv-muted" role="status">${E(e.statusText)}</p>` : ''}
             ${e.error ? UI.notice(e.error, { tone: 'bad' }) : ''}
             ${e.answer ? `<p style="white-space:pre-line;max-width:75ch">${E(e.answer)}</p>` : ''}
+            ${(e.artifacts || []).filter((a) => a.type === 'user_spending').map(P._renderSpending).join('')}
             ${sqlHtmls.join('')}
             ${directSqlHtml}
             ${allCites.length ? P._renderCitations(allCites) : ''}

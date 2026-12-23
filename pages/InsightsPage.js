@@ -71,6 +71,8 @@ const InsightsPage = {
       services: 'Dịch vụ', 'blue-collar': 'Lao động tay chân', entrepreneur: 'Chủ doanh nghiệp', 'self-employed': 'Tự kinh doanh', housemaid: 'Giúp việc nhà', unknown: 'Không rõ'
     },
     words: [
+      // The app has no such offer: do not repeat the claim of free currency conversion.
+      [/ 0% phí chuyển đổi FX, tỷ giá ưu đãi/g, ' cho người hay giao dịch ngoại tệ, kèm'], [/ miễn phí chuyển đổi FX tới [\d.,]+ triệu VND\/tháng và/g, ' có'],
       [/ \(FOOD_DINING\)/g, ''], [/ \(step-up 2FA\)/g, ''], [/Tet\/Holiday Smart Pocket/g, 'quỹ dành cho Tết và lễ'],
       [/Premier Multi-Currency/g, 'Premier đa tiền tệ'], [/Multi-Currency/g, 'đa tiền tệ'], [/AI Cashflow Coach/g, 'trợ lý dòng tiền AI'],
       [/Last-Month Naive/g, 'cách lấy số tháng trước'], [/vượt trội baseline/g, 'tốt hơn mốc so sánh'], [/Auto-Invest/g, 'đầu tư tự động'],
@@ -1134,7 +1136,7 @@ const InsightsPage = {
         const [headers, ...body] = rows;
         P._download(P._csv(headers, body), `NeoViet360_BI_Report_${stamp}.csv`, 'text/csv;charset=utf-8');
       } else if (format === 'tax') {
-        const { headers, rows } = advancedAnalytics.generateTaxExport(state.transactions || [])
+        const { headers, rows } = advancedAnalytics.generateTaxExport(state.transactions || []);
         advancedAnalytics.exportToCSV(headers, rows, `NeoViet360_Report_${stamp}.csv`);
       }
       Toast.success('Đã tải báo cáo xuống');
