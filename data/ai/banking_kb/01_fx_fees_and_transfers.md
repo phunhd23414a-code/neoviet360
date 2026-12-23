@@ -1,61 +1,31 @@
-# NeoViet 360 – FX Fees, Spreads & Transfer Limits / Phí ngoại tệ, chênh lệch tỷ giá & hạn mức chuyển tiền
+# NeoViet 360 – Transfers, Fees & Foreign Currency / Chuyển tiền, phí và ngoại tệ
 
-Doc ID: fx_fees_and_transfers · Category: fx_policy · Persona: Global Multi-Currency
+## 1. Currencies and balances / Loại tiền và số dư
 
-## 1. Supported Banks & Currencies / Ngân hàng và tiền tệ được hỗ trợ
+Mỗi tài khoản trong NeoViet 360 giữ một loại tiền, ví dụ VND, USD hoặc EUR. Số dư ngoại tệ được hiển thị riêng và không cộng vào tổng số dư VND.
+Each account holds one currency. Foreign currency balances are shown separately and are never added to the VND total.
 
-NeoViet 360 aggregates accounts from three bank groups in one dashboard.
-NeoViet 360 tổng hợp tài khoản của ba nhóm ngân hàng trong một bảng điều khiển.
+## 2. Transfer fees / Biểu phí chuyển tiền
 
-- NeoViet VN (Vietnam): primary currency VND; also holds USD.
-- GlobalBank US/EU: USD and EUR accounts.
-- AsiaLink SG/JP: SGD and JPY accounts.
+NeoViet 360 không thu phí chuyển tiền: số tiền trừ ở tài khoản nguồn bằng đúng số tiền cộng vào tài khoản nhận. Ứng dụng không có biểu phí theo ngân hàng hay theo tuyến chuyển tiền.
+Transfers are free. The amount debited equals the amount credited; there is no fee table per bank or route.
 
-Supported currencies / Tiền tệ: VND, USD, EUR, SGD, JPY. All reports are normalized to a base currency (default VND) using the daily reference rate.
-Mọi báo cáo được quy đổi về tiền tệ gốc (mặc định VND) theo tỷ giá tham chiếu hằng ngày.
+## 3. Foreign exchange / Quy đổi ngoại tệ, tỷ giá và chênh lệch tỷ giá USD EUR SGD JPY
 
-## 2. Transfer Fees / Phí chuyển tiền
+- Ứng dụng chưa hỗ trợ chuyển tiền giữa hai tài khoản khác loại tiền, ví dụ USD sang VND. Yêu cầu như vậy bị từ chối và không có tiền nào bị trừ.
+- Vì chưa có quy đổi nên NeoViet 360 không có phí FX và không cộng chênh lệch tỷ giá.
+- Tỷ giá trong ứng dụng chỉ để tham khảo, lấy từ nguồn công khai và lưu lại tối đa khoảng một giờ khi nguồn hoạt động. Đây không phải tỷ giá giao dịch.
+- Transfers between accounts in different currencies are not supported, so there is no FX fee or spread. Displayed rates are for reference only.
 
-| Route | Fee | Minimum | Maximum |
-|---|---|---|---|
-| NeoViet VN → NeoViet VN (VND) | Free | – | – |
-| NeoViet VN → other bank in VN (VND) | 0.02% | 3,000 VND | 20,000 VND |
-| NeoViet VN ↔ GlobalBank US/EU | 0.35% | 5 USD eq. | 40 USD eq. |
-| NeoViet VN ↔ AsiaLink SG/JP | 0.30% | 5 USD eq. | 35 USD eq. |
-| GlobalBank ↔ AsiaLink | 0.40% | 6 USD eq. | 45 USD eq. |
-| Same-bank same-currency transfer | Free | – | – |
+## 4. Conditions and limits / Điều kiện và hạn mức chuyển tiền
 
-Fees are charged in the source currency and shown before confirmation.
-Phí được thu bằng tiền tệ nguồn và hiển thị trước khi xác nhận.
+- Số tiền phải lớn hơn 0 và không vượt quá số dư của tài khoản nguồn. Tài khoản nhận phải có trong NeoViet 360.
+- Người dùng đăng nhập bằng mật khẩu phải nhập lại mật khẩu trước khi chuyển tiền; lần xác nhận có hiệu lực 5 phút.
+- Gửi lại cùng một yêu cầu do lỗi mạng không làm trừ tiền hai lần.
+- Ứng dụng không đặt hạn mức chuyển tiền theo ngày. Hạn mức và yêu cầu sinh trắc học theo pháp luật nằm trong các thông tư của Ngân hàng Nhà nước.
+- Transfers need enough balance and a password check valid for 5 minutes. The app sets no daily transfer limit of its own.
 
-## 3. FX Spread & Conversion / Chênh lệch tỷ giá và quy đổi
+## 5. What the assistant may do / Trợ lý AI được làm gì
 
-- Spread over mid-market rate: USD/VND 0.30%, EUR/VND 0.45%, SGD/VND 0.45%, JPY/VND 0.55%.
-- Cross pairs (e.g. EUR/JPY, SGD/USD): 0.35%–0.60% depending on liquidity.
-- Rates are refreshed every 60 seconds and locked for 30 seconds once the user presses Confirm.
-- Weekend and holiday rates carry an extra 0.15% spread buffer.
-- Effective cost = transfer fee + (spread × amount). The assistant should always quote both parts.
-
-Chênh lệch tỷ giá so với tỷ giá trung bình thị trường; tỷ giá cập nhật mỗi 60 giây và được giữ trong 30 giây sau khi xác nhận.
-
-## 4. Daily Limits per Currency / Hạn mức giao dịch mỗi ngày
-
-| Currency | Per transaction | Per day (standard) | Per day (verified+) |
-|---|---|---|---|
-| VND | 500,000,000 | 1,000,000,000 | 3,000,000,000 |
-| USD | 20,000 | 40,000 | 120,000 |
-| EUR | 18,000 | 36,000 | 110,000 |
-| SGD | 25,000 | 50,000 | 150,000 |
-| JPY | 3,000,000 | 6,000,000 | 18,000,000 |
-
-- Limits are counted per currency across all three bank groups, reset at 00:00 Vietnam time (UTC+7).
-- Transfers above 50% of the daily limit require OTP plus biometric confirmation.
-- Hạn mức tính theo từng loại tiền trên toàn bộ ngân hàng liên kết, đặt lại lúc 00:00 giờ Việt Nam.
-
-## 5. Advisory Rules for the Assistant / Quy tắc tư vấn
-
-- Recommend the cheapest route: prefer same-currency routes, then the lower-spread corridor.
-- Warn when a transfer would exceed 80% of today's remaining limit.
-- If the FX rate moved more than 1% in 24 hours, suggest waiting or splitting the transfer, never guaranteeing future rates.
-- Never execute a transfer; the assistant only explains fees and limits. Transfers require explicit user confirmation in the app.
-- Trợ lý chỉ giải thích phí và hạn mức, không tự thực hiện giao dịch.
+Trợ lý chỉ giải thích các quy tắc trên, không tự chuyển tiền và không hứa trước tỷ giá.
+The assistant explains these rules. It never makes a transfer and never promises a future rate.
