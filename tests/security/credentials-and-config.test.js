@@ -14,17 +14,14 @@ describe("Admin Credentials, Seed, Rotation Script & Config Hardening", () => {
   it("pre-filled admin credentials fall back only to mock sessions that admin-only routes reject", () => {
     const loginPage = fs.readFileSync(path.join(REPO_ROOT, "pages", "LoginPage.js"), "utf8");
     const authJs = fs.readFileSync(path.join(REPO_ROOT, "utils", "auth.js"), "utf8");
-    const dbHealthJs = fs.readFileSync(
-      path.join(REPO_ROOT, "neoviet360-backend", "src", "utils", "dbHealth.js"),
-      "utf8"
-    );
+    const { DEMO_USERS } = require("../../neoviet360-backend/src/utils/dbHealth");
 
     // The admin pair is pre-filled on purpose (owner decision 2026-12-22). Its offline copies must stay mock
     // sessions, and admin-only handlers must refuse mock sessions, so the public pair grants no admin power
     // while the database is down.
     assert.match(loginPage, /id="login-username" value="admin@neoviet360\.vn"/);
     assert.match(authJs, /'admin@neoviet360\.vn': \{[\s\S]*?mock: true/);
-    assert.match(dbHealthJs, /email: "admin@neoviet360\.vn",[\s\S]*?mock: true/);
+    assert.equal(DEMO_USERS.find((u) => u.email === "admin@neoviet360.vn").mock, true);
     const aiCtrl = fs.readFileSync(
       path.join(REPO_ROOT, "neoviet360-backend", "src", "controllers", "ai.controller.js"),
       "utf8"

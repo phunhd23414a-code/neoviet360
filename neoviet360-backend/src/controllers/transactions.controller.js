@@ -2,7 +2,7 @@ const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const { validateBody, listTransactionsSchema } = require("../validation/schemas");
-const { shouldUseDemoFallback, getDemoTransactions } = require("../utils/dbHealth");
+const { shouldUseDemoFallback, getDemoTransactions, findDemo } = require("../utils/dbHealth");
 
 const getTransactions = asyncHandler(async (req, res) => {
   // An empty filter ("?category=") means no filter.
@@ -51,8 +51,7 @@ const getTransactions = asyncHandler(async (req, res) => {
 const getTransaction = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
-    const txs = getDemoTransactions(req.userId);
-    const found = txs.find((t) => t.id === req.params.id) || txs[0];
+    const found = findDemo(getDemoTransactions(req.userId), req.params.id, "Transaction not found");
     return res.json({ ...found, mode: "demo" });
   }
 

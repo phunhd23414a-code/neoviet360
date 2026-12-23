@@ -194,7 +194,11 @@ const createSplitBillSchema = z
     members: z.array(splitBillMemberSchema).max(50).optional(),
     transactionId: nonEmptyString(64).nullable().optional()
   })
-  .strict();
+  .strict()
+  // Members are the people who owe a share; the rest is the creator's own part.
+  .refine((d) => (d.members || []).reduce((sum, m) => sum + Number(m.amount), 0) <= Number(d.totalAmount), {
+    message: "Tổng các phần chia không được lớn hơn hóa đơn."
+  });
 
 // ==================== CHAT & CARBON ====================
 const addChatMessageSchema = z

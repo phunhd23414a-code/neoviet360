@@ -7,7 +7,7 @@ const { getPrismaTransactionOptions } = require("../utils/prismaTx");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const { budgetWindow, spendingWhere, budgetLabel } = require("../utils/budgetSpending");
-const { shouldUseDemoFallback } = require("../utils/dbHealth");
+const { shouldUseDemoFallback, getDemoAccounts, demoAccountId, findDemo } = require("../utils/dbHealth");
 const { validateBody, transferSchema } = require("../validation/schemas");
 const { verifyStepUpToken } = require("./auth.controller");
 const {
@@ -55,6 +55,18 @@ const transfer = asyncHandler(async (req, res) => {
       }
     }
 
+    // Nothing moves, but the answer follows the same rules as a real transfer.
+    const accounts = getDemoAccounts(req.userId);
+    const from = findDemo(accounts, demoAccountId(fromAccountId), "Source account not found");
+    const to = toAccountId
+      ? findDemo(accounts, demoAccountId(toAccountId), "Destination account not found")
+      : accounts.find((a) => a.accountNumber === toAccountNumber);
+    if (to?.id === from.id) throw httpError(400, "Cannot transfer to the same account");
+    if (from.currency !== (to?.currency || "VND")) {
+      throw httpError(422, `Cross-currency transfer is not supported (${from.currency} to ${to?.currency || "VND"})`);
+    }
+    if (amountDecimal.gt(from.balance)) throw httpError(400, "Insufficient balance");
+
     res.set("X-NeoViet-Mode", "demo");
     const now = new Date().toISOString();
     const demoTx = {
@@ -63,7 +75,7 @@ const transfer = asyncHandler(async (req, res) => {
       fromAccountId,
       toAccountId: toAccountId || `ext-${toAccountNumber}`,
       amount: Number(amountDecimal.toFixed(2)),
-      currency: "VND",
+      currency: from.currency,
       category: category || "TRANSFER",
       description: description || `Chuyển tiền đến ${toAccountNumber || toAccountId}`,
       type: "TRANSFER",

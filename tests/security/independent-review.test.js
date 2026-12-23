@@ -167,7 +167,7 @@ test('a real session gets 503, never a simulated 201, when it transfers during a
   const req = (isMockToken) => ({
     isMockToken, method: 'POST', userId: 'u', user: { mock: true },
     headers: { 'idempotency-key': 'outage-transfer-key-0001' },
-    body: { fromAccountId: 'a', toAccountId: 'b', amount: 1000 }
+    body: { fromAccountId: 'ACC-001', toAccountId: 'ACC-002', amount: 1000 }
   });
   const real = await invoke(transfer, req(false));
   assert.equal(status(real), 503);
@@ -181,7 +181,7 @@ const legacyCases = [
   ['createEwalletTransaction', { toWallet: 'wallet', amount: 100 }],
   ['createQrPayTransaction', { qrData: 'qr', amount: 100 }],
   ['payBill', { billerCode: 'EVN', amount: 100 }],
-  ['settleSplitBill', { splitBillId: 'split' }]
+  ['settleSplitBill', { splitBillId: 'split-demo-001' }]
 ];
 for (const [name, body] of legacyCases) test(`legacy ${name} blocks real/outage users and labels mock results`, async () => {
   for (const mock of [false, true]) {

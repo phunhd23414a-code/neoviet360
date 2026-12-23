@@ -1,7 +1,7 @@
 const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
-const { shouldUseDemoFallback, getDemoAccounts } = require("../utils/dbHealth");
+const { shouldUseDemoFallback, getDemoAccounts, findDemo } = require("../utils/dbHealth");
 const {
   validateBody,
   createAccountSchema,
@@ -23,8 +23,7 @@ const getAccounts = asyncHandler(async (req, res) => {
 const getAccount = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
-    const accounts = getDemoAccounts(req.userId);
-    const found = accounts.find((a) => a.id === req.params.id) || accounts[0];
+    const found = findDemo(getDemoAccounts(req.userId), req.params.id, "Account not found");
     return res.json({ ...found, mode: "demo" });
   }
   const account = await prisma.account.findUnique({
@@ -78,7 +77,7 @@ const updateAccount = asyncHandler(async (req, res) => {
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
-    const base = getDemoAccounts(req.userId).find((a) => a.id === req.params.id) || getDemoAccounts(req.userId)[0];
+    const base = findDemo(getDemoAccounts(req.userId), req.params.id, "Account not found");
     return res.json({ ...base, ...updatePayload, updatedAt: new Date().toISOString(), mode: "demo" });
   }
 

@@ -1,11 +1,11 @@
 {
-  "id": "USR-001",
+  "id": "mock-002",
   "fullName": "Nguyễn Hoàng Đức Phú",
-  "email": "phu.nguyen@neoviet360.vn",
+  "email": "demo@neoviet360.vn",
   "phone": "0901***567",
   "avatar": "/public/avatar-default.svg",
-  "tier": "Premium Account",
+  "tier": "Thành viên",
   "neoPoints": 12450,
-  "kycStatus": "verified",
+  "kycStatus": "VERIFIED",
   "joinDate": "2023-03-15"
 }

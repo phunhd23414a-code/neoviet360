@@ -1,1 +1,22 @@
-[]
+[
+  {
+    "id": "split-demo-001",
+    "transactionId": null,
+    "title": "Tiệc team cuối tuần",
+    "totalAmount": 2400000,
+    "members": [
+      {
+        "name": "Lan Anh",
+        "amount": 800000,
+        "paid": false
+      },
+      {
+        "name": "Hoàng Nam",
+        "amount": 800000,
+        "paid": true
+      }
+    ],
+    "status": "OPEN",
+    "createdAt": "2026-06-13T12:00:00.000Z"
+  }
+]

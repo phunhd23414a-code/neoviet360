@@ -2,7 +2,8 @@ const prisma = require("../config/prisma");
 const { tokenizeCard, maskCard } = require("../utils/cardMetadata");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
-const { withSpending } = require("../utils/budgetSpending");
+const { DAY, withSpending } = require("../utils/budgetSpending");
+const { monthlyLoanPayment } = require("../utils/loan");
 const {
   shouldUseDemoFallback,
   isSharedAccount,
@@ -14,7 +15,8 @@ const {
   getDemoSplitBills,
   getDemoRewards,
   getDemoNotifications,
-  getDemoChatHistory
+  getDemoChatHistory,
+  findDemo
 } = require("../utils/dbHealth");
 const {
   validateBody,
@@ -39,6 +41,10 @@ async function assertAccountOwnership(accountId, userId) {
   if (!account) throw httpError(404, "Account not found");
 }
 
+function assertDateOrder(start, end) {
+  if (new Date(end) < new Date(start)) throw httpError(400, "Ngày kết thúc phải sau ngày bắt đầu.");
+}
+
 // Budgets
 const getBudgets = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
@@ -55,7 +61,8 @@ const getBudgets = asyncHandler(async (req, res) => {
 const createBudget = asyncHandler(async (req, res) => {
   const data = validateBody(createBudgetSchema, req.body);
   const start = data.startDate || new Date();
-  const end = data.endDate || new Date(start.getTime() + 30 * 24 * 60 * 60 * 1000);
+  const end = data.endDate || new Date(start.getTime() + 30 * DAY);
+  assertDateOrder(start, end);
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
@@ -100,17 +107,22 @@ const updateBudget = asyncHandler(async (req, res) => {
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
-    const base = getDemoBudgets(req.userId).find((b) => b.id === req.params.id) || getDemoBudgets(req.userId)[0];
+    const base = findDemo(getDemoBudgets(req.userId), req.params.id, "Budget not found");
+    assertDateOrder(updatePayload.startDate ?? base.startDate, updatePayload.endDate ?? base.endDate);
     return res.json({ ...base, ...updatePayload, updatedAt: new Date().toISOString(), mode: "demo" });
   }
   const budget = await prisma.budget.findUnique({ where: { id: req.params.id } });
   if (!budget || budget.userId !== req.userId) throw httpError(404, "Budget not found");
+  if (updatePayload.startDate || updatePayload.endDate) {
+    assertDateOrder(updatePayload.startDate ?? budget.startDate, updatePayload.endDate ?? budget.endDate);
+  }
   res.json(await prisma.budget.update({ where: { id: budget.id }, data: updatePayload }));
 });
 
 const deleteBudget = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
+    findDemo(getDemoBudgets(req.userId), req.params.id, "Budget not found");
     return res.json({ message: "Budget deleted", mode: "demo" });
   }
   const budget = await prisma.budget.findUnique({ where: { id: req.params.id } });
@@ -177,7 +189,7 @@ const updateSavingsGoal = asyncHandler(async (req, res) => {
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
-    const base = getDemoSavings(req.userId).find((g) => g.id === req.params.id) || getDemoSavings(req.userId)[0];
+    const base = findDemo(getDemoSavings(req.userId), req.params.id, "Savings goal not found");
     return res.json({ ...base, ...updatePayload, updatedAt: new Date().toISOString(), mode: "demo" });
   }
   const goal = await prisma.savingsGoal.findUnique({ where: { id: req.params.id } });
@@ -200,7 +212,7 @@ const getLoans = asyncHandler(async (req, res) => {
 const createLoan = asyncHandler(async (req, res) => {
   const data = validateBody(createLoanSchema, req.body);
   const termMonths = data.termMonths || 12;
-  const monthlyPayment = data.monthlyPayment || Math.round(data.amount / termMonths);
+  const monthlyPayment = data.monthlyPayment || monthlyLoanPayment({ ...data, termMonths });
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
@@ -289,7 +301,7 @@ const toggleCardFreeze = asyncHandler(async (req, res) => {
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
-    const card = getDemoCards(req.userId).find((c) => c.id === req.params.id) || getDemoCards(req.userId)[0];
+    const card = findDemo(getDemoCards(req.userId), req.params.id, "Card not found");
     return res.json({ ...maskCard(card), isFrozen: !card.isFrozen, updatedAt: new Date().toISOString(), mode: "demo" });
   }
   const card = await prisma.card.findUnique({ where: { id: req.params.id } });
@@ -356,7 +368,7 @@ const updateBill = asyncHandler(async (req, res) => {
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
-    const base = getDemoBills(req.userId).find((b) => b.id === req.params.id) || getDemoBills(req.userId)[0];
+    const base = findDemo(getDemoBills(req.userId), req.params.id, "Bill not found");
     return res.json({ ...base, ...updatePayload, updatedAt: new Date().toISOString(), mode: "demo" });
   }
   const bill = await prisma.bill.findUnique({ where: { id: req.params.id } });
@@ -367,6 +379,7 @@ const updateBill = asyncHandler(async (req, res) => {
 const deleteBill = asyncHandler(async (req, res) => {
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
+    findDemo(getDemoBills(req.userId), req.params.id, "Bill not found");
     return res.json({ message: "Bill deleted", mode: "demo" });
   }
   const bill = await prisma.bill.findUnique({ where: { id: req.params.id } });
@@ -441,6 +454,7 @@ const markNotificationRead = asyncHandler(async (req, res) => {
 
   if (await shouldUseDemoFallback(req)) {
     res.set("X-NeoViet-Mode", "demo");
+    findDemo(getDemoNotifications(req.userId), req.params.id, "Notification not found");
     return res.json({ message: "Notification marked as read", mode: "demo" });
   }
   const result = await prisma.notification.updateMany({

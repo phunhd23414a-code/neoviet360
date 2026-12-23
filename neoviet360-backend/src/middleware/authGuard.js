@@ -14,7 +14,7 @@ const buildMockUserFromPayload = (payload = {}) => ({
   provider: "LOCAL",
   phone: DEMO_USER.phone,
   kycStatus: "VERIFIED",
-  tier: payload.email === "demo@neoviet360.vn" ? "Thành viên" : "VIP",
+  tier: DEMO_USER.tier,
   mock: true,
   createdAt: DEMO_USER.createdAt
 });

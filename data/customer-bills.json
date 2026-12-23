@@ -1,0 +1,30 @@
+[
+  {
+    "id": "bill-demo-001",
+    "name": "Tiền điện EVN HCMC tháng 6",
+    "amount": 1250000,
+    "category": "UTILITIES",
+    "dueDate": "2026-07-07T00:00:00.000Z",
+    "isRecurring": true,
+    "status": "PENDING"
+  },
+  {
+    "id": "bill-demo-002",
+    "name": "Tiền nước SAWACO",
+    "amount": 210000,
+    "category": "UTILITIES",
+    "dueDate": "2026-06-20T00:00:00.000Z",
+    "isRecurring": true,
+    "status": "PENDING"
+  },
+  {
+    "id": "bill-demo-003",
+    "name": "Internet Viettel",
+    "amount": 250000,
+    "category": "INTERNET",
+    "dueDate": "2026-06-15T00:00:00.000Z",
+    "isRecurring": true,
+    "status": "PAID",
+    "paidByTransactionId": "TXN-006"
+  }
+]
