@@ -4,6 +4,7 @@ const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const { DAY, startOfVnDay, withSpending } = require("../utils/budgetSpending");
 const { monthlyLoanPayment } = require("../utils/loan");
+const { applyChange, changeSplitBill } = require("../payments/splitBills");
 const {
   shouldUseDemoFallback,
   isSharedAccount,
@@ -30,6 +31,7 @@ const {
   createBillSchema,
   updateBillSchema,
   createSplitBillSchema,
+  updateSplitBillSchema,
   addChatMessageSchema
 } = require("../validation/schemas");
 
@@ -356,6 +358,10 @@ const createBill = asyncHandler(async (req, res) => {
     });
   }
 
+  // Any visitor of the shared account can add bills.
+  const unpaid = await prisma.bill.count({ where: { userId: req.userId, status: { in: ["PENDING", "OVERDUE"] } } });
+  if (unpaid >= 20) throw httpError(409, "Bạn đang có 20 hóa đơn chưa trả. Trả bớt rồi thêm hóa đơn mới.");
+
   const bill = await prisma.bill.create({
     data: {
       userId: req.userId,
@@ -408,7 +414,18 @@ const getSplitBills = asyncHandler(async (req, res) => {
     res.set("X-NeoViet-Mode", "demo");
     return res.json(getDemoSplitBills(req.userId));
   }
-  res.json(await prisma.splitBill.findMany({ where: { creatorId: req.userId } }));
+  res.json(await prisma.splitBill.findMany({ where: { creatorId: req.userId }, orderBy: { createdAt: "desc" }, take: 50 }));
+});
+
+/** Marks one share as received (or not), or cancels the request. */
+const updateSplitBill = asyncHandler(async (req, res) => {
+  const change = validateBody(updateSplitBillSchema, req.body);
+  if (await shouldUseDemoFallback(req)) {
+    if (req.isMockToken === false) throw httpError(503, "Cơ sở dữ liệu tạm thời không khả dụng. Vui lòng thử lại sau.");
+    res.set("X-NeoViet-Mode", "demo");
+    return res.json({ ...applyChange(findDemo(getDemoSplitBills(req.userId), req.params.id, "Split bill not found"), change), mode: "demo" });
+  }
+  res.json(await changeSplitBill(prisma, req.userId, req.params.id, change));
 });
 
 const createSplitBill = asyncHandler(async (req, res) => {
@@ -527,7 +544,7 @@ module.exports = {
   getLoans, createLoan,
   getCards, createCard, toggleCardFreeze,
   getBills, createBill, updateBill, deleteBill,
-  getSplitBills, createSplitBill,
+  getSplitBills, createSplitBill, updateSplitBill,
   getRewards,
   getNotifications, markNotificationRead,
   getChatHistory, addChatMessage

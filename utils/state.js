@@ -112,6 +112,18 @@ const state = {
     }
   },
 
+  // Sau khi trả tiền: số dư và lịch sử phải đúng ngay trên mọi trang (phiên live).
+  async refreshMoney() {
+    if (this.isLiveSession()) await Promise.all([this.refreshAccounts(), this.refreshTransactions()]);
+  },
+
+  // Tài khoản trả tiền cho QR, hóa đơn, nạp điện thoại và ví: tài khoản thanh toán tiền đồng, mặc định trước.
+  payAccount() {
+    const vnd = this.accounts.filter((a) => a.currency === 'VND');
+    const checking = vnd.filter((a) => String(a.type).toLowerCase() === 'checking');
+    return checking.find((a) => a.isDefault) || checking[0] || vnd[0] || this.accounts[0];
+  },
+
   // Bảo đảm có danh sách tài khoản: phiên live luôn lấy số dư mới nhất, phiên demo dùng file demo.
   async ensureAccounts() {
     if (this.isLiveSession()) {

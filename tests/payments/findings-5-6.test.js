@@ -76,7 +76,8 @@ function loadPageInSandbox(relPath, { mode, user, elements = {}, querySelector =
       close: () => {}
     },
     state: {
-      accounts: [{ id: "acc-vnd-001", currency: "VND", balance: 5000000 }]
+      accounts: [{ id: "acc-vnd-001", currency: "VND", balance: 5000000 }],
+      payAccount() { return this.accounts[0]; }
     },
     auth: {
       getConnectionMode: () => mode,
@@ -181,21 +182,6 @@ describe("Review Finding 5 — PAYMENTS_ENCRYPTION_KEY, JWT_EXPIRES_IN=2h & Depl
 });
 
 describe("Review Finding 6 — Legacy BillPay & Topup UI Pages", () => {
-  it("bill-pay.js shows a Vietnamese VietQR Thu tiền notice (no fake bill) for real users", async () => {
-    const { page, container } = loadPageInSandbox("payment/bill-pay.js", {
-      mode: "live",
-      user: { id: "user-real-1", email: "real@example.com", phone: "0912345678" }
-    });
-
-    await page.render(container);
-
-    assert.match(container.innerHTML, /Thu tiền.*VietQR|VietQR.*Thu tiền/i, "Real users must see guidance to VietQR Thu tiền page");
-    assert.ok(container.innerHTML.includes("router.navigate('collect')"), "Notice must provide navigation to collect page");
-    assert.equal(container.innerHTML.includes("1.250.000"), false, "Real users must not see hardcoded fake bill 1.250.000");
-    assert.equal(container.innerHTML.includes("NỢ CƯỚC CHƯA THANH TOÁN"), false, "Real users must not see fake overdue bill banner");
-    assert.equal(container.innerHTML.includes("btn-pay-bill"), false, "Real users must not see legacy 501 submit button");
-  });
-
   it("bill-pay.js keeps the simulated flow with a visible 'Mô phỏng' badge for demo sessions", async () => {
     const billCalls = [];
     const billForm = makeElement("bill-form");
@@ -239,19 +225,6 @@ describe("Review Finding 6 — Legacy BillPay & Topup UI Pages", () => {
     assert.equal(billCalls.length, 1);
     assert.equal(billCalls[0].customerCode, "PE999888");
     assert.equal(billCalls[0].recurring, true);
-  });
-
-  it("topup.js shows a Vietnamese VietQR Thu tiền notice for real users", () => {
-    const { page, container } = loadPageInSandbox("payment/topup.js", {
-      mode: "live",
-      user: { id: "user-real-1", email: "real@example.com", phone: "0912345678" }
-    });
-
-    page.render(container);
-
-    assert.match(container.innerHTML, /Thu tiền.*VietQR|VietQR.*Thu tiền/i, "Real users must see guidance to VietQR Thu tiền page");
-    assert.ok(container.innerHTML.includes("router.navigate('collect')"), "Notice must provide navigation to collect page");
-    assert.equal(container.innerHTML.includes("btn-submit-topup"), false, "Real users must not see legacy 501 topup submit button");
   });
 
   it("topup.js keeps simulated flow with visible 'Mô phỏng' badge for demo sessions and submits the text input phone value", async () => {

@@ -183,12 +183,10 @@ const legacyCases = [
   ['payBill', { billerCode: 'EVN', amount: 100 }],
   ['settleSplitBill', { splitBillId: 'split-demo-001' }]
 ];
-for (const [name, body] of legacyCases) test(`legacy ${name} blocks real/outage users and labels mock results`, async () => {
-  for (const mock of [false, true]) {
-    const real = await invoke(payments[name], { isMockToken: false, userId: 'u', user: { mock }, body });
-    assert.equal(status(real), 501);
-    assert.match(real.error.message, /VietQR/);
-  }
+for (const [name, body] of legacyCases) test(`legacy ${name} refuses a signed-in user during an outage and labels demo results`, async () => {
+  const real = await invoke(payments[name], { isMockToken: false, userId: 'u', user: { mock: true }, body: name === 'payBill' ? { ...body, billId: 'b1' } : body });
+  assert.equal(status(real), 503);
+  assert.equal(real.body, undefined);
   const demo = await invoke(payments[name], { isMockToken: true, userId: 'mock-u', user: { mock: true }, body });
   assert.ok(status(demo) < 300);
   assert.equal(demo.body.simulated, true);

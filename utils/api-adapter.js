@@ -262,6 +262,23 @@ class APIAdapter {
     }
   }
 
+  /**
+   * Sends a payment with an Idempotency-Key, so it is paid once. Sending the same payment again after a lost answer uses the
+   * same key for two minutes; after an answer that it was paid, the next one is a new payment.
+   */
+  async payOnce(endpoint, data) {
+    const payment = `${endpoint} ${JSON.stringify(data)}`;
+    this._payKeys ||= new Map();
+    let held = this._payKeys.get(payment);
+    if (!held || Date.now() - held.at > 120000) {
+      held = { at: Date.now(), key: globalThis.crypto?.randomUUID ? crypto.randomUUID() : `pay-${Date.now()}-${Math.random().toString(36).slice(2)}` };
+      this._payKeys.set(payment, held);
+    }
+    const result = await this.request('POST', endpoint, data, { timeoutMs: 20000, headers: { 'Idempotency-Key': held.key } });
+    if (result) this._payKeys.delete(payment);
+    return result;
+  }
+
   // System Health & Auto-Wake APIs
   system = {
     health: (opts = {}) => {
@@ -395,21 +412,21 @@ class APIAdapter {
   topup = {
     list: () => this.request('GET', '/api/payment/topups'),
 
-    create: (data) => this.request('POST', '/api/payment/topups', data),
+    create: (data) => this.payOnce('/api/payment/topups', data),
   };
 
   // E-wallet APIs
   ewallet = {
     list: () => this.request('GET', '/api/payment/ewallet'),
 
-    create: (data) => this.request('POST', '/api/payment/ewallet', data),
+    create: (data) => this.payOnce('/api/payment/ewallet', data),
   };
 
   // QR Pay APIs
   qrpay = {
     list: () => this.request('GET', '/api/payment/qrpay'),
 
-    create: (data) => this.request('POST', '/api/payment/qrpay', data),
+    create: (data) => this.payOnce('/api/payment/qrpay', data),
   };
 
   // Scheduled Payments APIs
@@ -418,7 +435,7 @@ class APIAdapter {
 
     get: (id) => this.request('GET', `/api/payment/scheduled/${id}`),
 
-    create: (data) => this.request('POST', '/api/payment/scheduled', data),
+    create: (data) => this.payOnce('/api/payment/scheduled', data),
 
     update: (id, data) => this.request('PUT', `/api/payment/scheduled/${id}`, data),
 
@@ -491,16 +508,16 @@ class APIAdapter {
 
     update: (id, data) => this.request('PUT', `/api/bills/${id}`, data),
 
-    pay: (id, data = {}) => this.request('POST', '/api/payment/bill/pay', { billId: id, ...data }),
+    pay: (id, data = {}) => this.payOnce('/api/payment/bill/pay', { billId: id, ...data }),
   };
 
   // Compatibility aliases for payment pages
   billpay = {
     list: () => this.bills.list(),
 
-    create: (data) => this.request('POST', '/api/payment/bill/pay', data),
+    create: (data) => this.payOnce('/api/payment/bill/pay', data),
 
-    pay: (data) => this.request('POST', '/api/payment/bill/pay', data),
+    pay: (data) => this.payOnce('/api/payment/bill/pay', data),
   };
 
   payments = {
@@ -510,7 +527,7 @@ class APIAdapter {
 
     topup: (data) => this.topup.create(data),
 
-    payBill: (data) => this.request('POST', '/api/payment/bill/pay', data),
+    payBill: (data) => this.payOnce('/api/payment/bill/pay', data),
 
     settleSplitBill: (data) => this.request('POST', '/api/payment/split-bill/settle', data),
   };
@@ -522,6 +539,9 @@ class APIAdapter {
     get: (id) => this.request('GET', `/api/split-bills/${id}`),
 
     create: (data) => this.request('POST', '/api/split-bills', data),
+
+    // { member: index, paid } marks one share; { cancel: true } cancels the request
+    update: (id, change) => this.request('PATCH', `/api/split-bills/${encodeURIComponent(id)}`, change),
 
     settle: (id, data = {}) => this.request('POST', '/api/payment/split-bill/settle', { splitBillId: id, ...data }),
   };

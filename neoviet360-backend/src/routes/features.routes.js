@@ -35,6 +35,7 @@ router.delete("/bills/:id", authGuard, f.deleteBill);
 
 router.get("/split-bills", authGuard, f.getSplitBills);
 router.post("/split-bills", authGuard, f.createSplitBill);
+router.patch("/split-bills/:id", authGuard, f.updateSplitBill);
 
 router.get("/rewards", authGuard, f.getRewards);
 

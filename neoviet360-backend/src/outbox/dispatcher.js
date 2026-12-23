@@ -109,6 +109,17 @@ async function sweepExpiredIntents(prisma, { limit = 100, now = new Date(), budg
   );
 }
 
+/** Scheduled payments that are due. Isolated: a failure never stops the deliveries. */
+async function runSchedules(prisma, startedAt, budgetMs) {
+  try {
+    const { runDueSchedules } = require("../payments/schedules");
+    const txOptions = sweepTxOptions(budgetMs);
+    return await runDueSchedules(prisma, { now: new Date(startedAt), budgetMs: txOptions.timeout, txOptions });
+  } catch (err) {
+    return { error: String((err && (err.code || err.name)) || "error") };
+  }
+}
+
 let localRuns = 0; // fallback when the run counter cannot be read (e.g. migration not applied yet)
 
 /**
@@ -161,6 +172,7 @@ async function runDispatch({
   }
   const recoveryBudget = Math.min(CARD_RECOVERY_DEFAULTS.maxShareMs, Math.floor(budgetMs * CARD_RECOVERY_DEFAULTS.shareRatio));
   const cardRecoveryResult = await runCardRecovery(recover, recoveryBudget);
+  const scheduled = await runSchedules(prisma, startedAt, budgetMs);
   const hardStop = deadline - 1_000;
   const rawDb = outbox.fromPrisma(prisma);
   let slowestStatementMs = 0;
@@ -220,7 +232,7 @@ async function runDispatch({
     }
     if (!leased) break;
   }
-  return { topics, totals, expiry, card_recovery: cardRecoveryResult };
+  return { topics, totals, expiry, scheduled, card_recovery: cardRecoveryResult };
 }
 
 /** Bearer secret check: OUTBOX_DISPATCH_SECRET (pg_cron, GitHub) or CRON_SECRET (Vercel cron); fails closed when neither is set. */

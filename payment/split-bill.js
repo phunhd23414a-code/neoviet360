@@ -43,7 +43,109 @@ const SplitBillPage = {
           <div class="pay-actions">${UI.button('Tạo yêu cầu chia tiền', { kind: 'main', id: 'btn-split', block: true, attrs: 'onclick="SplitBillPage.confirm()"' })}</div>
         </section>
       </div>
+      ${UI.section({ title: 'Yêu cầu đã tạo', note: 'Đánh dấu khi bạn đã nhận tiền của từng người. Số dư tài khoản không đổi.', body: `<div id="split-list">${UI.loading(2)}</div>` })}
     `);
+    SplitBillPage.loadList();
+  },
+
+  // ---- Requests already made ----
+  _requests: [],
+  _demoFor: '', // the demo stores nothing on the server: its changes stay in this tab, for this user
+
+  STATUS: { OPEN: ['Đang chờ', 'note'], SETTLED: ['Đã nhận đủ', 'ok'], CANCELLED: ['Đã hủy', ''] },
+
+  _isPaid: (member) => member.paid === true || member.status === 'paid',
+
+  loadList: async () => {
+    const box = document.getElementById('split-list');
+    const user = String(auth.getUser()?.id || '');
+    if (state.isLiveSession() || SplitBillPage._demoFor !== user) {
+      try {
+        SplitBillPage._requests = await api.splitBills.list() || [];
+        SplitBillPage._demoFor = state.isLiveSession() ? '' : user;
+      } catch (error) {
+        if (!box?.isConnected) return;
+        box.innerHTML = UI.problem(UI.errorText(error), { retryId: 'btn-split-retry' });
+        document.getElementById('btn-split-retry').addEventListener('click', SplitBillPage.loadList);
+        return;
+      }
+    }
+    SplitBillPage._drawList();
+  },
+
+  _drawList: () => {
+    const box = document.getElementById('split-list');
+    if (!box) return; // the user has left the page
+    if (!SplitBillPage._requests.length) {
+      box.innerHTML = UI.empty('Chưa có yêu cầu nào', { icon: 'split', text: 'Yêu cầu bạn tạo sẽ hiện ở đây để theo dõi ai đã trả.' });
+      return;
+    }
+    box.innerHTML = UI.rows(SplitBillPage._requests.map((bill) => {
+      const members = bill.members || [];
+      const owed = members.filter((m) => !SplitBillPage._isPaid(m)).reduce((sum, m) => sum + Number(m.amount), 0);
+      const [label, tone] = SplitBillPage.STATUS[bill.status] || [bill.status, ''];
+      const open = bill.status !== 'CANCELLED';
+      return `<div class="pay-item pay-item-wide" data-split="${UI.esc(bill.id)}">
+        <div><b>${UI.esc(bill.title)}</b><small>${new Date(bill.createdAt).toLocaleDateString('vi-VN')}, ${members.filter(SplitBillPage._isPaid).length}/${members.length} người đã trả${open && owed ? `, còn ${UI.money(owed)}` : ''}</small></div>
+        <div class="pay-item-money"><b class="nv-num">${UI.money(bill.totalAmount)}</b><small>Tổng hóa đơn</small></div>
+        ${open ? `<div class="pay-split-members">${UI.rows(members.map((m, i) => UI.toggle({
+          label: m.name, note: `${UI.money(m.amount)}, ${SplitBillPage._isPaid(m) ? 'đã nhận' : 'chưa nhận'}`, on: SplitBillPage._isPaid(m), attrs: `data-member="${i}" aria-label="Đã nhận tiền của ${UI.esc(m.name)}, ${UI.money(m.amount)}"`
+        })))}</div>` : ''}
+        <div class="pay-item-tail">${UI.status(label, tone)}${bill.status === 'OPEN' ? UI.button('Hủy yêu cầu', { kind: 'danger', attrs: `data-cancel-split aria-label="Hủy yêu cầu ${UI.esc(bill.title)}"` }) : ''}</div>
+      </div>`;
+    }));
+    box.querySelectorAll('[data-split]').forEach((item) => {
+      const id = item.dataset.split;
+      item.querySelectorAll('[data-member]').forEach((button) => button.addEventListener('click', async () => {
+        button.disabled = true;
+        const change = { member: Number(button.dataset.member), paid: button.getAttribute('aria-checked') !== 'true' };
+        try {
+          await SplitBillPage._change(id, change);
+          document.querySelector(`[data-split="${CSS.escape(id)}"] [data-member="${change.member}"]`)?.focus({ preventScroll: true }); // the list was drawn again
+        } catch (error) {
+          button.disabled = false;
+          Toast.error(UI.errorText(error, 'Chưa lưu được. Bạn thử lại nhé.'));
+        }
+      }));
+      item.querySelector('[data-cancel-split]')?.addEventListener('click', () => SplitBillPage._cancel(id));
+    });
+  },
+
+  _change: async (id, change) => {
+    const at = SplitBillPage._requests.findIndex((bill) => String(bill.id) === String(id));
+    const bill = SplitBillPage._requests[at];
+    let next;
+    if (state.isLiveSession()) {
+      next = await api.splitBills.update(id, change);
+      if (!next) return; // signed out meanwhile
+    } else if (change.cancel) {
+      next = { status: 'CANCELLED' };
+    } else {
+      const members = bill.members.map((m, i) => ({ ...m, paid: i === change.member ? change.paid : SplitBillPage._isPaid(m), status: undefined }));
+      next = { members, status: members.every((m) => m.paid) ? 'SETTLED' : 'OPEN' };
+    }
+    SplitBillPage._requests[at] = { ...bill, ...next };
+    SplitBillPage._drawList();
+  },
+
+  _cancel: (id) => {
+    const bill = SplitBillPage._requests.find((it) => String(it.id) === String(id));
+    UI.dialog({
+      title: 'Hủy yêu cầu chia tiền?',
+      body: `<p>${UI.esc(bill.title)}, ${UI.money(bill.totalAmount)}. Yêu cầu vẫn nằm trong danh sách với trạng thái Đã hủy.</p><div id="split-cancel-problem"></div>`,
+      actions: `${UI.button('Giữ lại', { attrs: 'data-do="close"' })}${UI.button('Hủy yêu cầu', { kind: 'danger-main', id: 'btn-confirm-cancel-split' })}`
+    });
+    const button = document.getElementById('btn-confirm-cancel-split');
+    button.addEventListener('click', async () => {
+      const ready = UI.busy(button, 'Đang hủy…');
+      try {
+        await SplitBillPage._change(id, { cancel: true });
+        Modal.close();
+      } catch (error) {
+        ready();
+        document.getElementById('split-cancel-problem').innerHTML = UI.notice(UI.errorText(error, 'Chưa hủy được yêu cầu.'), { tone: 'bad' });
+      }
+    });
   },
 
   toggleFriend: (el) => {
@@ -109,11 +211,15 @@ const SplitBillPage = {
     const { each, you, extra } = SplitBillPage.shares(totalAmount, friends.length);
 
     try {
-      await api.splitBills.create({
+      const created = await api.splitBills.create({
         title: note,
         totalAmount,
         members: friends.map(({ id, name }) => ({ id, name, amount: each, status: 'pending' }))
       });
+      if (created?.id) {
+        SplitBillPage._requests = [created, ...SplitBillPage._requests];
+        SplitBillPage._drawList();
+      }
       UI.dialog({
         title: 'Đã tạo yêu cầu chia tiền',
         body: `<p class="nv-muted">${UI.esc(note)}</p>${UI.amount(totalAmount, { size: 'md' })}

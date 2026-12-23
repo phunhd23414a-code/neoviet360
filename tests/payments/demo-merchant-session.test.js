@@ -297,6 +297,30 @@ describe("Demo Mock Session — Fixed Demo Merchant Provisioning & Guards", () =
     assert.equal(fakeDb.getState().merchants.get(merchantId).webhookSecretHash, originalSecretHash);
   });
 
+  it("the public admin account finds the same locked demo shop ready, with the simulator; a private account does not", async () => {
+    process.env.PAYMENTS_SIMULATOR = "1";
+    fakeDb.seedUser({ id: "admin-live", email: "admin@neoviet360.vn", name: "Admin", passwordHash: realPasswordHash, provider: "LOCAL", kycStatus: "VERIFIED", createdAt: new Date() });
+    const as = (token) => (method, path, body) => sendReq(server, { method, path: `/api/v1/${path}`, headers: { Authorization: `Bearer ${token}` }, body });
+    const admin = as(signJwt({ sub: "admin-live", email: "admin@neoviet360.vn", name: "Admin" }));
+    const shop = await admin("GET", "merchants/me");
+    assert.equal(shop.status, 200, shop.raw);
+    assert.equal(shop.json.merchant.accountNumber, EXPECTED_DEMO_PROFILE.accountNumber);
+    assert.equal(shop.json.simulatorEnabled, true);
+
+    const intent = await admin("POST", "merchants/me/payment-intents", { amountVnd: 45000 });
+    const paid = await admin("POST", "merchants/me/simulate-bank-event", { amountVnd: 45000, content: intent.json.referenceCode });
+    assert.equal(paid.json.intentStatus, "PAID", paid.raw);
+
+    const own = { name: "Shop", bankBin: "970415", accountNumber: "9999888877", accountName: "STRANGER" };
+    assert.equal((await admin("PUT", "merchants/me", own)).status, 403);
+    assert.equal((await admin("POST", "merchants/me/api-keys", { name: "k" })).status, 403);
+    assert.equal((await admin("POST", "merchants/me/webhook-secret/rotate", {})).status, 403);
+
+    const owner = await as(realUserToken)("GET", "merchants/me");
+    assert.equal(owner.json.merchant, null);
+    assert.equal(owner.json.simulatorEnabled, false);
+  });
+
   it("resets a pre-existing tampered demo merchant row back to DEMO_MERCHANT_PROFILE", async () => {
     const demoToken = await loginAsDemo();
 

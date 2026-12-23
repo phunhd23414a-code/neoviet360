@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const { extractIdempotencyKey } = require("../utils/idempotency");
+const { isSharedAccount } = require("../utils/dbHealth");
 const { VIETNAM_BANKS } = require("../payments/vietqr");
 const {
   serializeMerchant,
@@ -27,12 +28,16 @@ function isSimulatorEnabled() {
   return process.env.PAYMENTS_SIMULATOR === "1";
 }
 
-function isMockMerchantSession(req) {
-  return req?.isMockToken === true;
+/**
+ * Sessions that use the shared demo shop: the demo login, and the public admin account of the login page. Anybody can sign
+ * in to that one, so it gets no shop of its own (a stranger's bank account or webhook key), only the locked sample shop.
+ */
+function usesDemoShop(req) {
+  return req?.isMockToken === true || (req?.isMockToken === false && !req.user?.mock && isSharedAccount(req.user));
 }
 
 async function requireMerchantForRequest(req) {
-  if (isMockMerchantSession(req)) {
+  if (usesDemoShop(req)) {
     return ensureDemoMerchant();
   }
   return requireUserMerchant(req.userId);
@@ -127,19 +132,19 @@ const listBanks = asyncHandler(async (_req, res) => {
 });
 
 const getMyMerchant = asyncHandler(async (req, res) => {
-  const isMock = isMockMerchantSession(req);
-  const merchant = isMock ? await ensureDemoMerchant() : await getMerchantForUser(req.userId);
+  const demoShop = usesDemoShop(req);
+  const merchant = demoShop ? await ensureDemoMerchant() : await getMerchantForUser(req.userId);
   return res.json({
     activated: true,
-    demoMode: isMock,
-    simulatorEnabled: isMock && isSimulatorEnabled(),
+    demoMode: demoShop,
+    simulatorEnabled: demoShop && isSimulatorEnabled(),
     merchant: serializeMerchant(merchant),
     banks: VIETNAM_BANKS
   });
 });
 
 const upsertMyMerchant = asyncHandler(async (req, res) => {
-  if (isMockMerchantSession(req)) {
+  if (usesDemoShop(req)) {
     throw httpError(403, "Cửa hàng Demo dùng thông tin cố định, không thể chỉnh sửa.");
   }
   const result = await upsertMerchantForUser(req.userId, req.body || {});
@@ -150,7 +155,7 @@ const upsertMyMerchant = asyncHandler(async (req, res) => {
 });
 
 const rotateMyWebhookSecret = asyncHandler(async (req, res) => {
-  if (isMockMerchantSession(req)) {
+  if (usesDemoShop(req)) {
     throw httpError(
       403,
       "Phiên Demo dùng chung không được phép xoay khóa bảo mật Webhook của cửa hàng Demo."
@@ -175,7 +180,7 @@ const listMyApiKeys = asyncHandler(async (req, res) => {
 });
 
 const createMyApiKey = asyncHandler(async (req, res) => {
-  if (isMockMerchantSession(req)) {
+  if (usesDemoShop(req)) {
     throw httpError(403, "Phiên Demo dùng chung không được phép tạo khóa API cho cửa hàng Demo.");
   }
   const merchant = await requireUserMerchant(req.userId);
@@ -185,7 +190,7 @@ const createMyApiKey = asyncHandler(async (req, res) => {
 });
 
 const revokeMyApiKey = asyncHandler(async (req, res) => {
-  if (isMockMerchantSession(req)) {
+  if (usesDemoShop(req)) {
     throw httpError(403, "Phiên Demo dùng chung không được phép thu hồi khóa API của cửa hàng Demo.");
   }
   const merchant = await requireUserMerchant(req.userId);
@@ -257,7 +262,7 @@ const simulateBankEvent = asyncHandler(async (req, res) => {
   if (!isSimulatorEnabled()) {
     throw httpError(404, "Bank event simulator is disabled");
   }
-  if (!isMockMerchantSession(req)) {
+  if (!usesDemoShop(req)) {
     throw httpError(403, "Mô phỏng chỉ dành cho phiên Demo và cửa hàng Demo dùng chung.");
   }
   const merchant = await ensureDemoMerchant();

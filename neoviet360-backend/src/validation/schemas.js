@@ -200,6 +200,11 @@ const createSplitBillSchema = z
     message: "Tổng các phần chia không được lớn hơn hóa đơn."
   });
 
+const updateSplitBillSchema = z.union([
+  z.object({ member: z.number().int().min(0).max(49), paid: z.boolean() }).strict(),
+  z.object({ cancel: z.literal(true) }).strict()
+]);
+
 // ==================== CHAT & CARBON ====================
 const addChatMessageSchema = z
   .object({
@@ -387,6 +392,7 @@ module.exports = {
   createBillSchema,
   updateBillSchema,
   createSplitBillSchema,
+  updateSplitBillSchema,
   addChatMessageSchema,
   addCarbonTrackSchema,
   createTopupSchema,

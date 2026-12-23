@@ -3,17 +3,18 @@ const EwalletPage = {
   MIN: 10_000,
 
   render: (container) => {
+    const live = state.isLiveSession();
     const accounts = state.accounts || [];
     const wallet = accounts.find((a) => String(a.type).toLowerCase() === 'wallet');
-    const source = accounts[0]; // the account the request below names
+    const source = state.payAccount(); // the account the request below names
     container.innerHTML = UI.page(`
       ${UI.pageHead({ title: 'Ví NeoViet', back: 'payments', actions: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge' }) })}
       <section class="nv-mint" aria-label="Số dư ví">
         <p>Số dư ví</p>
-        ${wallet ? UI.amount(wallet.balance, { currency: wallet.currency || 'VND', size: 'lg' }) : '<p class="nv-h2">Chưa có ví trong tài khoản này</p>'}
+        ${wallet ? UI.amount(wallet.balance, { currency: wallet.currency || 'VND', size: 'lg' }) : '<p class="nv-h2">Chưa có ví</p><p>Ví được tạo khi bạn nạp tiền lần đầu.</p>'}
       </section>
       <section class="nv-section" aria-label="Nạp hoặc rút tiền">
-        ${state.isLiveSession() ? `<div id="ewallet-unavailable-notice">${UI.empty('Nạp và rút tiền ví chưa hỗ trợ giao dịch thật', { icon: 'info', text: 'Phần này mới chỉ chạy trong bản Demo. Nếu cần nhận tiền qua ngân hàng, bạn dùng trang Thu tiền VietQR.', action: UI.button('Mở trang Thu tiền VietQR', { kind: 'main', icon: 'store', go: 'collect' }) })}</div>` : `<form id="ewallet-form" class="nv-form" novalidate>
+        <form id="ewallet-form" class="nv-form" novalidate>
           <div class="nv-f">
             <label for="ewallet-amount-input">Số tiền muốn nạp hoặc rút</label>
             <div class="nv-input-box"><input type="number" inputmode="numeric" id="ewallet-amount-input" class="nv-input-money" data-money="" min="10000" required placeholder="0" autocomplete="off" aria-describedby="ewallet-amount-input-help ewallet-amount-input-error"><span class="nv-input-unit" aria-hidden="true">₫</span></div>
@@ -26,11 +27,11 @@ const EwalletPage = {
             ${UI.button('Nạp tiền', { id: 'btn-ewallet-topup', kind: 'main' })}
           </div>
         </form>
-        <p class="nv-f-help">Màn hình mô phỏng: chỉ lưu lịch sử thử nghiệm, không thay đổi số dư thật.</p>`}
+        <p class="nv-f-help">${live ? 'Tiền mô phỏng: chuyển giữa ví và tài khoản liên kết bên dưới, tối đa 5 triệu đồng mỗi lần.' : 'Màn hình mô phỏng: chỉ lưu lịch sử thử nghiệm, không thay đổi số dư thật.'}</p>
       </section>
       ${source ? UI.section({ title: 'Tài khoản liên kết', body: UI.rows([UI.row({ icon: 'landmark', title: source.name || 'Tài khoản', note: source.accountNumber || '', value: UI.money(source.balance, source.currency), valueClass: 'nv-num' })]) }) : ''}
     `, { narrow: true });
-    if (!state.isLiveSession()) EwalletPage.bindEvents();
+    EwalletPage.bindEvents(container);
   },
 
   _readAmount() {
@@ -43,7 +44,7 @@ const EwalletPage = {
     return null;
   },
 
-  bindEvents: () => {
+  bindEvents: (container) => {
     const problem = document.getElementById('ewallet-problem');
     const runAction = async (action, btnId, verb) => {
       const amount = EwalletPage._readAmount();
@@ -52,12 +53,19 @@ const EwalletPage = {
       problem.replaceChildren();
       const ready = UI.busy(document.getElementById(btnId));
       try {
-        await api.ewallet.create({
+        const moved = await api.ewallet.create({
           toWallet: `VNPAY-E (${action})`,
           action,
           amount,
-          accountId: state.accounts?.[0]?.id || 'acc-main-001'
+          accountId: state.payAccount()?.id || 'acc-main-001'
         });
+        if (!moved) return; // signed out meanwhile
+        if (state.isLiveSession()) {
+          await state.refreshMoney();
+          if (state.currentPage === 'ewallet') EwalletPage.render(container); // both balances changed
+          Toast.success(`Đã ${verb} ${UI.money(amount)} (mô phỏng)`);
+          return;
+        }
         UI.dialog({
           title: `Đã ghi nhận ${verb} (mô phỏng)`,
           body: `${UI.amount(amount, { size: 'md' })}<p class="nv-muted">Không có khoản tiền thật nào được trừ hoặc cộng.</p>`,

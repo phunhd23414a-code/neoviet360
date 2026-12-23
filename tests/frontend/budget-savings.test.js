@@ -1,4 +1,4 @@
-// Budget, savings goals, tax export and the live notices of QR and wallet pages, driven through the real app.
+// Budget, savings goals, and tax export, driven through the real app.
 const { afterEach, describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { openApp, liveBackend, signIn, squash } = require('./harness');
@@ -98,15 +98,4 @@ describe('tax export', () => {
     assert.deepEqual([...col('Số tiền gốc')], [35_000_000, -15.99, -5_000_000, -90_000, -80_000]);
     assert.equal(rows[0][0], '10/06/2026');
   });
-});
-
-describe('payments without a live service', () => {
-  for (const [page, form, notice] of [['qr-pay', 'qr-pay-form', 'qr-pay-unavailable-notice'], ['ewallet', 'ewallet-form', 'ewallet-unavailable-notice']]) {
-    it(`${page}: a live session is told at once instead of after filling in the form`, async () => {
-      await live();
-      go(page);
-      await app.waitFor(() => app.document.getElementById(notice), 'the notice');
-      assert.equal(app.document.getElementById(form), null);
-    });
-  }
 });

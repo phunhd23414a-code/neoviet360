@@ -21,32 +21,17 @@ const TopupPage = {
 
   _icon: (name, className = '') => `<i data-lucide="${name}" class="nv-i ${className}"></i>`,
 
-  _head: (badge) => `
+  _head: () => `
     <header class="nv-page-head">
       <div class="nv-page-title">${BackButton.render('payments')}<div><h1>Nạp tiền điện thoại</h1></div></div>
-      ${badge ? '<div class="nv-page-actions"><span data-simulation-badge class="nv-status" data-tone="note" title="Dữ liệu mô phỏng, không phải tiền thật">Mô phỏng</span></div>' : ''}
+      <div class="nv-page-actions"><span data-simulation-badge class="nv-status" data-tone="note" title="Dữ liệu mô phỏng, không phải tiền thật">Mô phỏng</span></div>
     </header>`,
 
   render: (container) => {
-    if (!TopupPage._isDemoSession()) {
-      container.innerHTML = `
-        <div class="nv nv-page">
-          ${TopupPage._head(false)}
-          <div class="nv-blank" id="topup-unavailable-notice">
-            <span class="nv-ring">${TopupPage._icon('info')}</span>
-            <b>Nạp tiền điện thoại chưa hỗ trợ giao dịch thật</b>
-            <p>Phần này mới chỉ chạy trong bản Demo. Nếu cần nhận tiền qua ngân hàng, bạn dùng trang Thu tiền VietQR.</p>
-            <button type="button" id="btn-goto-collect-topup" class="nv-btn nv-btn-main" onclick="router.navigate('collect')">${TopupPage._icon('store')}<span>Mở trang Thu tiền VietQR</span></button>
-          </div>
-        </div>
-      `;
-      if (window.lucide) lucide.createIcons();
-      return;
-    }
-
+    const demo = TopupPage._isDemoSession();
     container.innerHTML = `
       <div class="nv nv-page nv-page-narrow">
-        ${TopupPage._head(true)}
+        ${TopupPage._head()}
         <form id="topup-form" class="nv-form">
           <div class="nv-f">
             <label for="topup-phone-input">Số điện thoại</label>
@@ -61,7 +46,7 @@ const TopupPage = {
           </div>
           <div id="topup-problem"></div>
           <button id="btn-submit-topup" type="button" class="nv-btn nv-btn-main nv-btn-block"><span>Nạp 100.000 ₫</span></button>
-          <p class="nv-f-help">Đây là giao dịch mô phỏng để dùng thử, không trừ tiền trong tài khoản thật.</p>
+          <p class="nv-f-help">${demo ? 'Đây là giao dịch mô phỏng để dùng thử, không trừ tiền trong tài khoản thật.' : 'Đây là tiền mô phỏng: số dư trong ứng dụng giảm, điện thoại không được nạp thật.'}</p>
         </form>
       </div>
     `;
@@ -115,25 +100,28 @@ const TopupPage = {
           state.accounts = await api.accounts.list();
         }
 
-        const sourceAccount = state.accounts.find((acc) => acc.currency === 'VND') || state.accounts[0];
+        const sourceAccount = state.payAccount();
         if (!sourceAccount?.id) {
           throw new Error('Không tìm thấy tài khoản nguồn để nạp tiền');
         }
 
-        await api.topup.create({
+        const paid = await api.topup.create({
           phoneNumber,
           amount: parseInt(amount, 10) * 1000,
           accountId: sourceAccount.id,
           provider: 'mobile'
         });
+        if (!paid) return; // signed out meanwhile
+        const demo = TopupPage._isDemoSession();
+        if (!demo) await state.refreshMoney();
 
         Modal.open(`<div class="nv nv-dialog">
           <div class="nv-dialog-head"><h2>Đã nạp tiền (mô phỏng)</h2>
             <button type="button" class="nv-tool" data-do="close" aria-label="Đóng">${TopupPage._icon('x')}</button></div>
           <div class="nv-dialog-body">
             <span class="nv-amount nv-amount-md">${amount}.000 ₫</span>
-            <dl class="nv-facts"><div><dt>Số điện thoại</dt><dd>${TopupPage._esc(phoneNumber)}</dd></div></dl>
-            <p class="nv-muted">Đã ghi nhận nạp mô phỏng, không có tiền thật bị trừ.</p>
+            <dl class="nv-facts"><div><dt>Số điện thoại</dt><dd>${TopupPage._esc(phoneNumber)}</dd></div>${demo ? '' : `<div><dt>Số dư còn lại</dt><dd>${Number(paid.balance).toLocaleString('vi-VN')} ₫</dd></div>`}</dl>
+            <p class="nv-muted">${demo ? 'Đã ghi nhận nạp mô phỏng, không có tiền thật bị trừ.' : 'Tiền mô phỏng đã trừ vào số dư. Khoản này có trong Lịch sử.'}</p>
           </div>
           <div class="nv-dialog-foot">
             <button type="button" class="nv-btn" data-do="close"><span>Đóng</span></button>

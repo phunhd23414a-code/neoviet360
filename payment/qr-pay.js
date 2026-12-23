@@ -4,14 +4,33 @@ const QRPayPage = {
 
   _link: () => `https://neoviet360.vn/pay/${auth.getUser()?.id || 'MERCHANT'}`,
 
+  /** The amount and the receiving account inside a VietQR text; null for anything else. */
+  readCode: (text) => {
+    if (!text.startsWith('000201')) return null;
+    const fields = (part = '') => {
+      const out = {};
+      for (let i = 0; i + 4 <= part.length;) {
+        const length = Number(part.slice(i + 2, i + 4));
+        if (!Number.isInteger(length)) break;
+        out[part.slice(i, i + 2)] = part.slice(i + 4, i + 4 + length);
+        i += 4 + length;
+      }
+      return out;
+    };
+    const root = fields(text);
+    return { amount: Number(root['54']) || 0, account: fields(fields(root['38'])['01'])['01'] || '' };
+  },
+
   render: (container) => {
     const phone = auth.getUser()?.phone;
+    const live = state.isLiveSession();
+    const source = state.payAccount();
     container.innerHTML = UI.page(`
       ${UI.pageHead({ title: 'Thanh toán QR', back: 'payments', actions: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge' }) })}
       <div class="nv-split">
         <section class="pay-form" aria-label="Trả tiền theo mã QR">
           <div class="nv-section-head"><h2>Trả tiền theo mã QR</h2></div>
-          ${state.isLiveSession() ? `<div id="qr-pay-unavailable-notice">${UI.empty('Trả tiền bằng mã QR chưa hỗ trợ giao dịch thật', { icon: 'info', text: 'Phần này mới chỉ chạy trong bản Demo. Mã nhận tiền của bạn vẫn xem được trên trang này.' })}</div>` : `<form id="qr-pay-form" class="nv-form" novalidate>
+          <form id="qr-pay-form" class="nv-form" novalidate>
             <div class="nv-f">
               <label for="qr-amount-input">Số tiền</label>
               <div class="nv-input-box"><input type="number" inputmode="numeric" id="qr-amount-input" class="nv-input-money" data-money="" min="1000" required placeholder="0" autocomplete="off" aria-describedby="qr-amount-input-help qr-amount-input-error"><span class="nv-input-unit" aria-hidden="true">₫</span></div>
@@ -23,7 +42,7 @@ const QRPayPage = {
             <div id="qr-problem"></div>
             ${UI.button('Thanh toán', { kind: 'main', type: 'submit', id: 'btn-qr-submit', block: true })}
           </form>
-          <p class="nv-f-help">Đây là luồng mô phỏng, không trừ tiền trong tài khoản thật.</p>`}
+          <p class="nv-f-help">${live && source ? `Trả từ ${UI.esc(source.name)}, số dư ${UI.money(source.balance)}. Đây là tiền mô phỏng, tối đa 5 triệu đồng mỗi lần.` : 'Đây là luồng mô phỏng, không trừ tiền trong tài khoản thật.'}</p>
         </section>
         <section class="pay-mine" aria-label="Mã nhận tiền cá nhân">
           <div class="nv-section-head"><h2>Mã nhận tiền cá nhân</h2></div>
@@ -35,13 +54,19 @@ const QRPayPage = {
       </div>
     `);
     QRPayPage.generateQR();
-    if (!state.isLiveSession()) QRPayPage.bindEvents();
+    QRPayPage.bindEvents();
   },
 
   bindEvents: () => {
     const amountInput = document.getElementById('qr-amount-input');
     ['qr-amount-input', 'qr-merchant-name', 'qr-data-input'].forEach((id) =>
       document.getElementById(id).addEventListener('input', () => UI.fieldError(id)));
+    // A pasted VietQR text says who gets how much.
+    document.getElementById('qr-data-input').addEventListener('input', (e) => {
+      const code = QRPayPage.readCode(e.target.value.trim());
+      if (code?.amount) MoneyInput.set(amountInput, code.amount);
+      if (code?.account) document.getElementById('qr-merchant-name').value = `Tài khoản ${code.account}`;
+    });
 
     document.getElementById('qr-pay-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -65,17 +90,20 @@ const QRPayPage = {
       problem.replaceChildren();
       const ready = UI.busy(document.getElementById('btn-qr-submit'));
       try {
-        await api.qrpay.create({
+        const paid = await api.qrpay.create({
           amount,
           qrData,
           merchantName: merchantName || 'VietQR NeoViet',
-          accountId: state.accounts?.[0]?.id || 'acc-main-001'
+          accountId: state.payAccount()?.id || 'acc-main-001'
         });
+        if (!paid) return; // signed out meanwhile
+        const live = state.isLiveSession();
+        await state.refreshMoney();
         UI.dialog({
-          title: 'Đã ghi nhận (mô phỏng)',
+          title: live ? 'Đã trả tiền (mô phỏng)' : 'Đã ghi nhận (mô phỏng)',
           body: `${UI.amount(amount, { size: 'md' })}
-            ${UI.facts([['Người nhận', merchantName]])}
-            ${UI.notice('Đây là giao dịch mô phỏng, không trừ số dư tài khoản thật.')}`,
+            ${UI.facts([['Người nhận', merchantName], live && ['Số dư còn lại', UI.money(paid.balance)]])}
+            ${UI.notice(live ? 'Tiền mô phỏng đã trừ vào số dư. Khoản này có trong Lịch sử.' : 'Đây là giao dịch mô phỏng, không trừ số dư tài khoản thật.')}`,
           actions: `${UI.button('Đóng', { attrs: 'data-do="close"' })}${UI.button('Về trang chủ', { kind: 'main', attrs: 'onclick="Modal.close(); router.navigate(\'dashboard\')"' })}`
         });
       } catch (error) {

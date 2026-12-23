@@ -36,6 +36,8 @@ before(async () => {
       $$ INSERT INTO net.calls (url, headers, ms) VALUES ($1, $4, $5) RETURNING id $$;`);
   await pg.exec(sqlOf(NAME));
   await pg.exec(sqlOf(NAME));
+  await pg.exec(sqlOf('20261224010000_simulated_payments'));
+  await pg.exec(sqlOf('20261224010000_simulated_payments'));
   await pg.exec(`CREATE TABLE cron.job_run_details (end_time timestamptz)`);
   await pg.exec(sqlOf('20261223123000_cron_housekeeping'));
   await pg.exec(sqlOf('20261223123000_cron_housekeeping'));
@@ -93,4 +95,17 @@ test('daily jobs trim the run log and finished attempt counters, and nothing new
   for (const { command } of rows) await pg.exec(command);
   assert.equal((await pg.query('SELECT 1 FROM cron.job_run_details')).rows.length, 1);
   assert.deepEqual((await pg.query('SELECT key FROM auth_rate_limits')).rows, [{ key: 'open' }]);
+});
+
+test('a scheduled payment that is due also wakes the dispatcher; a paused or later one does not', async () => {
+  await pg.exec(`INSERT INTO users(id,email,name,updated_at) VALUES ('u1','a@test','A',now());
+    INSERT INTO accounts(id,user_id,type,name,balance,account_number,updated_at) VALUES ('a1','u1','CHECKING','A',1,'1',now());
+    INSERT INTO scheduled_payments(id,user_id,account_id,type,recipient,amount,frequency,next_run_at,is_active) VALUES ('s1','u1','a1','topup','x',1,'DAILY','2027-01-01 00:06',true)`);
+  for (const [set, expected] of [['is_active = true', true], ['is_active = false', false], ["is_active = true, next_run_at = '2027-01-01 00:08'", false]]) {
+    await pg.exec(`UPDATE scheduled_payments SET ${set}`);
+    assert.equal((await fire(QUIET)) !== null, expected, set);
+  }
+  await pg.exec("DELETE FROM users WHERE id = 'u1'");
+  const { rows } = await pg.query("SELECT schedule, command FROM cron.job WHERE jobname = 'refill-sample-account'");
+  assert.deepEqual(rows, [{ schedule: '12 * * * *', command: 'SELECT ops.refill_sample_account()' }]);
 });
