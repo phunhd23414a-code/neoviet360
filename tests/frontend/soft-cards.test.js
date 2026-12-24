@@ -28,3 +28,11 @@ test('"Thêm" on the payment page opens the form that saves a recipient', async 
   await app.waitFor(() => app.document.getElementById('recipient-form'), 'the form');
   assert.ok(app.shows('Lưu người nhận'));
 });
+
+test('the name of the browser tab is the title alone, without the label beside it', async () => {
+  app = await openApp(liveBackend());
+  await signIn(app);
+  app.window.router.navigate('marketplace');
+  assert.match(app.document.querySelector('h1').textContent, /Mô phỏng/);
+  assert.equal(app.document.title, 'Hệ sinh thái - NeoViet 360');
+});

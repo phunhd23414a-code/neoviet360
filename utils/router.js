@@ -214,7 +214,7 @@ const router = {
         mainContent.innerHTML = UI.page(UI.empty('Không tìm thấy trang này', { icon: 'search', action: UI.button('Về trang chủ', { kind: 'main', go: 'dashboard' }) }));
       }
 
-      const heading = mainContent.querySelector('h1')?.textContent.trim();
+      const heading = mainContent.querySelector('h1')?.firstChild?.textContent.trim(); // without the label "Mô phỏng" after it
       document.title = page === 'dashboard' || !heading ? router._title : `${heading} - NeoViet 360`;
       // The clicked link is gone after the redraw: keyboard and screen reader users go on from the new page.
       if (moved) mainContent.focus({ preventScroll: true });
