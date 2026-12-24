@@ -26,7 +26,7 @@ const normalizeTransaction = (row) => {
     amount: Number(row.amount) || 0,
     currency: safeText(row.currency || 'VND'),
     category: safeText(TX_CATEGORIES[category] || category),
-    merchant: text,
+    merchant: isOrder ? text.split(', giá ')[0] : text, // 'Mua 100 FPT'; price and fees stay in the note
     note: text,
     status: TX_STATUS[String(row.status).toLowerCase()] || 'failed',
     timestamp: row.createdAt

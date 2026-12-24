@@ -224,7 +224,7 @@ describe('Tiền mã hóa', () => {
 
 describe('what an order does to the other pages', () => {
   const orders = [
-    { id: 'sim-invest-1', type: 'TRANSFER', category: 'INVESTMENT', amount: '9484205', currency: 'VND', status: 'COMPLETED', description: 'Mua 200 FPT', fromAccountId: 'acc-live-main', createdAt: now() },
+    { id: 'sim-invest-1', type: 'TRANSFER', category: 'INVESTMENT', amount: '9484205', currency: 'VND', status: 'COMPLETED', description: 'Mua 200 FPT, giá 47.350 ₫, phí 14.205 ₫ (mô phỏng)', fromAccountId: 'acc-live-main', createdAt: now() },
     { id: 'sim-invest-2', type: 'TRANSFER', category: 'INVESTMENT', amount: '4723162', currency: 'VND', status: 'COMPLETED', description: 'Bán 100 FPT', toAccountId: 'acc-live-main', createdAt: now() }
   ];
 
@@ -239,6 +239,8 @@ describe('what an order does to the other pages', () => {
     const backend = liveBackend();
     backend.transactions.unshift(...orders);
     await live(market(), backend);
+    const order = plain(run("(({ merchant, note }) => ({ merchant, note }))(state.transactions.find((t) => t.id === 'sim-invest-1'))"));
+    assert.deepEqual(order, { merchant: 'Mua 200 FPT', note: 'Mua 200 FPT, giá 47.350 ₫, phí 14.205 ₫ (mô phỏng)' }); // short in lists, whole in the details
     const [buy, sell] = ['1', '2'].map((n) => plain(run(`(() => { const tx = state.transactions.find((t) => t.id === 'sim-invest-${n}'); return { sign: UI.signed(tx)[0], spending: Monthly.isSpending(tx), income: Monthly.isIncome(tx), label: UI.category(tx)[0] }; })()`)));
     assert.deepEqual(buy, { sign: '−', spending: false, income: false, label: 'Đầu tư' });
     assert.deepEqual(sell, { sign: '+', spending: false, income: false, label: 'Đầu tư' });

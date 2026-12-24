@@ -14,3 +14,7 @@
 /* One or two parts on the band: on a phone each takes the whole width. */
 @media (max-width: 699px) { .nvi-figure:not(:has(> :nth-child(3))) { grid-template-columns: minmax(0, 1fr); justify-content: stretch; } }
 #invest-list, #crypto-list { margin-top: 10px; }
+.nvi-figure > .nv-facts dt { max-width: none; }
+@media (min-width: 700px) { .nvi-figure > .nv-facts dt { white-space: nowrap; } }
+@media (min-width: 1000px) { .nvv-chart > .nv-chart:has(#invest-price-canvas) { height: 420px; } } /* as tall as the figures beside it */
+@media (max-width: 699px) { .nv .nv-tab[data-range] { padding: 0 11px; } } /* the five ranges fit without scrolling */
