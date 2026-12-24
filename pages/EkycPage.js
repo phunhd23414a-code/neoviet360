@@ -5,8 +5,8 @@ const EkycPage = {
 
   render: (container) => {
     container.innerHTML = UI.page(`
-      ${UI.pageHead({ title: 'Xác thực khuôn mặt', back: 'settings', actions: `<span data-simulation-badge>${UI.simulated('Mô phỏng')}</span>` })}
-      <div class="nv-form">
+      ${UI.pageHead({ title: 'Xác thực khuôn mặt', back: 'settings', tag: `<span data-simulation-badge>${UI.simulated('Mô phỏng')}</span>` })}
+      <div class="nv-card nv-form">
         ${UI.notice('Đây là mô phỏng: máy ảnh không bật, không có hình ảnh hay giấy tờ nào được lưu.')}
         <div class="nv-mint grid justify-items-center gap-4 text-center !py-9" id="ekyc-scanner">
           <span class="nv-in-money text-[88px]">${UI.icon('scan-face', '[stroke-width:1.25]')}</span>

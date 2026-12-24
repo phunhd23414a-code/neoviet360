@@ -8,7 +8,7 @@ const SavingsPage = {
 
   render: async (container) => {
     container.innerHTML = UI.page(`
-      ${UI.pageHead({ title: 'Tiết kiệm mục tiêu', back: 'accounts', actions: UI.simulated() })}
+      ${UI.pageHead({ title: 'Tiết kiệm mục tiêu', back: 'accounts', simulated: true })}
       <div class="nv-split">
         ${UI.section({
           title: 'Mục tiêu của bạn',

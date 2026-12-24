@@ -7,13 +7,14 @@
 /* Saved recipients: one row that scrolls sideways on narrow screens */
 .nv-people { display: flex; gap: 4px; margin: 0 -3px; padding: 3px; overflow-x: auto; }
 .nv-people > li { flex: 1 0 77px; max-width: 132px; }
-.nv .nv-person { display: grid; justify-items: center; align-content: start; gap: 8px; width: 100%; height: 100%; padding: 10px 4px; border: 1px solid transparent; border-radius: var(--nv-r); font-size: var(--nv-t-small); font-weight: 550; line-height: 1.25; text-align: center; overflow-wrap: anywhere; transition: background-color 160ms; }
+.nv .nv-person { display: grid; justify-items: center; align-content: start; gap: 8px; width: 100%; height: 100%; padding: 10px 4px; border-radius: 16px; font-size: var(--nv-t-small); font-weight: 550; line-height: 1.25; text-align: center; overflow-wrap: anywhere; transition: background-color 160ms; }
 .nv .nv-person:hover { background: var(--nv-hover); }
-.nv .nv-person[aria-pressed="true"] { border-color: var(--nv-green); background: var(--nv-ring); }
+
+.nv .nv-person[aria-pressed="true"] { background: var(--nv-ring); }
 
 /* Choices with a second line, such as a term and its rate */
 .nv-terms { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.nv .nv-term { min-height: 60px; padding: 8px 14px; border: 1px solid var(--nv-line-green); border-radius: var(--nv-r); transition: background-color 160ms; }
+.nv .nv-term { min-height: 60px; padding: 8px 14px; border: 1.5px solid transparent; border-radius: var(--nv-r); background: var(--nv-field); transition: background-color 160ms; }
 .nv-term b, .nv-term small { display: block; }
 .nv-term b { font-weight: 650; }
 .nv-term small { font-size: var(--nv-t-small); color: var(--nv-ink-2); }
@@ -21,15 +22,16 @@
 .nv .nv-term[aria-pressed="true"] { border-color: var(--nv-green); background: var(--nv-ring); }
 
 /* The bank card */
-.nv-bankcard { display: flex; flex-direction: column; justify-content: space-between; gap: 16px; width: 100%; max-width: 420px; aspect-ratio: 1.586; padding: clamp(18px, 6%, 28px); border-radius: var(--nv-r-box); background: var(--nv-green); color: var(--nv-page); transition: background-color 160ms; }
+.nv-bankcard { display: flex; flex-direction: column; justify-content: space-between; gap: 16px; width: 100%; max-width: 420px; aspect-ratio: 1.586; padding: clamp(18px, 6%, 28px); border-radius: var(--nv-r-box); background: linear-gradient(90deg, var(--nv-hero) 30%, transparent 75%), var(--nv-hero) url(../../public/scene-hero.webp) right bottom / 100% auto no-repeat; color: var(--nv-page); }
 .nv-bankcard > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 700; }
 .nv-bankcard .nv-bankcard-number { font-size: clamp(19px, 5.6vw, 26px); font-weight: 650; white-space: nowrap; }
 .nv-bankcard .nv-bankcard-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
 .nv-bankcard[data-frozen="true"] { background: var(--nv-ink-2); }
+@media (min-width: 1000px) { .nv-cardside { grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 32px; align-items: center; } }
 
 /* A very long amount goes under the name instead of squeezing it */
 @media (max-width: 599px) {
   .nv-long .nv-row { flex-wrap: wrap; }
-  .nv-long .nv-row-text { flex-basis: 150px; }
+  .nv-long .nv-row-text { flex-basis: 110px; }
   .nv-long .nv-row-value { max-width: 100%; margin-left: auto; }
 }

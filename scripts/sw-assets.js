@@ -25,7 +25,7 @@ function listAssets() {
         if (local(url)) found.add(path.posix.join(path.posix.dirname(file), url));
       }
     } else if (file.endsWith(".js") && !file.includes("/vendor/")) {
-      for (const [, url] of read(file).matchAll(/["'`(]\.?\/?((?:public|data|models)\/[\w./-]+\.(?:svg|png|json|woff2))/g)) found.add(url);
+      for (const [, url] of read(file).matchAll(/["'`(]\.?\/?((?:public|data|models)\/[\w./-]+\.(?:svg|png|webp|json|woff2))/g)) found.add(url);
     }
   }
   const missing = [...found].filter((file) => !fs.existsSync(path.join(ROOT, file)));

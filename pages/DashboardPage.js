@@ -43,7 +43,7 @@ const DashboardPage = {
     const rows = shown.map((acc) => row(icons[acc.type] || 'wallet', this.accountName(acc, all), acc.balance));
     if (rest.length) rows.push(row('wallet', `${rest.length} tài khoản khác`, rest.reduce((sum, acc) => sum + acc.balance, 0)));
     return (rows.length ? `<ul class="nv-acc">${rows.join('')}</ul>` : '')
-      + (foreign.length ? `<p class="nv-note">Ngoại tệ (ngoài tổng): ${this.hidden() ? this.MASK : foreign.map((acc) => UI.esc(UI.money(acc.balance, acc.currency))).join(', ')}</p>` : '');
+      + (foreign.length ? `<div class="nv-foreign"><h3>Ngoại tệ</h3>${foreign.map((acc) => `<p class="nv-num">${this.hidden() ? this.MASK : UI.esc(UI.money(acc.balance, acc.currency))}</p>`).join('')}<small>Không tính vào tổng số dư</small></div>` : '');
   },
 
   txRow(tx) {
@@ -72,8 +72,8 @@ const DashboardPage = {
   },
 
   transactions(loading) {
-    if (loading) return `<ul class="nv-tx" aria-label="Đang tải giao dịch">${'<li class="nv-wait"></li>'.repeat(3)}</ul>`;
-    const rows = UI.newest(3);
+    if (loading) return `<ul class="nv-tx" aria-label="Đang tải giao dịch">${'<li class="nv-wait"></li>'.repeat(5)}</ul>`;
+    const rows = UI.newest(5);
     if (rows.length) {
       return `<ul class="nv-tx">${rows.map((tx) => this.txRow(tx)).join('')}</ul>${state.loadError?.transactions ? this.problem('Danh sách này có thể chưa phải mới nhất.') : ''}`;
     }
@@ -90,32 +90,31 @@ const DashboardPage = {
 
     this._container.innerHTML = `
       <div class="nv nv-home">
-        <section class="nv-band" aria-labelledby="nv-total-title">
-          <picture aria-hidden="true"><source media="(max-width: 599px)" srcset="./public/home-wave-small.svg"><img class="nv-wave" src="./public/home-wave.svg" alt="" width="1248" height="921"></picture>
-          <div class="nv-in">
+        <section class="nv-top" aria-labelledby="nv-total-title">
+          <div class="nv-hero">
             <div class="nv-total-head">
               <h1 id="nv-total-title">Tổng số dư</h1>
               <button type="button" class="nv-eye" aria-label="${hidden ? 'Hiện số dư' : 'Ẩn số dư'}">${icon(hidden ? 'eye-off' : 'eye')}</button>
-              <span class="nv-tag" title="Tiền mô phỏng, không phải tiền thật">Mô phỏng</span>
+              ${UI.simulated()}
             </div>
             ${this.total(loading)}
-            <div class="nv-actions">
-              ${UI.link('transfer', `<span>${icon('transfer')}</span><b>Chuyển tiền</b>`, 'nv-act nv-act-main')}
-              ${UI.link('qr-pay', `<span>${icon('scan')}</span><b>Quét QR</b>`, 'nv-act')}
-              ${UI.link('collect', `<span>${icon('collect')}</span><b>Thu tiền</b>`, 'nv-act')}
-              <button type="button" class="nv-act" data-do="more" aria-haspopup="dialog"><span>${icon('more')}</span><b>Xem thêm</b></button>
-            </div>
+          </div>
+          <div class="nv-actions">
+            ${UI.link('transfer', `<span>${icon('transfer')}</span><b>Chuyển tiền</b>`, 'nv-act nv-act-main')}
+            ${UI.link('qr-pay', `<span>${icon('scan')}</span><b>Quét QR</b>`, 'nv-act')}
+            ${UI.link('collect', `<span>${icon('collect')}</span><b>Thu tiền</b>`, 'nv-act')}
+            <button type="button" class="nv-act" data-do="more" aria-haspopup="dialog"><span>${icon('more')}</span><b>Xem thêm</b></button>
           </div>
         </section>
-        <div class="nv-in nv-cols">
-          <section class="nv-recent" aria-labelledby="nv-recent-title">
+        <div class="nv-cols">
+          <section class="nv-card nv-recent" aria-labelledby="nv-recent-title">
             <div class="nv-head"><h2 id="nv-recent-title">Giao dịch gần đây</h2>
-              ${UI.link('activity', `Xem tất cả${icon('chevron-right')}`, 'nv-more-link')}</div>
+              ${UI.moreLink('activity', 'Xem tất cả')}</div>
             ${this.transactions(loading)}
           </section>
-          <section class="nv-side" aria-labelledby="nv-side-title">
+          <section class="nv-card nv-side" aria-labelledby="nv-side-title">
             <div class="nv-side-acc"><div class="nv-head"><h2 id="nv-side-title">Tài khoản của tôi</h2></div>${accounts}</div>
-            ${UI.link('chatbot', `${icon('spark')}Hỏi NeoViet AI${icon('chevron-right')}`, 'nv-ask')}
+            ${UI.link('chatbot', `${icon('spark')}Hỏi NeoViet AI${icon('arrow-up-right')}`, 'nv-ask')}
           </section>
         </div>
       </div>`;

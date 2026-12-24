@@ -60,3 +60,25 @@ test('when the history cannot be loaded, no demo transactions are shown instead'
   await app.waitFor(() => app.shows('Chưa tải được lịch sử giao dịch'), 'the error');
   assert.ok(!app.shows('Highlands Coffee'));
 });
+
+test('a wide screen shows the details next to the list, a narrow one in a dialog', async () => {
+  app = await openApp(liveBackend());
+  await signIn(app);
+  let wide = true;
+  app.window.matchMedia = () => ({ matches: wide, addEventListener() {} });
+  await openHistory();
+  const panel = () => app.byId('activity-detail');
+  const row = () => app.document.querySelector('#log-container [data-tx]');
+  const dialogOpen = () => Boolean(app.document.querySelector('#neo-modal-content .nv-dialog')) && !app.document.querySelector('.nv-modal').classList.contains('hidden');
+  row().click();
+  assert.equal(panel().hidden, false);
+  assert.equal(row().getAttribute('aria-current'), 'true');
+  assert.ok(panel().textContent.includes('Chia sẻ biên lai'));
+  assert.equal(dialogOpen(), false);
+  panel().querySelector('[data-activity="close"]').click();
+  assert.equal(panel().hidden, true);
+  wide = false;
+  row().click();
+  await app.waitFor(dialogOpen, 'the dialog');
+  assert.ok(app.shows('Chi tiết giao dịch'));
+});

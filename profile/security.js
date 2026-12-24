@@ -3,7 +3,7 @@
 const SecurityPage = {
   render: (container) => {
     container.innerHTML = UI.page(`
-      ${UI.pageHead({ title: 'Bảo mật', back: 'profile', actions: UI.simulated() })}
+      ${UI.pageHead({ title: 'Bảo mật', back: 'profile', simulated: true })}
       ${UI.notice('Các thao tác trên trang này là mô phỏng. Mật khẩu và phiên đăng nhập thật của bạn không thay đổi.')}
       ${UI.section({
         title: 'Mật khẩu và mã PIN',

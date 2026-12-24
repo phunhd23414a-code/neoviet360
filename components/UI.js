@@ -103,7 +103,8 @@ const UI = {
   },
 
   txIcon(tx) {
-    return /tiết kiệm/i.test(tx.merchant || '') ? 'piggy-bank' : this.category(tx)[1];
+    if (/tiết kiệm/i.test(tx.merchant || '')) return 'piggy-bank';
+    return tx.category === 'transfer' && !Monthly.isOwnTransfer(tx) ? 'user' : this.category(tx)[1]; // money from or to a person
   },
 
   /** Newest first; the demo file and the API do not promise an order. */
@@ -124,7 +125,7 @@ const UI = {
   },
 
   moreLink(page, label) {
-    return this.link(page, `${this.esc(label)}${this.icon('chevron-right')}`, 'nv-more-link');
+    return this.link(page, `${this.esc(label)}${this.icon('arrow-up-right')}`, 'nv-more-link');
   },
 
   /** kind: '' (outline) | 'main' (one per view) | 'quiet' | 'danger' | 'danger-main'. go = a route makes it a link. */
@@ -176,9 +177,10 @@ const UI = {
     return `<span class="nv-amount ${size ? `nv-amount-${size}` : ''} ${sign && value > 0 ? 'nv-in-money' : ''}" style="--len:${text.length}" ${id ? `id="${id}"` : ''}>${this.esc(text)}</span>`;
   },
 
-  /** First letter of the given name, which comes last in Vietnamese. Replaces outside avatar images. */
-  avatar(name, { size = '' } = {}) {
-    const initial = (String(name || '').trim().split(/\s+/).pop() || 'K').charAt(0).toUpperCase();
+  /** First letter of the given name, which comes last in Vietnamese; of the first word of a nickname ("Em gái"). Replaces outside avatar images. */
+  avatar(name, { size = '', nickname = false } = {}) {
+    const words = String(name || '').trim().split(/\s+/);
+    const initial = (words[nickname ? 0 : words.length - 1] || 'K').charAt(0).toUpperCase();
     return `<span class="nv-avatar ${size === 'lg' ? 'nv-avatar-lg' : ''}" aria-hidden="true">${this.esc(initial)}</span>`;
   },
 
@@ -199,10 +201,10 @@ const UI = {
     return `<div class="nv nv-page ${narrow ? 'nv-page-narrow' : ''}">${inner}</div>`;
   },
 
-  /** back: route to fall back on when there is no history; leave out on the pages of the main menu. */
-  pageHead({ title, note = '', back = '', actions = '' }) {
+  /** back: route to fall back on when there is no history; leave out on the pages of the main menu. simulated: "Mô phỏng" next to the title; tag: other HTML there. */
+  pageHead({ title, note = '', back = '', actions = '', simulated = false, tag = '' }) {
     return `<header class="nv-page-head">
-      <div class="nv-page-title">${back ? BackButton.render(back) : ''}<div><h1>${this.esc(title)}</h1>${note ? `<p>${this.esc(note)}</p>` : ''}</div></div>
+      <div class="nv-page-title">${back ? BackButton.render(back) : ''}<div><h1>${this.esc(title)}${simulated ? ` ${this.simulated()}` : ''}${tag ? ` ${tag}` : ''}</h1>${note ? `<p>${this.esc(note)}</p>` : ''}</div></div>
       ${actions ? `<div class="nv-page-actions">${actions}</div>` : ''}
     </header>`;
   },
@@ -212,6 +214,40 @@ const UI = {
       ${title ? `<div class="nv-section-head"><h2>${this.esc(title)}</h2>${actions}${note ? `<p>${this.esc(note)}</p>` : ''}</div>` : ''}
       ${body}
     </section>`;
+  },
+
+  /** Loose content (a form, a table) on a white card of its own. */
+  card(body, { className = '', attrs = '' } = {}) {
+    return `<div class="nv-card ${className}" ${attrs}>${body}</div>`;
+  },
+
+  /** Ways to go, as icons in circles with a name below: [[route, icon, label, title]]. */
+  tiles(items, cols = 3) {
+    return `<ul class="nv-tiles" style="--cols:${cols}">${items.map(([go, icon, label, title = '']) => `<li>${this.link(go, `<span class="nv-ring">${this.icon(icon)}</span><b>${this.esc(label)}</b>`, 'nv-tile', title ? `title="${this.esc(title)}"` : '')}</li>`).join('')}</ul>`;
+  },
+
+  /**
+   * Shares of one total, largest first: [[name, percent]], at most six. Put the same names and percents in rows next to it, each with
+   * UI.tone(i). A share under 3% has no number in the ring.
+   */
+  donut(shares, { label, center = '' }) {
+    const point = (r, turn) => `${(100 + r * Math.sin(turn * 2 * Math.PI)).toFixed(2)} ${(100 - r * Math.cos(turn * 2 * Math.PI)).toFixed(2)}`;
+    let from = 0;
+    const parts = shares.map(([, percent], i) => {
+      const to = Math.min(from + percent / 100, from + 0.99999); // a whole circle has no arc
+      const [half, mid] = [to - from > 0.5 ? 1 : 0, (from + to) / 2];
+      const [x, y] = point(percent < 8 ? 84 : 73, mid).split(' '); // a thin slice is widest near its edge
+      const part = `<path d="M${point(98, from)}A98 98 0 ${half} 1 ${point(98, to)}L${point(48, to)}A48 48 0 ${half} 0 ${point(48, from)}Z" style="fill:var(--nv-tone-${i + 1})"/>
+        ${percent >= 3 ? `<text x="${x}" y="${y}" class="${i < 2 ? 'nv-donut-light' : ''}">${this.percent(percent)}</text>` : ''}`;
+      from += percent / 100;
+      return part;
+    });
+    return `<div class="nv-donut"><svg viewBox="0 0 200 200" role="img" aria-label="${this.esc(`${label}: ${shares.map(([name, percent]) => `${name} ${this.percent(percent)}`).join(', ')}`)}">${parts.join('')}</svg><p>${this.esc(center)}</p></div>`;
+  },
+
+  /** The dot that ties a row to its part of UI.donut. */
+  tone(i) {
+    return `<i class="nv-tone" style="background:var(--nv-tone-${i + 1})"></i>`;
   },
 
   // ---- Rows ----

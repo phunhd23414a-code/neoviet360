@@ -25,8 +25,7 @@ const BillPayPage = {
 
   _head: () => `
     <header class="nv-page-head">
-      <div class="nv-page-title">${BackButton.render('payments')}<div><h1>Thanh toán hóa đơn</h1></div></div>
-      <div class="nv-page-actions"><span data-simulation-badge class="nv-status" data-tone="note" title="Dữ liệu mô phỏng, không phải tiền thật">Mô phỏng</span></div>
+      <div class="nv-page-title">${BackButton.render('payments')}<div><h1>Thanh toán hóa đơn <span data-simulation-badge class="nv-status" data-tone="note" title="Dữ liệu mô phỏng, không phải tiền thật">Mô phỏng</span></h1></div></div>
     </header>`,
 
   render: async (container) => {

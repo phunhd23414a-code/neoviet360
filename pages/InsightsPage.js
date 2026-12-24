@@ -10,6 +10,7 @@ const InsightsPage = {
   _source: null,
   _view: 'mine', // 'mine' | 'staff'
   _tab: 'overview',
+  _month: '', // the month on screen in 'mine'; empty is the newest
   _container: null,
   _listening: false,
   _anomalyFilter: { severity: 'ALL', query: '' },
@@ -394,19 +395,23 @@ const InsightsPage = {
   // View 1: the customer's own money
   // ---------------------------------------------------------------------------
   /**
-   * The newest month against the same days of the month before. Only when that is fair: the month before must be the calendar month
+   * The given month (the newest one without `month`) against the same days of the month before. Only when that is fair: the month before must be the calendar month
    * before, and the history must reach back to its first day. Otherwise .reason says why not.
    */
-  compare: (transactions = []) => {
-    const now = Monthly.latest(transactions);
-    if (!now) return null;
+  compare: (transactions = [], month = '') => {
+    const list = Monthly.list(transactions);
+    if (!list.length) return null;
+    const chosen = list.findIndex((entry) => entry.month === month);
+    const at = chosen < 0 ? list.length - 1 : chosen;
+    const newest = at === list.length - 1;
+    const now = { ...list[at], previous: list[at - 1] || null, newest };
     const [y, m] = now.month.split('-').map(Number);
     const key = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
     const name = Monthly.name(key);
     const first = transactions.map((tx) => Monthly.day(tx)).filter(Boolean).sort()[0];
     if (first > `${key}-01`) return { now, reason: `Chưa so được với ${name} vì lịch sử giao dịch bắt đầu từ ${Monthly.dayName(first)}.` };
     if (now.previous?.month !== key) return { now, reason: `Không có giao dịch nào trong ${name} để so sánh.` };
-    const whole = now.days === new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const whole = !newest || now.days === new Date(Date.UTC(y, m, 0)).getUTCDate();
     const same = now.previous.transactions.filter((tx) => whole || Number(Monthly.day(tx).slice(8)) <= now.days);
     const before = same.filter((tx) => Monthly.isSpending(tx)).reduce((sum, tx) => sum + tx.amount, 0);
     return { now, name, same, before, diff: now.spent - before, period: whole ? `Cả ${name}` : `${now.days} ngày đầu ${name}` };
@@ -414,19 +419,21 @@ const InsightsPage = {
 
   _compareText: (c) => {
     if (c.reason) return UI.esc(c.reason);
-    const change = c.diff === 0 ? 'Tháng này bằng đúng mức đó.' : `Tháng này <b>${c.diff > 0 ? 'nhiều hơn' : 'ít hơn'} <span class="nv-num">${UI.money(Math.abs(c.diff))}</span></b>.`;
+    const change = c.diff === 0 ? 'Tháng này bằng đúng mức đó.' : `${c.now.newest ? 'Tháng này' : 'Tháng đang xem'} <b>${c.diff > 0 ? 'nhiều hơn' : 'ít hơn'} <span class="nv-num">${UI.money(Math.abs(c.diff))}</span></b>.`;
     return `${c.period} bạn chi <span class="nv-num">${UI.money(c.before)}</span>. ${change}`;
   },
 
   renderMine: (container) => {
     const P = InsightsPage;
     const transactions = state.transactions || [];
-    const c = P.compare(transactions);
+    const c = P.compare(transactions, P._month);
+    const months = Monthly.list(transactions).reverse();
     const head = UI.pageHead({
-      title: 'Phân tích',
+      title: 'Phân tích chi tiêu',
+      simulated: true,
       actions: `
-        ${UI.button('Góc nhìn nhân viên', { kind: 'quiet', icon: 'users', attrs: 'data-insights-open="staff"' })}
-        ${UI.button('Ngân sách', { icon: 'target', go: 'spending', attrs: 'aria-label="Ngân sách: xem phân tích chi tiêu chi tiết"' })}`
+        ${UI.button('Góc nhìn nhân viên', { icon: 'arrow-up-right', attrs: 'data-insights-open="staff"' })}
+        ${months.length ? `<div class="nv-pills">${UI.field({ id: 'insights-month', type: 'select', label: 'Tháng', icon: 'calendar', value: c.now.month, options: months.map((m) => [m.month, ActivityPage.capital(m.name)]) })}</div>` : ''}`
     });
 
     const spending = c ? P._mySpending(c) : (state.loadError?.transactions
@@ -439,17 +446,15 @@ const InsightsPage = {
         <section class="nv-section" id="risk-score-container" aria-label="Khoản chi bất thường"></section>
       </div>
       <div class="nv-split nvi-cols">
-        ${UI.section({ title: 'Báo cáo và công cụ', body: UI.rows([
-          UI.row({ icon: 'chart-column', title: 'Báo cáo tài chính', note: 'Thu, chi và danh mục theo tháng', tap: true, end: UI.icon('chevron-right'), attrs: 'data-insights-open="reports" aria-label="Xem báo cáo tài chính"' }),
-          transactions.length && UI.row({ icon: 'download', title: 'Xuất giao dịch (CSV)', note: 'Mọi giao dịch, sẵn cho khai thuế', tap: true, attrs: 'data-insights-open="export"' }),
+        ${UI.section({ title: 'Công cụ khác', body: UI.rows([
           UI.row({ icon: 'lightbulb', title: 'AI Coach', note: 'Gợi ý từ chi tiêu của bạn', tap: true, end: UI.icon('chevron-right'), attrs: 'data-do="coach" aria-label="Mở AI Financial Coach"' }),
           UI.row({ icon: 'leaf', title: 'Dấu chân carbon', note: 'Ước tính từ chi tiêu', go: 'carbon', end: `<span id="carbon-summary-value" class="nv-num"></span>${UI.icon('chevron-right')}` }),
           UI.row({ icon: 'trending-up', title: 'Đầu tư', note: 'Danh mục cổ phiếu mẫu', go: 'invest' }),
           UI.row({ icon: 'store', title: 'Hệ sinh thái', note: 'Sản phẩm mẫu và dịch vụ khác', go: 'marketplace' })
         ].filter(Boolean)) })}
         <div id="insights-markets">
-          ${UI.section({ title: 'Tỷ giá ngoại tệ', actions: UI.link('fx-exchange', `Đổi ngoại tệ${UI.icon('chevron-right')}`, 'nv-more-link', 'aria-label="Đổi ngoại tệ: chuyển đổi ngoại tệ"'), body: `<div id="insights-fx">${UI.loading(3)}</div>` })}
-          ${UI.section({ title: 'Tiền điện tử', actions: UI.link('crypto', `Xem thị trường${UI.icon('chevron-right')}`, 'nv-more-link', 'aria-label="Xem thị trường tiền điện tử"'), body: `<div id="insights-crypto">${UI.loading(3)}</div>` })}
+          ${UI.section({ title: 'Tỷ giá ngoại tệ', actions: UI.link('fx-exchange', `Đổi ngoại tệ${UI.icon('arrow-up-right')}`, 'nv-more-link', 'aria-label="Đổi ngoại tệ: chuyển đổi ngoại tệ"'), body: `<div id="insights-fx">${UI.loading(3)}</div>` })}
+          ${UI.section({ title: 'Tiền điện tử', actions: UI.link('crypto', `Xem thị trường${UI.icon('arrow-up-right')}`, 'nv-more-link', 'aria-label="Xem thị trường tiền điện tử"'), body: `<div id="insights-crypto">${UI.loading(3)}</div>` })}
         </div>
       </div>`);
 
@@ -466,32 +471,49 @@ const InsightsPage = {
     const { now } = c;
     const label = Monthly.name(now.month);
     const largest = now.transactions.filter((tx) => Monthly.isSpending(tx)).sort((a, b) => b.amount - a.amount).slice(0, 4);
+    const { categories } = now;
+    const shares = categories.length > 6
+      ? [...categories.slice(0, 5).map((cat) => [cat.label, cat.share]), ['Các nhóm còn lại', categories.slice(5).reduce((sum, cat) => sum + cat.share, 0)]]
+      : categories.map((cat) => [cat.label, cat.share]);
     return `
       <section class="nv-mint nvi-figure" aria-labelledby="insights-spent">
         <div>
-          <h2 id="insights-spent">Bạn đã chi trong ${label}, đến ${Monthly.dayName(now.lastDay)} ${UI.simulated()}</h2>
+          <h2 id="insights-spent">${now.newest ? `Đã chi đến ${Monthly.dayName(now.lastDay)}` : `Đã chi trong ${label}`}</h2>
           ${UI.amount(now.spent, { size: 'lg' })}
           <p>${InsightsPage._compareText(c)}</p>
         </div>
-        ${UI.facts([
-          ['Thu nhập', UI.money(now.income)],
-          ['Còn lại sau chi tiêu', UI.money(now.net)],
-          ['Chi trung bình mỗi ngày', UI.money(Math.round(now.perDay))],
-          !c.reason && [`Đã chi cả ${c.name}`, UI.money(now.previous.spent)]
-        ])}
+        <div><h2>Thu nhập</h2>${UI.amount(now.income, { size: 'md' })}</div>
+        <div><h2>Còn lại</h2>${UI.amount(now.net, { size: 'md' })}</div>
       </section>
-      <div class="nv-split nvi-cols">
+      <div class="nv-split nv-split-even nvi-cols">
         ${UI.section({
-          title: 'Tiền đi đâu', note: `${label.replace('tháng', 'Tháng')}. Bấm vào một danh mục để xem từng giao dịch.`,
-          body: now.categories.length ? UI.rows(now.categories.map((cat) => `<button type="button" class="nv-row" data-category="${UI.esc(cat.label)}"
+          title: 'Tiền đi đâu', actions: UI.link('spending', `Ngân sách${UI.icon('arrow-up-right')}`, 'nv-more-link', 'aria-label="Ngân sách: xem phân tích chi tiêu chi tiết"'),
+          body: categories.length ? UI.rows(categories.map((cat, i) => `<button type="button" class="nv-row nvi-share" data-category="${UI.esc(cat.label)}"
               aria-label="${UI.esc(cat.label)}: ${UI.money(cat.amount)}, ${UI.percent(cat.share)} chi tiêu, ${cat.count} giao dịch. Xem các giao dịch này">
               <span class="nv-ring">${UI.icon(cat.icon)}</span>
-              <span class="nv-row-text"><b>${UI.esc(cat.label)}</b>${UI.share(cat.share, cat.label)}</span>
-              <span class="nv-row-value"><b class="nv-num">${UI.money(cat.amount)}</b><small>${UI.percent(cat.share)} · ${cat.count} giao dịch</small></span></button>`))
+              <span class="nv-row-text"><b>${UI.esc(cat.label)}</b></span>
+              ${UI.tone(Math.min(i, shares.length - 1))}<span class="nv-num">${UI.money(cat.amount)}</span><span class="nv-num">${UI.percent(cat.share)}</span></button>`))
             : UI.empty('Tháng này chưa chi khoản nào', { icon: 'receipt-text' })
         })}
+        ${UI.section({
+          title: 'Tỷ trọng chi tiêu',
+          body: categories.length ? `<div class="nvi-donut">${UI.donut(shares, { label: `Tỷ trọng chi tiêu ${label}`, center: `${categories.length} nhóm chi tiêu` })}
+            <p>${UI.esc(categories[0].label)} là khoản chi lớn nhất ${label}.</p>
+            ${UI.link('chatbot', `Hỏi NeoViet AI${UI.icon('arrow-up-right')}`, 'nv-more-link')}</div>` : UI.empty('Chưa có gì để chia', { icon: 'chart-pie' })
+        })}
+      </div>
+      <div class="nv-btns nvi-reports">
+        ${UI.button('Báo cáo tài chính', { kind: 'main', icon: 'file-text', attrs: 'data-insights-open="reports" aria-label="Xem báo cáo tài chính"' })}
+        ${UI.button('Xuất CSV', { icon: 'download', attrs: 'data-insights-open="export" aria-label="Xuất CSV: mọi giao dịch"' })}
+      </div>
+      <div class="nv-split nvi-cols">
+        ${UI.section({ title: 'Thu và chi theo tháng', body: '<div id="insights-months"></div>' })}
         <div>
-          ${UI.section({ title: 'Thu và chi theo tháng', body: `<div id="insights-months"></div>` })}
+          ${UI.section({ title: ActivityPage.capital(label), body: UI.facts([
+            ['Chi trung bình mỗi ngày', UI.money(Math.round(now.perDay))],
+            ['Số khoản chi', now.count.toLocaleString('vi-VN')],
+            !c.reason && [`Đã chi cả ${c.name}`, UI.money(now.previous.spent)]
+          ]) })}
           <div id="ai-insights-container"></div>
         </div>
       </div>
@@ -507,6 +529,11 @@ const InsightsPage = {
     };
     container.querySelectorAll('[data-insights-open]').forEach((el) => el.addEventListener('click', actions[el.dataset.insightsOpen]));
     container.querySelectorAll('[data-category]').forEach((el) => el.addEventListener('click', () => ActivityPage.show({ month: c.now.month, category: el.dataset.category })));
+    container.querySelector('#insights-month')?.addEventListener('change', (e) => {
+      InsightsPage._month = e.target.value;
+      InsightsPage._draw();
+      document.getElementById('insights-month').focus({ preventScroll: true });
+    });
     container.querySelector('#insights-retry')?.addEventListener('click', async (e) => {
       e.currentTarget.disabled = true;
       e.currentTarget.textContent = 'Đang tải…';

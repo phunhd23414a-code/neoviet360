@@ -1,5 +1,6 @@
 // neoviet360/pages/ActivityPage.js
 // Lịch sử: find one transaction fast. Search, month, category and kind work together; the result is grouped by day (Vietnam time).
+// From 1000px the chosen transaction stays open next to the list; on narrower screens it opens as a dialog.
 const ActivityPage = {
   PAGE_SIZE: 60,
   LARGE: 500000,
@@ -14,6 +15,8 @@ const ActivityPage = {
   _filter: null,
   _preset: null,
   _shown: 60,
+  _open: null, // the transaction in the side panel
+  _panelClosed: false,
 
   /** Opens the page already filtered, for example from Phân tích: { month: '2026-06', category: 'Ăn uống' }. */
   show(preset) {
@@ -25,11 +28,19 @@ const ActivityPage = {
     this._filter = { kind: 'all', query: '', month: '', category: '', ...this._preset };
     this._preset = null;
     this._shown = this.PAGE_SIZE;
+    this._open = null;
+    this._panelClosed = false;
 
     const all = state.transactions || [];
+    const months = [...new Set(all.map((tx) => Monthly.day(tx).slice(0, 7)).filter(Boolean))].sort().reverse();
     const head = UI.pageHead({
       title: 'Lịch sử giao dịch',
+      simulated: true,
       actions: all.length ? `
+        <form class="nv-pills nvi-find" role="search" onsubmit="return false">
+          ${UI.field({ id: 'activity-search', type: 'search', label: 'Tìm giao dịch', icon: 'search', placeholder: 'Tìm giao dịch', attrs: 'autocomplete="off" enterkeyhint="search" title="Tên, số tiền, ghi chú hoặc mã"' })}
+          ${UI.field({ id: 'activity-month', type: 'select', label: 'Tháng', icon: 'calendar', value: this._filter.month, options: [['', 'Mọi tháng'], ...months.map((m) => [m, this.capital(Monthly.name(m))])] })}
+        </form>
         ${UI.button('Xu hướng', { icon: 'trending-up', id: 'btn-view-trends', attrs: 'aria-label="Xem xu hướng chi tiêu"' })}
         ${UI.button('Xuất CSV', { icon: 'download', id: 'btn-export-statement', attrs: 'aria-label="Xuất CSV: tải toàn bộ lịch sử giao dịch"' })}` : ''
     });
@@ -42,19 +53,19 @@ const ActivityPage = {
       return;
     }
 
-    const months = [...new Set(all.map((tx) => Monthly.day(tx).slice(0, 7)).filter(Boolean))].sort().reverse();
     const categories = [...new Set(all.map((tx) => UI.category(tx)[0]))].sort((a, b) => a.localeCompare(b, 'vi'));
 
     container.innerHTML = UI.page(`${head}
       ${state.loadError?.transactions ? UI.problem('Danh sách này có thể chưa phải mới nhất.', { retryId: 'btn-activity-retry' }) : ''}
-      <form class="nvi-find" role="search" onsubmit="return false">
-        ${UI.field({ id: 'activity-search', type: 'search', label: 'Tìm giao dịch', icon: 'search', placeholder: 'Tên, số tiền, ghi chú hoặc mã', attrs: 'autocomplete="off" enterkeyhint="search"' })}
-        ${UI.field({ id: 'activity-month', type: 'select', label: 'Tháng', value: this._filter.month, options: [['', 'Mọi tháng'], ...months.map((m) => [m, this.capital(Monthly.name(m))])] })}
-        ${UI.field({ id: 'activity-category', type: 'select', label: 'Danh mục', value: this._filter.category, options: [['', 'Mọi danh mục'], ...categories.map((c) => [c, c])] })}
-      </form>
-      ${UI.tabs({ label: 'Loại giao dịch', items: this.KINDS, active: this._filter.kind, attr: 'data-filter' })}
-      <div id="activity-summary" class="nvi-sum" role="status"></div>
-      <div id="log-container"></div>`);
+      <div class="nvi-kinds">
+        ${UI.tabs({ label: 'Loại giao dịch', items: this.KINDS, active: this._filter.kind, attr: 'data-filter' })}
+        <div class="nv-pills">${UI.field({ id: 'activity-category', type: 'select', label: 'Danh mục', value: this._filter.category, options: [['', 'Mọi danh mục'], ...categories.map((c) => [c, c])] })}</div>
+        <div id="activity-summary" class="nvi-sum" role="status"></div>
+      </div>
+      <div class="nvi-history">
+        <div id="log-container" class="nv-card"></div>
+        <aside id="activity-detail" class="nv-card" aria-label="Chi tiết giao dịch" hidden></aside>
+      </div>`);
 
     this.bind(container);
     this.draw();
@@ -89,7 +100,38 @@ const ActivityPage = {
     container.querySelector('.nv-page').addEventListener('click', (e) => {
       if (e.target.closest('[data-activity="clear"]')) this.clear(container);
       if (e.target.closest('[data-activity="more"]')) this.more();
+      if (e.target.closest('[data-activity="close"]')) {
+        this._panelClosed = true;
+        this.drawDetail();
+        document.querySelector(`#log-container [data-tx="${state.transactions.indexOf(this._open)}"]`)?.focus();
+      }
+      const row = e.target.closest('#log-container [data-tx]');
+      if (row && this.wide()) {
+        e.stopPropagation(); // the shell would open the dialog
+        HomeShell.closePanels();
+        this._open = state.transactions[Number(row.dataset.tx)];
+        this._panelClosed = false;
+        this.drawDetail();
+      }
     });
+  },
+
+  wide: () => Boolean(window.matchMedia?.('(min-width: 1000px)').matches),
+
+  /** The panel next to the list; styles/pages/insights.css shows it from 1000px. */
+  drawDetail() {
+    const panel = document.getElementById('activity-detail');
+    if (!panel) return;
+    panel.hidden = !this._open || this._panelClosed;
+    document.querySelectorAll('#log-container [data-tx]').forEach((row) => {
+      if (!panel.hidden && state.transactions[Number(row.dataset.tx)] === this._open) row.setAttribute('aria-current', 'true');
+      else row.removeAttribute('aria-current');
+    });
+    if (panel.hidden) return panel.replaceChildren();
+    panel.innerHTML = `<button type="button" class="nv-tool" data-activity="close" aria-label="Đóng chi tiết">${UI.icon('x')}</button>
+      ${TransactionDetailModal.html(this._open)}
+      <div class="nv-btns">${TransactionDetailModal.shareButton()}</div>`;
+    TransactionDetailModal.bind(panel, this._open);
   },
 
   clear(container) {
@@ -139,6 +181,8 @@ const ActivityPage = {
   dayTitle(day) {
     if (!day) return 'Không rõ ngày';
     const [y, m, d] = day.split('-').map(Number);
+    const back = (Date.parse(DemoDates.vnDay()) - Date.parse(day)) / 86400000;
+    if (back === 0 || back === 1) return `${back ? 'Hôm qua' : 'Hôm nay'}, ${d}/${m}`;
     const weekday = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('vi-VN', { weekday: 'long', timeZone: 'UTC' });
     return `${this.capital(weekday)}, ${d}/${m}/${y}`;
   },
@@ -174,7 +218,9 @@ const ActivityPage = {
       ${spent ? `<span title="Chỉ tính tiền đồng, không gồm tiền chuyển vào tiết kiệm">Chi <b class="nv-num">${UI.money(spent)}</b></span>` : ''}
       ${filtered && found.length ? '<button type="button" class="nv-link" data-activity="clear">Xóa bộ lọc</button>' : ''}`;
 
+    if (!found.includes(this._open)) this._open = found[0] || null;
     if (!found.length) {
+      this.drawDetail();
       list.innerHTML = UI.empty('Không tìm thấy giao dịch nào', {
         icon: 'search', text: 'Thử từ khóa ngắn hơn hoặc bỏ bớt bộ lọc.',
         action: UI.button('Xóa bộ lọc', { attrs: 'data-activity="clear"' })
@@ -204,6 +250,7 @@ const ActivityPage = {
     list.innerHTML = `${groups.join('')}
       ${found.length > this._shown ? UI.button(`Xem thêm (còn ${(found.length - this._shown).toLocaleString('vi-VN')})`, { block: true, attrs: 'data-activity="more"' }) : ''}
       <p class="nvi-note">Tổng thu và chi chỉ tính tiền đồng, không gồm tiền chuyển vào tiết kiệm.${large ? ` Có ${large} khoản tiền ra trên ${UI.money(this.LARGE)}. <button type="button" class="nv-link" data-do="coach">Xem gợi ý ngân sách từ AI Coach</button>` : ''}</p>`;
+    this.drawDetail();
   },
 
   // ---- CSV: always the whole history, whatever the filters show ----

@@ -8,7 +8,7 @@ const EwalletPage = {
     const wallet = accounts.find((a) => String(a.type).toLowerCase() === 'wallet');
     const source = state.payAccount(); // the account the request below names
     container.innerHTML = UI.page(`
-      ${UI.pageHead({ title: 'Ví NeoViet', back: 'payments', actions: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge' }) })}
+      ${UI.pageHead({ title: 'Ví NeoViet', back: 'payments', tag: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge' }) })}
       <section class="nv-mint" aria-label="Số dư ví">
         <p>Số dư ví</p>
         ${wallet ? UI.amount(wallet.balance, { currency: wallet.currency || 'VND', size: 'lg' }) : '<p class="nv-h2">Chưa có ví</p><p>Ví được tạo khi bạn nạp tiền lần đầu.</p>'}

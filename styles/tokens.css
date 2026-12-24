@@ -18,23 +18,26 @@
 
 :root {
   /* Surfaces and text */
-  --nv-page: #ffffff;
-  --nv-band: #ebfbf1;         /* pale mint, only behind the one figure a page is about */
+  --nv-canvas: #edf3f7;       /* the page itself */
+  --nv-page: #ffffff;         /* cards, bars, dialogs: every surface that carries content */
+  --nv-band: #effcf2;         /* pale mint, behind the one figure a page is about, and notices */
+  --nv-hero: #014d2d;         /* the green card with the terraces */
+  --nv-on-hero: #dbfedf;      /* light button on it */
   --nv-ink: #05080c;
   --nv-ink-2: #4a4e51;        /* secondary text, field borders */
-  --nv-line: #e3e6e8;         /* hairlines */
-  --nv-line-green: #dcede3;   /* outline of buttons */
-  --nv-hover: #f3faf6;
-  --nv-tag: #d8e9e0;          /* "Mô phỏng" and neutral labels */
-  --nv-ring: #e7fbec;         /* icon circles, "ok" labels */
-  --nv-avatar: #cbf6d5;
+  --nv-field: #f1f5f8;        /* fields and quiet boxes inside a card */
+  --nv-line: #e4eaee;         /* chart grid, tracks of bars, grey labels; never between rows */
+  --nv-line-field: #ccd6dc;   /* outline of a field */
+  --nv-hover: #f0fbf2;
+  --nv-tag: #dbf6dc;          /* "Mô phỏng" */
+  --nv-ring: #d6fbdc;         /* icon circles, "ok" labels, the chosen tab */
+  --nv-avatar: #d3fbd8;
 
   /* The one brand colour */
-  --nv-green: #05653f;        /* main button, focus ring */
-  --nv-green-hover: #04532f;
-  --nv-green-ink: #00441e;    /* green text and icons, money in */
-  --nv-green-line: #0a4420;   /* underline of the current page */
-  --nv-dot: #0c693e;
+  --nv-green: #045c27;        /* main button, focus ring */
+  --nv-green-hover: #03481e;
+  --nv-green-ink: #045317;    /* green text and icons, money in */
+  --nv-dot: #0b6b1c;
 
   /* Status only, never decoration */
   --nv-warn: #8a4b00;
@@ -52,14 +55,22 @@
   --nv-chart-6: #6f5aa8;
   --nv-chart-rest: #8b9296;   /* "Khác", comparison period */
 
+  /* Shares of one total, largest first; each share also carries its name and percent. */
+  --nv-tone-1: #015523;
+  --nv-tone-2: #2f8b4c;
+  --nv-tone-3: #63b56c;
+  --nv-tone-4: #93d795;
+  --nv-tone-5: #b9efb8;
+  --nv-tone-6: #dcf8d9;
+
   --nv-veil: rgb(5 20 12 / .38);
   --nv-shadow: 0 12px 32px rgb(5 40 22 / .14); /* only for what floats: panels, dialogs, toasts */
 
   /* Shape */
   --nv-r-tag: 6px;
-  --nv-r: 10px;               /* buttons, fields, rows under the pointer */
-  --nv-r-box: 14px;           /* panels, notices, the few framed areas */
-  --nv-r-sheet: 18px;
+  --nv-r: 12px;               /* buttons, fields, rows under the pointer */
+  --nv-r-box: 16px;           /* boxes inside a card */
+  --nv-r-card: 20px;          /* cards, dialogs */
 
   /* Type. Pages use these steps; the home page has its own larger scale in shell.css. */
   --nv-font: 'Reddit Sans', system-ui, 'Segoe UI', sans-serif;
@@ -71,15 +82,16 @@
   --nv-t-figure: 34px;
 
   /* Space */
-  --nv-gutter: 17px;          /* page edge */
-  --nv-gap: 32px;             /* between sections */
+  --nv-gutter: 12px;          /* page edge */
+  --nv-gap: 14px;             /* between cards */
+  --nv-pad: 18px;             /* inside a card */
 
   --nv-ease: cubic-bezier(.2, .7, .3, 1);
 }
 
 @media (min-width: 600px) {
-  :root { --nv-gutter: 32px; --nv-t-title: 30px; --nv-t-section: 22px; --nv-t-figure: 44px; }
+  :root { --nv-gutter: 24px; --nv-gap: 18px; --nv-pad: 24px; --nv-t-title: 30px; --nv-t-section: 22px; --nv-t-figure: 44px; }
 }
 @media (min-width: 1000px) {
-  :root { --nv-t-small: 15px; --nv-t-body: 17px; --nv-t-row: 18px; --nv-t-section: 25px; --nv-t-title: 36px; --nv-t-figure: 56px; --nv-gutter: 44px; --nv-gap: 44px; }
+  :root { --nv-t-small: 15px; --nv-t-body: 17px; --nv-t-row: 18px; --nv-t-section: 25px; --nv-t-title: 36px; --nv-t-figure: 56px; --nv-gutter: 30px; --nv-gap: 20px; --nv-pad: 28px; }
 }
