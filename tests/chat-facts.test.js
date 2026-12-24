@@ -43,6 +43,20 @@ test("goals, bills and transactions are ready to copy", () => {
   assert.deepEqual(rows, ["24/12/2026 out 85.000 VND, Ăn uống: Phở", "22/12/2026 in 100.000 VND, Lương"]);
 });
 
+test("sums for the amounts in the question are worked out as the pages do", () => {
+  const cur = ["USD", "JPY"];
+  assert.deepEqual(facts.amountsIn("đổi 5 triệu sang yên", cur), [{ amount: 5000000, currency: "VND" }]);
+  assert.deepEqual(facts.amountsIn("2,5tr hoặc 1.500.000 đồng, hay 300k", cur).map((a) => a.amount), [2500000, 1500000, 300000]);
+  assert.deepEqual(facts.amountsIn("100 đô và 5000 yên", cur), [{ amount: 100, currency: "USD" }, { amount: 5000, currency: "JPY" }]);
+  assert.deepEqual(facts.amountsIn("lãi suất 6 tháng năm 2026, 3 trong 5 mục", cur), []);
+  const text = facts.amountLines("đổi 5 triệu sang yên", FX).join("\n");
+  assert.match(text, /gives 191,95 USD or 30\.037 JPY; the fee of 25\.000 VND is charged on top/);
+  assert.match(text, /147\.945 VND in 6 months/);
+  assert.match(text, /1\.666\.667 VND over 3 months/);
+  assert.match(text, /439\.\d{3} VND over 12 months/);
+  assert.match(facts.amountLines("100 usd", FX)[0], /^100 USD is worth 2\.604\.800 VND, before the fee$/);
+});
+
 test("the chat sends them to the model", async () => {
   const dbHealth = require("../neoviet360-backend/src/utils/dbHealth");
   const market = require("../neoviet360-backend/src/services/marketData");
