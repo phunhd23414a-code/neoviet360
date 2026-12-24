@@ -14,7 +14,7 @@ const FxExchangePage = {
   render: async (container) => {
     const show = (body) => {
       container.innerHTML = UI.page(`
-        ${UI.pageHead({ title: 'Đổi ngoại tệ', back: 'marketplace', actions: `<span data-simulation-badge>${UI.simulated('Mô phỏng')}</span>` })}
+        ${UI.pageHead({ title: 'Đổi ngoại tệ', back: 'marketplace', tag: `<span data-simulation-badge>${UI.simulated('Mô phỏng')}</span>` })}
         ${body}`);
     };
 

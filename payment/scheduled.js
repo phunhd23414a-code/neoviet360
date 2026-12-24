@@ -10,9 +10,10 @@ const ScheduledPage = {
         title: 'Thanh toán định kỳ',
         note: 'Các khoản được trả tự động khi đến ngày.',
         back: 'bill-pay',
-        actions: `${UI.simulated()}${state.isLiveSession() ? UI.button('Thêm khoản định kỳ', { icon: 'plus', id: 'btn-add-scheduled' }) : ''}`
+        simulated: true,
+        actions: state.isLiveSession() ? UI.button('Thêm khoản định kỳ', { icon: 'plus', id: 'btn-add-scheduled' }) : ''
       })}
-      <div id="scheduled-list">${UI.loading(3)}</div>
+      <div id="scheduled-list" class="nv-card">${UI.loading(3)}</div>
     `, { narrow: true });
     document.getElementById('btn-add-scheduled')?.addEventListener('click', ScheduledPage._add);
     await ScheduledPage.loadScheduled();

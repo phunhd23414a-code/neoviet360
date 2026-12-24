@@ -39,14 +39,16 @@ const ChatbotPage = {
     container.innerHTML = `<div class="nv nv-page nv-page-narrow !pb-0">
       <div id="chat-box" class="flex flex-col h-[70dvh] min-h-[240px]">
         ${UI.pageHead({ title: 'Hỏi NeoViet AI', note: 'AI có thể trả lời sai. Hãy kiểm tra lại trước khi quyết định.', back: 'dashboard' })}
+        <div class="nv-card flex flex-col flex-1 min-h-0 !py-4">
         <div id="chat-messages" class="relative flex-1 min-h-0 overflow-y-auto overscroll-contain py-2" role="log" aria-label="Cuộc trò chuyện" tabindex="0"></div>
-        <form id="chat-form" class="flex flex-none items-end gap-2 pt-3 pb-3 border-0 border-t border-solid">
+        <form id="chat-form" class="flex flex-none items-end gap-2 pt-3">
           <button type="button" id="btn-voice-chat" class="nv-tool flex-none !min-w-[48px] !h-[50px]" aria-label="Nói câu hỏi" aria-pressed="false">${UI.icon('mic')}</button>
           <div class="nv-input-box flex-1 min-w-0">
             <textarea id="chat-input" rows="1" class="!min-h-0 !h-[48px] max-h-[132px] !resize-none" aria-label="Câu hỏi của bạn" placeholder="${ChatbotPage.HINT}" autocomplete="off" enterkeyhint="send"></textarea>
           </div>
           <button type="submit" id="btn-send-chat" class="nv-btn nv-btn-main flex-none !min-h-[50px] !px-4"></button>
         </form>
+        </div>
       </div>
     </div>`;
 
@@ -63,7 +65,7 @@ const ChatbotPage = {
     const view = window.visualViewport;
     const keyboard = view && window.innerHeight - view.height > 120;
     const bar = document.querySelector('.nv-bottom')?.offsetHeight || 0;
-    const bottom = keyboard ? view.offsetTop + view.height : window.innerHeight - bar;
+    const bottom = keyboard ? view.offsetTop + view.height : window.innerHeight - bar - 16;
     box.style.height = `${Math.max(240, Math.round(bottom - box.getBoundingClientRect().top))}px`;
   },
 

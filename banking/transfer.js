@@ -103,7 +103,7 @@ const TransferPage = {
     container.innerHTML = UI.page(`
       ${UI.pageHead({ title: 'Chuyển tiền', back: 'dashboard' })}
 
-      <div id="step-form">
+      <div id="step-form" class="nv-card">
         <div id="tf-accounts-problem">${TransferPage._accountsProblem(accounts)}</div>
         <div id="tf-people"></div>
 
@@ -327,7 +327,7 @@ const TransferPage = {
     const drawPeople = () => {
       const { saved, recent, failed } = TransferPage._people;
       const chip = (number, name, title, lead) => `<li><button type="button" class="nv-person" data-number="${UI.esc(number)}" aria-pressed="${number === recipient?.accountNumber}" title="${UI.esc(title)}">${lead}<span>${UI.esc(name)}</span></button></li>`;
-      const person = (p) => chip(p.accountNumber, p.name || p.holderName, `${p.holderName}, ${p.accountNumber}`, UI.avatar(p.name || p.holderName));
+      const person = (p) => chip(p.accountNumber, p.name || p.holderName, `${p.holderName}, ${p.accountNumber}`, UI.avatar(p.name || p.holderName, { nickname: Boolean(p.name) }));
       const own = accounts.filter((a) => a.id !== source.value && a.accountNumber);
       const group = (title, chips) => `<section class="mt-3" aria-label="${title}"><h2 class="nv-h3 mb-1">${title}</h2><ul class="nv-people">${chips}</ul></section>`;
       byId('tf-people').innerHTML = `
@@ -341,6 +341,7 @@ const TransferPage = {
 
     showAccounts();
     if (target.value) checkRecipient(); // the number came with the link of a QR code
+    if (router.param('them')) openSave(); // "Thêm" on the Thanh toán page
 
     // Another number is another person: do not keep the name of the one before.
     target.addEventListener('input', () => {

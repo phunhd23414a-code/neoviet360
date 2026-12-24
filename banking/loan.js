@@ -10,7 +10,7 @@ const LoanPage = {
         title: 'Vay tiêu dùng và trả góp',
         note: 'Xem mỗi tháng phải trả bao nhiêu trước khi đăng ký.',
         back: 'dashboard',
-        actions: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge title="Không có khoản vay thật"' })
+        tag: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge title="Không có khoản vay thật"' })
       })}
       <div class="nv-split">
         ${UI.section({

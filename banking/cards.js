@@ -36,7 +36,7 @@ const CardsPage = {
   _head: () => UI.pageHead({
     title: 'Thẻ của tôi',
     back: 'dashboard',
-    actions: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge title="Thẻ mẫu, không thanh toán được"' })
+    tag: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge title="Thẻ mẫu, không thanh toán được"' })
   }),
 
   _load: async () => {
@@ -79,13 +79,13 @@ const CardsPage = {
       ${CardsPage._head()}
       ${cards.length > 1 ? `<div class="mb-4">${UI.tabs({ label: 'Chọn thẻ', attr: 'data-card', active: card.id, items: cards.map((c) => [c.id, CardsPage._name(c)]) })}</div>` : ''}
       <div class="nv-split">
-        <section class="nv-section nv-stack" aria-label="Thẻ">
+        <section class="nv-section nv-stack nv-cardside" aria-label="Thẻ">
           <div class="nv-bankcard" id="bank-card" data-frozen="${Boolean(card.isFrozen)}">
             <div><span>NeoViet 360 · ${CardsPage.BRANDS[card.brand] || 'Thẻ'}</span>${UI.icon('contact')}</div>
             <div class="nv-bankcard-number" id="card-number">•••• •••• •••• ${UI.esc(card.last4)}</div>
             <div class="nv-bankcard-name" title="${UI.esc(user?.fullName || '')}">${UI.esc(user?.fullName || 'Chủ thẻ')}</div>
           </div>
-          <div class="max-w-[420px]">${UI.facts([
+          <div>${UI.facts([
             ['Loại thẻ', CardsPage.TYPES[card.type] || 'Thẻ'],
             ['Hết hạn', CardsPage._expiry(card)],
             ['Mã CVV', { html: '<span id="card-cvv">•••</span>' }],

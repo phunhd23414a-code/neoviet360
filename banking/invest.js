@@ -35,7 +35,7 @@ const InvestPage = {
         title: 'Đầu tư',
         note: 'Danh mục và giá cổ phiếu trên trang này là dữ liệu mẫu, không nằm trong tổng số dư và tài sản ròng của bạn.',
         back: 'dashboard',
-        actions: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge title="Dữ liệu mẫu, không phải tiền thật"' })
+        tag: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge title="Dữ liệu mẫu, không phải tiền thật"' })
       })}
       <div class="nv-split">
         <div>

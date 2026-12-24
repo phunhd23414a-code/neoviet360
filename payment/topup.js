@@ -29,8 +29,7 @@ const TopupPage = {
 
   _head: () => `
     <header class="nv-page-head">
-      <div class="nv-page-title">${BackButton.render('payments')}<div><h1>Nạp tiền điện thoại</h1></div></div>
-      <div class="nv-page-actions"><span data-simulation-badge class="nv-status" data-tone="note" title="Dữ liệu mô phỏng, không phải tiền thật">Mô phỏng</span></div>
+      <div class="nv-page-title">${BackButton.render('payments')}<div><h1>Nạp tiền điện thoại <span data-simulation-badge class="nv-status" data-tone="note" title="Dữ liệu mô phỏng, không phải tiền thật">Mô phỏng</span></h1></div></div>
     </header>`,
 
   render: (container) => {
