@@ -47,7 +47,7 @@ const HomeShell = {
     ['ewallet', 'wallet', 'Ví NeoViet'],
     ['topup', 'zap', 'Nạp tiền điện thoại'],
     ['fx-exchange', 'arrow-left-right', 'Đổi ngoại tệ'],
-    ['crypto', 'coins', 'Giá tiền mã hóa'],
+    ['crypto', 'coins', 'Tiền mã hóa'],
     ['carbon', 'leaf', 'Dấu chân carbon'],
     ['settings', 'settings', 'Cài đặt tài khoản'],
     ['settings?muc=thong-bao', 'bell', 'Cài đặt thông báo'],
@@ -59,11 +59,11 @@ const HomeShell = {
   // Other words people type for a page.
   WORDS: {
     accounts: 'số dư tiền accounts balance', cards: 'thẻ tín dụng ghi nợ visa mastercard khóa thẻ cards', savings: 'mục tiêu gửi tiết kiệm sổ savings goals',
-    invest: 'invest cổ phiếu chứng khoán hnx30 stocks', loan: 'vay tiền trả góp loan', 'bill-pay': 'điện nước internet bills', 'split-bill': 'chia hóa đơn nhóm bạn',
+    invest: 'invest cổ phiếu chứng khoán danh mục hose hnx stocks', loan: 'vay tiền trả góp loan', 'bill-pay': 'điện nước internet bills', 'split-bill': 'chia hóa đơn nhóm bạn',
     payments: 'dịch vụ', spending: 'hạn mức chi budget giới hạn', insights: 'báo cáo thống kê chi tiêu biểu đồ reports', '!coach': 'gợi ý tư vấn', marketplace: 'sản phẩm bảo hiểm dịch vụ',
     chatbot: 'trợ lý chat hỗ trợ trợ giúp help', profile: 'hồ sơ tài khoản của tôi', dashboard: 'home tổng quan', transfer: 'transfer gửi tiền chuyển khoản', 'qr-pay': 'mã qr thanh toán',
     collect: 'nhận tiền cửa hàng mã qr yêu cầu thu', activity: 'giao dịch sao kê lịch sử', rewards: 'neopoints điểm đổi quà tích điểm rewards', scheduled: 'tự động hẹn giờ lịch',
-    ewallet: 'ewallet wallet ví điện tử momo zalopay', topup: 'topup nạp thẻ data 4g', 'fx-exchange': 'fx forex usd eur tỷ giá đô la', crypto: 'crypto tiền điện tử bitcoin btc eth coins', carbon: 'carbon môi trường co2 khí thải',
+    ewallet: 'ewallet wallet ví điện tử momo zalopay', topup: 'topup nạp thẻ data 4g', 'fx-exchange': 'fx forex usd eur tỷ giá đô la', crypto: 'crypto giá tiền điện tử bitcoin btc eth coins', carbon: 'carbon môi trường co2 khí thải',
     settings: 'email số điện thoại ngôn ngữ liên hệ settings', 'settings?muc=thong-bao': 'notifications chuông tắt thông báo', 'settings?muc=han-muc': 'giới hạn chuyển khoản',
     security: 'security password mật khẩu mã pin thiết bị otp', ekyc: 'ekyc kyc sinh trắc học căn cước cccd'
   },
@@ -316,7 +316,8 @@ const HomeShell = {
         this.closePanels();
         Modal.close();
         const { page, query } = router.parse(go);
-        if (state.currentPage === page && !query) window.scrollTo(0, 0);
+        if (AppUpdate.open(page, query)) return;
+        if (state.currentPage === page && !query && !router._query) window.scrollTo(0, 0);
         else router.navigate(page, { query, again: true });
       } else if (panel) {
         this.togglePanel(panel);

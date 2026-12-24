@@ -18,6 +18,7 @@ const SpendingPage = {
     const wanted = router.param('dat');
     if (!wanted) return;
     history.replaceState(null, '', '#/spending'); // a reload does not open the dialog again
+    router.moved();
     if (this.CODES[wanted]) this.openEditor(wanted);
   },
 

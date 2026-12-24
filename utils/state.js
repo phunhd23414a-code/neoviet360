@@ -15,11 +15,14 @@ const TX_STATUS = { completed: 'success', pending: 'pending' };
 const normalizeTransaction = (row) => {
   const category = String(row.category || 'other').toLowerCase();
   const text = safeText(row.description) || 'Giao dịch';
+  // A simulated order for shares or coins: the money became an asset or came back from one. Neither spending nor income.
+  const isOrder = category === 'investment' && String(row.type).toUpperCase() === 'TRANSFER';
   return {
     id: safeText(row.id),
     accountId: safeText(row.fromAccountId || row.toAccountId || ''),
     toAccountId: safeText(row.toAccountId || ''),
-    type: String(row.type).toUpperCase() === 'INCOME' ? 'credit' : 'debit',
+    type: String(row.type).toUpperCase() === 'INCOME' || (isOrder && !row.fromAccountId) ? 'credit' : 'debit',
+    ...(isOrder ? { isOrder } : {}),
     amount: Number(row.amount) || 0,
     currency: safeText(row.currency || 'VND'),
     category: safeText(TX_CATEGORIES[category] || category),
@@ -46,7 +49,6 @@ const state = {
   accounts: [], // Dữ liệu tài khoản
   transactions: [], // Lịch sử giao dịch
   fxRates: {}, 
-  cryptoPrices: [],
   notifications: [],
   budgets: [], // Hạn mức chi theo danh mục: [{ category, limit }]
   chatHistory: [], // Lịch sử trò chuyện với trợ lý

@@ -5,12 +5,14 @@ const { httpError } = require("../utils/httpError");
 const { runOnce } = require("../utils/idempotency");
 const { isSharedAccount } = require("../utils/dbHealth");
 const { lockUser } = require("../payments/simulated.service");
-const { STOCK_SITE } = require("../invest/sources");
+const { STOCK_SITE, COINS } = require("../invest/sources");
 const { INTERVALS, getMarket, getHistory, quoteProblem, isMissingTable, notReady } = require("../invest/market");
 const { RULES, LIMITS, placeOrder, getPortfolio, getPortfolioHistory } = require("../invest/portfolio");
 const { validateBody, investMarketSchema, investHistorySchema, investOrderSchema, investOrdersSchema, investAssetSchema } = require("../validation/schemas");
 
 const MAX_WATCHED = 50;
+const COIN_ORDER = new Map(COINS.map(({ symbol }, i) => [symbol, i])); // the large ones first; shares stay in the order of their codes
+const listed = (quotes) => [...quotes].sort((a, b) => (COIN_ORDER.get(a.symbol) ?? 0) - (COIN_ORDER.get(b.symbol) ?? 0));
 
 /** Handlers that need the tables of this feature: without them the answer is "not ready", not a server error. */
 const withTables = (handler) => asyncHandler(async (req, res) => {
@@ -31,7 +33,7 @@ const market = asyncHandler(async (req, res) => {
   res.json({
     kind, source, fetchedAt, ...(kind === "STOCK" ? { asOf: data.asOf, site: STOCK_SITE } : { vndPerUsd: data.vndPerUsd }),
     rules: { fee: Number(RULES[kind].fee), tax: Number(RULES[kind].tax), lot: RULES[kind].lot, maxOrder: limits.order, maxDay: limits.day },
-    quotes: found.quotes.map(({ details, ...quote }) => ({ ...quote, ...details, problem: quoteProblem(kind, { ...quote, details }, data, now) }))
+    quotes: (kind === "CRYPTO" ? listed(found.quotes) : found.quotes).map(({ details, ...quote }) => ({ ...quote, ...details, problem: quoteProblem(kind, { ...quote, details }, data, now) }))
   });
 });
 
@@ -100,7 +102,7 @@ const unwatch = withTables(async (req, res) => {
 /** GET /api/crypto, open to everybody: the list as it was before the invest API, now from the same prices. Empty when there are none. */
 const cryptoPrices = asyncHandler(async (_req, res) => {
   const found = await getMarket("CRYPTO");
-  res.json((found?.quotes || []).map((q) => ({ symbol: q.symbol, name: q.name, priceUsd: q.priceUsd, change24h: q.change1d, source: found.source, fetchedAt: q.pricedAt })));
+  res.json(listed(found?.quotes || []).map((q) => ({ symbol: q.symbol, name: q.name, priceUsd: q.priceUsd, change24h: q.change1d, source: found.source, fetchedAt: q.pricedAt })));
 });
 
 module.exports = { INTERVALS, market, history, portfolio, portfolioHistory, orders, createOrder, watch, unwatch, cryptoPrices };

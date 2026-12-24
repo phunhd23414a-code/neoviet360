@@ -1,7 +1,7 @@
 // neoviet360/utils/market.js
-// Exchange rates and crypto prices for the pages: the market data of the API, or the sample files when there is none. `sample` says which.
+// Exchange rates for the pages: the market data of the API, or the sample file when there is none. `sample` says which.
 const Market = {
-  SOURCES: { 'exchangerate-api': 'ExchangeRate-API', coingecko: 'CoinGecko', coinlore: 'CoinLore' },
+  SOURCES: { 'exchangerate-api': 'ExchangeRate-API' },
 
   _real: async (load) => {
     try {
@@ -25,20 +25,7 @@ const Market = {
     return file?.rates ? { rates: file.rates, at: file.updated, sample: true } : null;
   },
 
-  /** { coins: [{ symbol, name, price, change }], source, at, sample }, or null. */
-  crypto: async () => {
-    const rows = await Market._real(() => api.external.getCryptoPrices());
-    if (rows) {
-      return {
-        coins: rows.map((c) => ({ symbol: c.symbol, name: c.name, price: Number(c.priceUsd), change: Number(c.change24h) || 0 })).sort((a, b) => b.price - a.price),
-        source: rows[0].source, at: rows[0].fetchedAt, sample: false
-      };
-    }
-    const file = await api.fetchJSON('./data/crypto.json');
-    return Array.isArray(file?.coins) ? { coins: file.coins.map((c) => ({ symbol: c.symbol, name: c.name, price: c.price_usd, change: c.change_24h })), at: file.updated, sample: true } : null;
-  },
-
-  /** 'Nguồn CoinGecko, cập nhật lúc 08:30 24/12/2026' or 'Giá mẫu ngày 15/6/2026, không phải giá thị trường'. */
+  /** 'Nguồn ExchangeRate-API, cập nhật lúc 08:30 24/12/2026.' or 'Tỷ giá mẫu ngày 15/6/2026, vì chưa lấy được tỷ giá thị trường.'. */
   origin: (data, what = 'Giá') => {
     const at = new Date(data.at);
     const known = !Number.isNaN(at.getTime());

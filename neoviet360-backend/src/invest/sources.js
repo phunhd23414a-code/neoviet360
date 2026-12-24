@@ -82,9 +82,9 @@ async function fetchStockHistory(symbol) {
     .map((s) => ({ day: isoDay(s?.time), open: dong(s?.open), high: dong(s?.high), low: dong(s?.low), volume: Number.isFinite(s?.volume) && s.volume >= 0 ? s.volume : null }))
     .filter((s) => s.day && s.high && s.low);
   const volumes = sessions.slice(-20).map((s) => s.volume).filter((v) => v !== null);
+  const year = points.slice(-250).map(([, close]) => close); // adjusted closes, like the chart: the sessions above are not adjusted for dividends and splits
   const stats = sessions.length ? {
-    last: sessions.at(-1), sessions: sessions.length,
-    high: Math.max(...sessions.map((s) => s.high)), low: Math.min(...sessions.map((s) => s.low)),
+    last: sessions.at(-1), sessions: year.length, high: Math.max(...year), low: Math.min(...year),
     volume20: volumes.length ? Math.round(volumes.reduce((a, b) => a + b, 0) / volumes.length) : null
   } : null;
   return { source: "vn-market-risk", data: { points, stats } };

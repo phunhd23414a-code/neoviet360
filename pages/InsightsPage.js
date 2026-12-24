@@ -352,6 +352,7 @@ const InsightsPage = {
       if (!active()) return;
       const before = `${InsightsPage._view}/${InsightsPage._tab}`;
       InsightsPage._readHistory();
+      router.moved();
       if (`${InsightsPage._view}/${InsightsPage._tab}` !== before) InsightsPage._draw({ moved: true });
     });
     // "Phân tích" in the menu leads to the customer's own view, also from the staff view (the route is the same, so the router stays put).
@@ -365,6 +366,7 @@ const InsightsPage = {
     InsightsPage._view = 'staff';
     InsightsPage._tab = tab;
     window.history.pushState(null, '', `#/insights?staff=${tab}`);
+    router.moved();
     InsightsPage._draw({ moved: true });
   },
 
@@ -372,6 +374,7 @@ const InsightsPage = {
     if (InsightsPage._view === 'mine') return;
     InsightsPage._view = 'mine';
     window.history.pushState(null, '', '#/insights');
+    router.moved();
     InsightsPage._draw({ moved: true });
   },
 
@@ -444,12 +447,12 @@ const InsightsPage = {
           transactions.length && UI.row({ icon: 'download', title: 'Xuất giao dịch (CSV)', note: 'Mọi giao dịch, sẵn cho khai thuế', tap: true, attrs: 'data-insights-open="export"' }),
           UI.row({ icon: 'lightbulb', title: 'AI Coach', note: 'Gợi ý từ chi tiêu của bạn', tap: true, end: UI.icon('chevron-right'), attrs: 'data-do="coach" aria-label="Mở AI Financial Coach"' }),
           UI.row({ icon: 'leaf', title: 'Dấu chân carbon', note: 'Ước tính từ chi tiêu', go: 'carbon', end: `<span id="carbon-summary-value" class="nv-num"></span>${UI.icon('chevron-right')}` }),
-          UI.row({ icon: 'trending-up', title: 'Đầu tư', note: 'Danh mục cổ phiếu mẫu', go: 'invest' }),
+          UI.row({ icon: 'trending-up', title: 'Đầu tư', note: 'Cổ phiếu và tiền mã hóa theo giá thị trường', go: 'invest' }),
           UI.row({ icon: 'store', title: 'Hệ sinh thái', note: 'Sản phẩm mẫu và dịch vụ khác', go: 'marketplace' })
         ].filter(Boolean)) })}
         <div id="insights-markets">
           ${UI.section({ title: 'Tỷ giá ngoại tệ', actions: UI.link('fx-exchange', `Đổi ngoại tệ${UI.icon('chevron-right')}`, 'nv-more-link', 'aria-label="Đổi ngoại tệ: chuyển đổi ngoại tệ"'), body: `<div id="insights-fx">${UI.loading(3)}</div>` })}
-          ${UI.section({ title: 'Tiền điện tử', actions: UI.link('crypto', `Xem thị trường${UI.icon('chevron-right')}`, 'nv-more-link', 'aria-label="Xem thị trường tiền điện tử"'), body: `<div id="insights-crypto">${UI.loading(3)}</div>` })}
+          ${UI.section({ title: 'Tiền mã hóa', actions: UI.link('crypto', `Xem thị trường${UI.icon('chevron-right')}`, 'nv-more-link', 'aria-label="Xem thị trường tiền mã hóa"'), body: `<div id="insights-crypto">${UI.loading(3)}</div>` })}
         </div>
       </div>`);
 
@@ -496,7 +499,7 @@ const InsightsPage = {
         </div>
       </div>
       ${largest.length ? UI.section({ title: `Khoản chi lớn nhất ${label}`, actions: UI.moreLink('activity', 'Xem lịch sử'), body: UI.rows(largest.map((tx) => UI.txRow(tx))) }) : ''}
-      <p class="nvi-note">Chỉ tính tiền đồng. Tiền chuyển vào tiết kiệm không tính là chi tiêu.</p>`;
+      <p class="nvi-note">Chỉ tính tiền đồng. Tiền chuyển vào tiết kiệm và mua bán đầu tư không tính là chi tiêu.</p>`;
   },
 
   _bindMine: (container, c) => {
@@ -545,21 +548,30 @@ const InsightsPage = {
       box.innerHTML = UI.empty(state.loadError?.accounts ? 'Chưa tải được tài khoản' : 'Chưa có tài khoản nào', { icon: 'wallet' });
       return;
     }
-    const { netWorth, totalAssets, totalLiabilities } = await advancedAnalytics.calculateNetWorth(vnd, []);
+    const live = state.isLiveSession();
+    if (live) box.innerHTML = UI.loading(3);
+    const [{ netWorth, totalAssets, totalLiabilities }, invested] = await Promise.all([
+      advancedAnalytics.calculateNetWorth(vnd, []),
+      live ? api.invest.portfolio().catch(() => null) : null
+    ]);
+    if (!box.isConnected) return;
+    const holdings = invested?.value || 0;
     const hidden = DashboardPage.hidden();
     const money = (v, currency) => (hidden ? DashboardPage.MASK : UI.money(v, currency));
     box.innerHTML = `
-      <p class="nvi-line">${hidden ? `<span class="nv-amount nv-amount-md" aria-label="Số dư đang ẩn">${DashboardPage.MASK}</span>` : UI.amount(netWorth, { size: 'md' })} ${UI.simulated()}</p>
+      <p class="nvi-line">${hidden ? `<span class="nv-amount nv-amount-md" aria-label="Số dư đang ẩn">${DashboardPage.MASK}</span>` : UI.amount(netWorth + holdings, { size: 'md' })} ${UI.simulated()}</p>
       ${UI.facts([
-        ['Tổng tài sản', money(totalAssets)],
+        ['Tổng tài sản', money(totalAssets + holdings)],
+        holdings > 0 && ['Trong đó cổ phiếu và tiền mã hóa', money(holdings)],
+        live && !invested && ['Cổ phiếu và tiền mã hóa', 'Chưa tải được, chưa tính vào tổng'],
+        invested?.unpriced.length > 0 && ['Chưa có giá, chưa tính vào tổng', invested.unpriced.join(', ')],
         ['Tổng nợ', money(totalLiabilities)],
-        foreign.length && ['Ngoại tệ (ngoài tổng)', foreign.map((a) => money(a.balance, a.currency)).join(', ')],
-        ['Danh mục đầu tư mẫu (ngoài tổng)', money(InvestPage.total())]
+        foreign.length && ['Ngoại tệ (ngoài tổng)', foreign.map((a) => money(a.balance, a.currency)).join(', ')]
       ])}`;
   },
 
   _renderMarkets: async () => {
-    const [fx, crypto] = await Promise.all([Market.fx(), Market.crypto()]);
+    const [fx, crypto] = await Promise.all([Market.fx(), Invest.market('CRYPTO').catch(() => null)]);
     const fxBox = document.getElementById('insights-fx');
     const cryptoBox = document.getElementById('insights-crypto');
     if (!fxBox || !cryptoBox) return; // the customer has moved on
@@ -568,10 +580,10 @@ const InsightsPage = {
       ? `${UI.rows(rates.map(([code, r]) => UI.row({ title: code, value: UI.rate(1 / r), valueNote: `cho 1 ${code}` })))}
         <p class="nvi-note">${UI.esc(Market.origin(fx, 'Tỷ giá'))}</p>`
       : UI.empty('Chưa tải được tỷ giá', { icon: 'globe' });
-    const coins = (crypto?.coins || []).slice(0, 3);
+    const coins = (crypto?.quotes || []).slice(0, 3);
     cryptoBox.innerHTML = coins.length
-      ? `${UI.rows(coins.map((coin) => UI.row({ title: coin.name, note: coin.symbol, value: UI.money(coin.price, 'USD') })))}<p class="nvi-note">${UI.esc(Market.origin(crypto))}</p>`
-      : UI.empty('Chưa tải được giá tiền điện tử', { icon: 'coins' });
+      ? `${UI.rows(coins.map((coin) => UI.row({ title: coin.name, note: Invest.usd(coin.priceUsd), value: Invest.price(coin.price), valueNote: Invest.moved(coin.change1d), go: `crypto?ma=${coin.symbol}` })))}<p class="nvi-note">Nguồn ${UI.esc(Invest.SOURCES[crypto.source] || crypto.source)}, cập nhật ${Invest.time(crypto.fetchedAt)}.</p>`
+      : UI.empty('Chưa tải được giá tiền mã hóa', { icon: 'coins' });
   },
 
   renderCarbonSummary: () => {
@@ -678,6 +690,7 @@ const InsightsPage = {
     }
     P._tab = valid;
     window.history.replaceState(null, '', `#/insights?staff=${valid}`); // Back leaves the staff view in one step
+    router.moved();
     const button = document.querySelector(`[data-insights-tab="${valid}"]`);
     if (button) UI.setTab(button);
     P._renderTab();

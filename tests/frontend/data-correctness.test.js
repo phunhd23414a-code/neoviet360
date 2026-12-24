@@ -186,15 +186,6 @@ describe('money to a person', () => {
 });
 
 describe('market data', () => {
-  const coins = [{ symbol: 'BTC', name: 'Bitcoin', priceUsd: '91234.5', change24h: '1.5', source: 'coingecko', fetchedAt: '2026-12-24T01:30:00.000Z' }];
-
-  it('comes from the API, with its source', async () => {
-    await live({ 'GET /api/crypto': () => ({ body: coins }) });
-    go('crypto');
-    await app.waitFor(() => app.shows('CoinGecko'), 'the source');
-    assert.ok(app.shows('91.234'));
-  });
-
   it('is called a sample when the server has only samples, and a live balance cannot be exchanged at it', async () => {
     await live({ 'GET /api/fx-rates': () => ({ body: [{ toCurrency: 'USD', rate: '0.00004', source: 'demo-fallback', fetchedAt: '2026-06-15T00:00:00.000Z' }] }) });
     go('fx-exchange');
@@ -291,12 +282,6 @@ describe('figures about the customer', () => {
     assert.deepEqual([0, 1999, 2000, 12450, 15000].map((p) => tier(p).tier), ['Thành viên', 'Thành viên', 'Bạc', 'Vàng', 'Bạch kim']);
     assert.deepEqual(tier(180), { tier: 'Thành viên', next: 'Bạc', target: 2000 });
     assert.equal(tier(20000).next, undefined);
-  });
-
-  it('the sample portfolio ends this month', async () => {
-    await live();
-    assert.deepEqual(plain(run(`InvestPage.months(${Date.UTC(2026, 1, 3)})`)), ['T9/2025', 'T10/2025', 'T11/2025', 'T12/2025', 'T1/2026', 'T2/2026']);
-    assert.equal(run('InvestPage.months().length === InvestPage.VALUES.length'), true);
   });
 
   it('the CSV has Vietnamese words and the date in Vietnam', async () => {

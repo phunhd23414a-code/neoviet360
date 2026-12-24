@@ -314,7 +314,6 @@ state = {
   accounts: [],            // Bank accounts
   transactions: [],        // Transaction history
   fxRates: {},             // Forex rates
-  cryptoPrices: [],        // Crypto prices
   notifications: [],       // Notifications
   budgets: {},             // Budget data
   chatHistory: [],         // AI chat history
@@ -607,7 +606,7 @@ Layout 12-column responsive grid:
 - `banking/savings.js` — SavingsPage
 - `banking/loan.js` — LoanPage
 - `banking/cards.js` — CardsPage
-- `banking/invest.js` — InvestPage
+- `banking/invest.js` — InvestPage (`#/invest`, `#/invest?ma=FPT`; phần chung với tiền mã hóa ở `components/InvestParts.js`)
 - `payment/qr-pay.js` — QRPayPage
 - `payment/bill-pay.js` — BillPayPage
 - `payment/scheduled.js` — ScheduledPage
@@ -615,7 +614,7 @@ Layout 12-column responsive grid:
 - `payment/topup.js` — TopupPage
 - `payment/split-bill.js` — SplitBillPage
 - `global/fx-exchange.js` — FxExchangePage
-- `global/crypto.js` — CryptoPage
+- `global/crypto.js` — CryptoPage (`#/crypto`, `#/crypto?ma=BTC`)
 - `ecosystem/chatbot.js` — ChatbotPage
 - `ecosystem/marketplace.js` — MarketplacePage
 - `analytics/spending.js` — SpendingPage
@@ -662,7 +661,7 @@ Mỗi module trong `payment/` là một page riêng với form nhập liệu và
 ### 4.8 Global / Ecosystem Modules
 
 - `global/fx-exchange.js` — UI chuyển đổi ngoại tệ
-- `global/crypto.js` — Bảng giá crypto + biểu đồ
+- `global/crypto.js` — Bảng giá tiền mã hóa, biểu đồ, mua bán mô phỏng
 - `ecosystem/chatbot.js` — Chat với Gemini AI, voice input (Web Speech API)
 - `ecosystem/marketplace.js` — Marketplace chứng khoán
 

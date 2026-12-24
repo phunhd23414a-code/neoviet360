@@ -54,7 +54,7 @@ describe("shares", () => {
     axios.get = upstream({ histories: { FPT: ticker("FPT", [40, 41.5, null, -3, 47.35]) } });
     const { data } = await sources.fetchStockHistory("FPT");
     assert.deepEqual(data.points.map((p) => p[1]), [40000, 41500, 47350]);
-    assert.deepEqual([data.stats.high, data.stats.low, data.stats.volume20], [48000, 46000, 1000]);
+    assert.deepEqual([data.stats.high, data.stats.low, data.stats.volume20], [47350, 40000, 1000]);
     axios.get = upstream({ histories: { FPT: ticker("VCB", [40, 41]) } });
     await assert.rejects(sources.fetchStockHistory("FPT"));
   });

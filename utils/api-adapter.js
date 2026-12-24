@@ -2,6 +2,7 @@
 // Thay thế tất cả fetch('./data') bằng gọi API thực
 
 const DEFAULT_TIMEOUT_MS = 8000;
+const MARKET_TIMEOUT_MS = 20000; // the server may ask up to three price sources
 const CARD_TIMEOUT_MS = 25000; // the simulated card network may have to wake up first
 
 function getStorage(type) {
@@ -83,6 +84,7 @@ class APIAdapter {
     this.baseUrl = baseUrl;
     this.token = null;
     this.user = null;
+    this.writing = 0; // requests that change something and have no answer yet
 
     const sessionStore = getStorage('session');
     const localStore = getStorage('local');
@@ -189,6 +191,9 @@ class APIAdapter {
       timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     }
 
+    const writes = method !== 'GET' && method !== 'HEAD';
+    if (writes) this.writing += 1; // the app does not reload itself while something is being sent (utils/update.js)
+
     const isAuthCredentialEndpoint =
       endpoint.startsWith('/api/auth/login') ||
       endpoint.startsWith('/api/auth/register') ||
@@ -256,6 +261,7 @@ class APIAdapter {
       console.error(`API Error [${method} ${endpoint}]:`, error);
       throw error;
     } finally {
+      if (writes) this.writing -= 1;
       callerSignal?.removeEventListener('abort', cancel);
       if (timeoutId) {
         clearTimeout(timeoutId);
@@ -574,13 +580,31 @@ class APIAdapter {
     markAllAsRead: () => this.request('POST', '/api/notifications/read-all'),
   };
 
+  // Shares and crypto: real prices, simulated orders. kind: STOCK | CRYPTO
+  invest = {
+    market: (kind) => this.request('GET', `/api/invest/market${buildQuery({ kind: kind.toLowerCase() })}`, null, { timeoutMs: MARKET_TIMEOUT_MS }),
+
+    history: ({ kind, symbol, interval }) =>
+      this.request('GET', `/api/invest/history${buildQuery({ kind: kind.toLowerCase(), symbol, interval })}`, null, { timeoutMs: MARKET_TIMEOUT_MS }),
+
+    portfolio: () => this.request('GET', '/api/invest/portfolio', null, { timeoutMs: MARKET_TIMEOUT_MS }),
+
+    portfolioHistory: () => this.request('GET', '/api/invest/portfolio/history', null, { timeoutMs: MARKET_TIMEOUT_MS }),
+
+    orders: ({ kind, ...params } = {}) => this.request('GET', `/api/invest/orders${buildQuery({ kind: kind?.toLowerCase(), ...params })}`),
+
+    order: (data) => this.payOnce('/api/invest/orders', data),
+
+    watch: (kind, symbol) => this.request('PUT', `/api/invest/watchlist/${kind.toLowerCase()}/${encodeURIComponent(symbol)}`, {}, { timeoutMs: MARKET_TIMEOUT_MS }),
+
+    unwatch: (kind, symbol) => this.request('DELETE', `/api/invest/watchlist/${kind.toLowerCase()}/${encodeURIComponent(symbol)}`),
+  };
+
   // External APIs
   external = {
     getFxRates: () => this.request('GET', '/api/fx-rates'),
 
     exchangeFx: (data, idempotencyKey) => this.request('POST', '/api/fx/exchange', data, { headers: { 'Idempotency-Key': idempotencyKey } }),
-
-    getCryptoPrices: () => this.request('GET', '/api/crypto'),
 
     // Longer than the default: the server itself waits up to 8 s for the model, plus its database reads.
     chat: (message, { history = [], save = true, ...opts } = {}) => this.request('POST', '/api/chat', { message, history, save }, { timeoutMs: 27000, ...opts }),
