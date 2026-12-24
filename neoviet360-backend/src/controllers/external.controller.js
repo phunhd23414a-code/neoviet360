@@ -15,7 +15,7 @@ const {
 } = require("../utils/dbHealth");
 const { getUserSpending, spendingTotals, recentMonths, CATEGORY_LABELS_VI } = require("../utils/userSpending");
 const { generateText } = require("../utils/geminiText");
-const { rateLines, goalLine, billLine, transactionLines } = require("../utils/assistantFacts");
+const { rateLines, amountLines, goalLine, billLine, transactionLines } = require("../utils/assistantFacts");
 const { buildRuleBasedReply } = require("../utils/chatReply");
 
 /** Compiled AI modules (npm run build:ai); null when missing, and then no message is sent to the model. */
@@ -157,7 +157,7 @@ Foreign currency balances (not included in the VND total, do not add them): ${fo
 Budgets: ${budgets.map((b) => `${categoryName(b.category)} ${Number(b.limitAmount).toLocaleString("vi-VN")} VND`).join(", ") || "none"}; Total: ${totalBudget.toLocaleString("vi-VN")} VND
 Savings goals (${savingsGoals.length}), ${totalSavings.toLocaleString("vi-VN")} VND saved in all: ${goalLine(savingsGoals)}
 Unpaid bills: ${billLine(bills)}
-${rateLines(fxRates).join("\n")}
+${[...rateLines(fxRates), ...amountLines(message, fxRates)].join("\n")}
 ${totals}
 Completed transactions of the last 12 months, by month and category (transfers between accounts are left out):
 ${spendingLines}
@@ -167,7 +167,7 @@ ${transactionLines(userContext?.transactions || [], (note) => ai.inspectPrompt(n
     const systemPrompt = (model) => `You are NeoViet AI, the personal finance assistant inside the NeoViet 360 app. Only when asked which model or AI you are, say that you run on Google's Gemini (API model "${model}"); otherwise never introduce yourself or mention the model.${useDemo ? " The figures below are sample data of a demo account: say so when you quote them." : ""} User context:
 ${ai.redactText(context).redacted}
 
-Every figure you state about the user or the rates of this app must come from this context. If it is not there, say you do not have it. Totals and differences are already worked out in it: copy them, never add or subtract yourself, and compare this month with the last one over the same days. Never add different currencies together. You cannot carry out transactions. Greetings, questions about you and general finance questions need no figures: just answer them. Answer in ${lang === "en" ? "English" : "Vietnamese"}, short and concrete, naming categories by their ${lang === "en" ? "English" : "Vietnamese"} name.`;
+Every figure you state about the user or the rates of this app must come from this context. If it is not there, say you do not have it. Totals and differences are already worked out in it: copy them, never calculate yourself, and compare this month with the last one over the same days. Never add different currencies together. For an exchange, interest or loan sum that is not worked out here, give the rate and name the page of the app that calculates it (Đổi ngoại tệ, Tiết kiệm, Khoản vay). You cannot carry out transactions. Greetings, questions about you and general finance questions need no figures: just answer them. Answer in ${lang === "en" ? "English" : "Vietnamese"}, short and concrete, naming categories by their ${lang === "en" ? "English" : "Vietnamese"} name.`;
 
     const turns = [...previousTurns(req.body.history, ai), { role: "user", parts: [{ text: ai.redactText(message).redacted }] }];
     const answer = await generateText({
