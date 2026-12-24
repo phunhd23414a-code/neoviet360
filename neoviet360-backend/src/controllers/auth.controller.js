@@ -8,6 +8,7 @@ const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
 const { isDbConnectionError } = require("../middleware/errorHandler");
+const { openFirstAccount } = require("../payments/firstAccount");
 const { getJwtSecret, JWT_ALGORITHM, ACCESS_TOKEN_TTL, isProductionRuntime } = require("../config/jwt");
 const {
   DEMO_USERS,
@@ -102,6 +103,15 @@ const triggerRestoreInBackground = () => {
   }
 };
 
+/** Signing in goes on when the first account could not be opened; the next sign-in tries again. */
+const ensureAccount = async (user) => {
+  try {
+    await openFirstAccount(user.id);
+  } catch (error) {
+    console.error("[Auth] Could not open the first account:", error?.code || error?.message);
+  }
+};
+
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_BYTES = 72; // bcrypt ignores everything after this
 
@@ -152,6 +162,7 @@ const register = asyncHandler(async (req, res) => {
     const user = await prisma.user.create({
       data: { email, passwordHash: await bcrypt.hash(password, 12), name: displayName, provider: "LOCAL" }
     });
+    await ensureAccount(user);
     return res.status(201).json({ token: signToken(user), user: publicUser(user), mode: "live", dbStatus: "connected" });
   } catch (error) {
     if (error.code === "P2002") throw httpError(409, "Email này đã được đăng ký.");
@@ -190,6 +201,7 @@ const login = asyncHandler(async (req, res) => {
     if (!ok) throw httpError(401, "Email hoặc mật khẩu không chính xác.");
 
     await req.attemptSucceeded?.();
+    await ensureAccount(user);
     return res.json({
       token: signToken(user),
       user: publicUser(user),
@@ -425,6 +437,7 @@ const googleCallback = asyncHandler(async (req, res) => {
     avatar: profile.picture
   });
 
+  await ensureAccount(user);
   const token = signToken(user);
   res.redirect(`${config.returnUrl}?token=${encodeURIComponent(token)}`);
 });
@@ -477,6 +490,7 @@ const zaloCallback = asyncHandler(async (req, res) => {
     avatar: profile.picture?.data?.url
   });
 
+  await ensureAccount(user);
   const token = signToken(user);
   res.redirect(`${config.returnUrl}?token=${encodeURIComponent(token)}`);
 });

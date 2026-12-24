@@ -153,4 +153,4 @@ async function walletMove(tx, ctx, { action, amount, accountId }) {
   return { id, userId: ctx.userId, fromAccountId: from, toAccountId: to, toWallet: description, action, amount: Number(amount), status: "SUCCESS", createdAt: at, ...SIMULATED };
 }
 
-module.exports = { LIMITS, SIMULATED, lockUser, maskPhone, normalizePhone, checkAmount, sourceAccount, pay, topup, qrPay, payBill, walletMove };
+module.exports = { LIMITS, SIMULATED, lockUser, record, maskPhone, normalizePhone, checkAmount, sourceAccount, pay, topup, qrPay, payBill, walletMove };
