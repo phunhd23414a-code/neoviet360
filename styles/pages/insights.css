@@ -27,8 +27,9 @@
 .nvi-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 20px; min-height: 44px; }
 .nvi-sum b { font-weight: 700; }
 @media (max-width: 599px) { .nvi-sum { gap: 2px 14px; font-size: var(--nv-t-small); }
-  .nv-page-actions:has(#insights-month) { flex: 1 0 100%; flex-wrap: nowrap; }
-  .nv-page-actions:has(#insights-month) > * { flex: 1 1 0; min-width: 0; }
+  .nv-page-actions:has(#insights-month) { flex: 1 0 100%; }
+  .nv-page-actions:has(#insights-month) > * { flex: 1 1 auto; }
+  .nv-page-actions #insights-month { min-width: max-content; }
   .nv .nv-page-actions:has(#insights-month) .nv-btn { gap: 6px; padding-inline: 8px; white-space: nowrap; }
 }
 .nvi-day { display: flex; justify-content: space-between; gap: 16px; padding: 20px 0 4px; font-size: var(--nv-t-body); }
@@ -46,7 +47,7 @@
 .nvi-figure h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--nv-t-row); font-weight: 650; }
 .nvi-figure .nv-amount-lg { font-size: min(var(--nv-t-figure), calc((100vw - 4 * var(--nv-gutter)) / (var(--len, 13) * .56))); } /* the band has its own padding */
 .nvi-figure h2 { margin-bottom: 4px; }
-@media (max-width: 699px) { .nvi-figure { grid-template-columns: repeat(2, minmax(0, auto)); justify-content: start; } .nvi-figure > :first-child { grid-column: 1 / -1; } }
+@media (max-width: 699px) { .nvi-figure { grid-template-columns: repeat(2, minmax(0, auto)); justify-content: start; } .nvi-figure > :is(:first-child, .nv-facts) { grid-column: 1 / -1; } }
 /* History on a phone: search on one line; month, trend and download on the next, the last two as icons */
 @media (max-width: 599px) {
   .nvi-find, .nv-page-actions:has(> .nvi-find) { display: contents; }
@@ -58,7 +59,8 @@
 
 .nvi-share .nv-num { min-width: 7.2em; text-align: right; font-weight: 500; }
 .nvi-share .nv-num:last-child { min-width: 3.4em; }
-@media (max-width: 599px) { .nvi-share { gap: 10px; } .nvi-share .nv-num { min-width: 0; } }
+@media (max-width: 599px) { .nvi-share { gap: 10px; } .nvi-share .nv-num { min-width: 0; } .nvi-share .nv-row-text { min-width: max-content; } }
+@media (max-width: 389px) { .nvi-share { gap: 8px; font-size: 15px; } .nvi-share .nv-ring { width: 40px; height: 40px; } .nvi-share .nv-tone { width: 11px; height: 11px; } }
 .nvi-donut { display: grid; justify-items: center; gap: 4px; text-align: center; }
 .nvi-donut > .nv-donut { margin-bottom: 14px; }
 .nvi-reports { margin-top: var(--nv-gap); }

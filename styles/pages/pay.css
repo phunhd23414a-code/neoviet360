@@ -119,6 +119,7 @@
   .nv-hero-card::before { background-size: auto 100%; background-position: 100% 100%; mask-image: none; }
   .nv-hero-card > * { max-width: 52%; }
 }
+@media (min-width: 600px) and (max-width: 999px) { .nv-hero-card::before { background-position: right -190px top 0; } }
 @media (min-width: 1000px) { .nv-hero-card { min-height: 312px; display: grid; align-content: center; justify-items: start; } .nv-hero-card h1 { font-size: 28px; } }
 
 /* ---- Payment pages ---- */

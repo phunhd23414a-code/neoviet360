@@ -84,6 +84,7 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
   .nv-hero { padding: var(--nv-pad) clamp(24px, 3.7vw, 53px); }
   .nv-hero::before { background-size: auto 100%; }
 }
+@media (min-width: 600px) and (max-width: 999px) { .nv-hero::before { mask-image: linear-gradient(90deg, rgb(0 0 0 / .25) 35%, #000 75%); } } /* text reaches into the picture */
 .nv-more-link { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; font-size: 16px; font-weight: 650; color: var(--nv-green-ink); white-space: nowrap; }
 .nv-more-link .nv-i { width: 1.05em; height: 1.05em; stroke-width: 2.2; }
 .nv-more-link:hover { text-decoration: underline; text-underline-offset: .25em; }
