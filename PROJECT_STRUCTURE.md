@@ -92,7 +92,7 @@ src/
 ### Công nghệ
 - **UI:** Tailwind CSS, Lucide Icons
 - **Charts:** Chart.js
-- **QR:** QRCode.js
+- **QR:** QRCode.js (vẽ mã), jsQR (đọc mã)
 - **Animations:** Animate.css, Canvas API
 - **Routing:** Custom SPA router
 
@@ -142,6 +142,7 @@ src/
 | Module | Mục đích |
 |--------|----------|
 | `qr-pay.js` | QR Payment |
+| `qr-scan.js` | QR reader: camera or picture |
 | `bill-pay.js` | Bill payment |
 | `scheduled.js` | Scheduled payments |
 | `ewallet.js` | E-wallet |

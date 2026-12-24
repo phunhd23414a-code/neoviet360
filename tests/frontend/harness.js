@@ -61,6 +61,7 @@ async function openApp({ routes = {} } = {}) {
   window.Chart = class { static register() {} destroy() {} update() {} };
   window.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, { get: () => () => ({ addColorStop() {} }), set: () => true });
   window.scrollTo = () => {};
+  window.TextEncoder = TextEncoder; // jsdom has none
   // Short waits (animations, polling) run at once; long ones (toasts, request timeouts) keep their length.
   const speedUp = (real) => (fn, ms = 0, ...args) => real.call(window, fn, ms > 3000 ? ms : Math.min(ms, 10), ...args);
   window.setTimeout = speedUp(window.setTimeout);

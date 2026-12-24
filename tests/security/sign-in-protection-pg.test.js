@@ -46,7 +46,7 @@ describe("sign-in protection", () => {
     resetAllRateLimiters();
     resetDbHealthCache();
     users = [{ id: "admin", email: "admin@neoviet360.vn", name: "Admin", provider: "LOCAL", passwordHash: bcrypt.hashSync("password123", 4) }];
-    set("$queryRaw", async () => [{ ok: 1 }]);
+    set("$queryRaw", async () => [{ ok: 1, found: true }]); // the database answers, and everybody has an account
     set("$queryRawUnsafe", async (sql, ...params) => (await pg.query(sql, params)).rows);
     set("$executeRawUnsafe", async (sql, ...params) => (await pg.query(sql, params)).affectedRows);
     set("user", {

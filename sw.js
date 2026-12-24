@@ -58,6 +58,7 @@ const ASSETS = [
   './payment/bill-pay.js',
   './payment/ewallet.js',
   './payment/qr-pay.js',
+  './payment/qr-scan.js',
   './payment/scheduled.js',
   './payment/split-bill.js',
   './payment/topup.js',
