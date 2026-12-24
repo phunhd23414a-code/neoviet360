@@ -228,6 +228,13 @@ describe('what an order does to the other pages', () => {
     { id: 'sim-invest-2', type: 'TRANSFER', category: 'INVESTMENT', amount: '4723162', currency: 'VND', status: 'COMPLETED', description: 'Bán 100 FPT', toAccountId: 'acc-live-main', createdAt: now() }
   ];
 
+  it('a transfer that the customer files under Đầu tư is still a transfer', async () => {
+    const backend = liveBackend();
+    backend.transactions.unshift({ ...orders[0], id: 'tx-9', description: 'Góp vốn cho Lan', toAccountId: 'acc-of-lan' });
+    await live(market(), backend);
+    assert.deepEqual(plain(run('Monthly.list(state.transactions).map((m) => m.spent)')), [9_804_205]);
+  });
+
   it('it is money out and money in, but neither spending nor income', async () => {
     const backend = liveBackend();
     backend.transactions.unshift(...orders);

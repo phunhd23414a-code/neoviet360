@@ -16,7 +16,7 @@ const normalizeTransaction = (row) => {
   const category = String(row.category || 'other').toLowerCase();
   const text = safeText(row.description) || 'Giao dịch';
   // A simulated order for shares or coins: the money became an asset or came back from one. Neither spending nor income.
-  const isOrder = category === 'investment' && String(row.type).toUpperCase() === 'TRANSFER';
+  const isOrder = /^sim-invest-/.test(row.id);
   return {
     id: safeText(row.id),
     accountId: safeText(row.fromAccountId || row.toAccountId || ''),

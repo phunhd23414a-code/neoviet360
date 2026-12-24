@@ -33,7 +33,10 @@ before(async () => {
       ('x2','a',7,'VND','FOOD','EXPENSE','COMPLETED','2026-11-30 17:00:00',now()),
       ('x3','a',7,'VND','FOOD','EXPENSE','PENDING','2026-11-10 05:00:00',now()),
       ('x4','a',7,'VND','FOOD','TRANSFER','COMPLETED','2026-11-10 05:00:00',now()),
-      ('x5','b',888,'VND','FOOD','EXPENSE','COMPLETED','2026-11-10 05:00:00',now());`);
+      ('x5','b',888,'VND','FOOD','EXPENSE','COMPLETED','2026-11-10 05:00:00',now());
+    INSERT INTO transactions(id,user_id,from_account_id,to_account_id,amount,category,type,created_at,updated_at) VALUES
+      ('t4','a','acc-a','acc-b',500,'TRANSFER','TRANSFER','2026-11-10 05:00:00',now()),
+      ('x6','a','acc-a','acc-a',7,'TRANSFER','TRANSFER','2026-11-10 05:00:00',now());`);
   restore = usePg(prisma, db);
   dbHealth.resetDbHealthCache();
 });
@@ -43,12 +46,13 @@ after(async () => {
   await db.close();
 });
 
-test("spending covers the Vietnam month of one user, per currency, completed spending only", async () => {
+test("spending covers the Vietnam month of one user, per currency, completed spending only, with transfers to other customers", async () => {
   const res = await getUserSpending({ userId: "a", demo: false, startDate: "2026-11-01", endDate: "2026-11-30" });
   assert.equal(res.mode, "live");
-  assert.deepEqual(res.total_spending, { VND: 1214983, USD: 12.5 });
+  assert.deepEqual(res.total_spending, { VND: 1215483, USD: 12.5 });
   assert.deepEqual(res.by_month_and_category.map((r) => [r.month, r.category, r.currency, r.amount, r.transactions]), [
     ["2026-11", "FOOD", "VND", 1214983, 2],
+    ["2026-11", "TRANSFER", "VND", 500, 1],
     ["2026-11", "FOOD", "USD", 12.5, 1]
   ]);
   await assert.rejects(getUserSpending({ userId: "a", demo: false, startDate: "2026-02-30", endDate: "2026-03-01" }), /date range/);

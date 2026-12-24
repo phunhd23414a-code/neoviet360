@@ -193,7 +193,7 @@ describe("Shared Idempotency Module — 422 on body mismatch", () => {
       { "Idempotency-Key": "idem-mismatch-1" }
     );
     assert.equal(mismatch.status, 422);
-    assert.equal(db.txs.length, 1);
+    assert.equal(db.txs.length, 2);
     assert.equal(db.accounts.get("acc-a").balance.toFixed(2), "450000.00");
 
     // Same key, identical body with different property order -> replays 201
@@ -225,6 +225,6 @@ describe("Shared Idempotency Module — 422 on body mismatch", () => {
       { "Idempotency-Key": "idem-mismatch-mem-1" }
     );
     assert.equal(mismatch.status, 422);
-    assert.equal(db.txs.length, 1);
+    assert.equal(db.txs.length, 2);
   });
 });

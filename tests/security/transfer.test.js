@@ -220,6 +220,19 @@ describe("Transfer Atomicity, Decimal, Currency & Idempotency", () => {
     assert.equal(db.accounts.get("acc-b-vnd").balance.toFixed(2), "225000.00");
   });
 
+  it("the receiver gets an income row of their own; a move between own accounts stays one row", async () => {
+    const db = createMockDb();
+    const res = await postTransfer(server, tokenA, { fromAccountId: "acc-a-vnd", toAccountId: "acc-b-vnd", amount: 20000, description: "Tiền cơm" });
+    const [sent, received] = db.calls.txCreate.map((c) => c.data || c);
+    assert.equal(db.calls.txCreate.length, 2);
+    assert.deepEqual([sent.userId, sent.type, res.json.userId], ["user-a", "TRANSFER", "user-a"]);
+    assert.deepEqual([received.userId, received.type, received.toAccountId, received.amount.toFixed(0)], ["user-b", "INCOME", "acc-b-vnd", "20000"]);
+    assert.equal(received.fromAccountId, undefined, "the sender's account id is not shown to the receiver");
+    assert.equal(received.description, "Nhận từ user-a: Tiền cơm");
+    await postTransfer(server, tokenA, { fromAccountId: "acc-a-vnd", toAccountId: "acc-a-save", amount: 1000 });
+    assert.equal(db.calls.txCreate.length, 3);
+  });
+
   it("gives points for a transfer to someone else, none between own accounts", async () => {
     const db = createMockDb();
     assert.equal((await postTransfer(server, tokenA, { fromAccountId: "acc-a-vnd", toAccountId: "acc-a-save", amount: 100000 })).status, 201);
@@ -322,7 +335,7 @@ describe("Transfer Atomicity, Decimal, Currency & Idempotency", () => {
     );
     assert.equal(second.status, 201);
     assert.equal(second.json.id, first.json.id);
-    assert.equal(db.txs.length, 1, "Must not create a second transaction on replay");
+    assert.equal(db.txs.length, 2, "one row per person, none added on replay");
     assert.equal(db.accounts.get("acc-a-vnd").balance.toFixed(2), "450000.00");
 
     // Same key with DIFFERENT user executes independently
@@ -334,7 +347,7 @@ describe("Transfer Atomicity, Decimal, Currency & Idempotency", () => {
     );
     assert.equal(otherUser.status, 201);
     assert.notEqual(otherUser.json.id, first.json.id);
-    assert.equal(db.txs.length, 2);
+    assert.equal(db.txs.length, 4);
   });
 
   it("degrades safely when idempotency_keys table is missing in DB", async () => {
@@ -356,6 +369,6 @@ describe("Transfer Atomicity, Decimal, Currency & Idempotency", () => {
     );
     assert.equal(replay.status, 201);
     assert.equal(replay.json.id, first.json.id);
-    assert.equal(db.txs.length, 1);
+    assert.equal(db.txs.length, 2);
   });
 });

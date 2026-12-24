@@ -189,8 +189,7 @@ neoviet360/
 │   ├── products.json
 │   ├── savings-goals.json
 │   ├── recurring-payments.json
-│   ├── split-bills.json
-│   └── stocks.json
+│   └── split-bills.json
 │
 ├── public/                        # Static assets
 │   ├── favicon.svg
@@ -1092,7 +1091,6 @@ Khi backend không available:
 | `savings-goals.json` | Savings goals (Mua xe, Du lịch, Quỹ khẩn cấp) |
 | `recurring-payments.json` | Recurring payments |
 | `split-bills.json` | Split bills (Tiền nhà, Tiền điện, Ăn nhóm) |
-| `stocks.json` | Stock data |
 
 ---
 

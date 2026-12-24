@@ -202,7 +202,6 @@ src/
 | `savings-goals.json` | Savings goals |
 | `recurring-payments.json` | Recurring payments |
 | `split-bills.json` | Split bills |
-| `stocks.json` | Stock data |
 | `fx-rates.json` | FX rates |
 | `products.json` | Products |
 | `user.json` | User data |
