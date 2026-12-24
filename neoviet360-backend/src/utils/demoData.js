@@ -1,6 +1,6 @@
 // The demo customer. Everything is read from data/*.json, the files the web app shows in a demo session, so the API,
-// the assistant and the pages state the same balances, transactions and limits. It is one fixed sample month
-// (June 2026): dates never follow the clock.
+// the assistant and the pages state the same balances, transactions and limits. The dates in those files are read as if
+// the sample day were today (utils/demo-dates.js), as the pages do.
 const user = require("../../../data/user.json");
 const accountRows = require("../../../data/accounts.json");
 const transactionRows = require("../../../data/transactions.json");
@@ -10,14 +10,14 @@ const billRows = require("../../../data/customer-bills.json");
 const scheduledRows = require("../../../data/recurring-payments.json");
 const splitRows = require("../../../data/split-bills.json");
 const rewardRows = require("../../../data/rewards.json");
+const demoDates = require("../../../utils/demo-dates");
 const { httpError } = require("./httpError");
 const { DAY, budgetWindow, budgetLabel } = require("./budgetSpending");
 const { monthlyLoanPayment, remainingLoan } = require("./loan");
 
-/** The moment the sample data describes: three days after its last transaction. */
-const DEMO_NOW = new Date("2026-06-17T01:27:00.000Z");
 const JOINED = `${user.joinDate}T08:00:00.000Z`;
-const ago = (days) => new Date(DEMO_NOW.getTime() - days * DAY).toISOString();
+/** The start of today in Vietnam, `days` earlier. */
+const ago = (days) => new Date(demoDates.startOfDay().getTime() - days * DAY).toISOString();
 
 const profile = (over) => ({
   name: user.fullName,
@@ -53,7 +53,7 @@ const getDemoAccounts = (userId = DEMO_USER.id) => accountRows.map((row) => ({
   accountNumber: row.accountNumber,
   isDefault: row.isDefault,
   createdAt: JOINED,
-  updatedAt: DEMO_NOW.toISOString()
+  updatedAt: ago(0)
 }));
 
 /** The sample row with this id; an unknown id is a 404, as in a live session. */
@@ -63,14 +63,14 @@ function findDemo(rows, id, message) {
   return found;
 }
 
-const getDemoTransactions = (userId = DEMO_USER.id) => transactionRows.map((row) => {
+const getDemoTransactions = (userId = DEMO_USER.id) => demoDates.shift(transactionRows).map((row) => {
   const credit = row.type === "credit";
-  const toSavings = row.category === "transfer" && !credit;
+  const toSavings = row.toAccountId === "ACC-002";
   return {
     id: row.id,
     userId,
     fromAccountId: credit ? null : row.accountId,
-    toAccountId: credit ? row.accountId : toSavings ? "ACC-002" : null,
+    toAccountId: credit ? row.accountId : row.toAccountId || null,
     amount: row.amount,
     currency: row.currency,
     category: toSavings ? "SAVINGS" : categoryOf(row.category),
@@ -87,7 +87,7 @@ const getDemoBudgets = (userId = DEMO_USER.id) => {
   const transactions = getDemoTransactions(userId);
   return budgetRows.filter((row) => row.enabled).map((row) => {
     const category = categoryOf(row.category);
-    const { from, before } = budgetWindow({ period: "MONTHLY", startDate: "2026-06-01", endDate: "2026-06-30" }, DEMO_NOW);
+    const { from, before } = budgetWindow({ period: "MONTHLY", startDate: "2026-06-01", endDate: "2026-06-30" }, new Date());
     const spent = transactions
       .filter((t) => t.category === category && t.currency === "VND" && SPENDING_TYPES.includes(t.type)
         && new Date(t.createdAt) >= from && new Date(t.createdAt) < before)
@@ -107,11 +107,11 @@ const getDemoBudgets = (userId = DEMO_USER.id) => {
   });
 };
 
-const stamped = (row, userId) => ({ ...row, userId, createdAt: JOINED, updatedAt: DEMO_NOW.toISOString() });
+const stamped = (row, userId) => ({ ...row, userId, createdAt: JOINED, updatedAt: ago(0) });
 
 const getDemoSavings = (userId = DEMO_USER.id) => {
   const accounts = getDemoAccounts(userId);
-  return savingsRows.map((row) => ({ ...stamped(row, userId), account: accounts.find((a) => a.id === row.accountId) }));
+  return demoDates.shift(savingsRows).map((row) => ({ ...stamped(row, userId), account: accounts.find((a) => a.id === row.accountId) }));
 };
 
 const getDemoLoans = (userId = DEMO_USER.id) => {
@@ -123,26 +123,26 @@ const getDemoLoans = (userId = DEMO_USER.id) => {
     monthlyPayment: monthlyLoanPayment(loan),
     remaining: remainingLoan(loan, 12),
     status: "ACTIVE",
-    createdAt: "2025-06-01T08:00:00.000Z",
-    updatedAt: DEMO_NOW.toISOString()
+    createdAt: demoDates.move("2025-06-01T08:00:00.000Z"),
+    updatedAt: ago(0)
   }];
 };
 
 const getDemoCards = (userId = DEMO_USER.id) => {
   const account = getDemoAccounts(userId)[0];
-  const card = (over) => ({ userId, accountId: account.id, isFrozen: false, createdAt: JOINED, updatedAt: DEMO_NOW.toISOString(), account, ...over });
+  const card = (over) => ({ userId, accountId: account.id, isFrozen: false, createdAt: JOINED, updatedAt: ago(0), account, ...over });
   return [
     card({ id: "card-demo-001", cardNumber: "4111111111111111", type: "DEBIT", limitAmount: 50000000, spent: 4850000, expiresAt: "2028-12-31T00:00:00.000Z" }),
     card({ id: "card-demo-002", cardNumber: "5500000000000004", type: "CREDIT", limitAmount: 100000000, spent: 0, expiresAt: "2027-06-30T00:00:00.000Z" })
   ];
 };
 
-const getDemoBills = (userId = DEMO_USER.id) => billRows.map((row) => stamped(row, userId));
-const getDemoScheduledPayments = (userId = DEMO_USER.id) => scheduledRows.map((row) => ({ ...row, userId, createdAt: JOINED }));
-const getDemoSplitBills = (userId = DEMO_USER.id) => splitRows.map((row) => ({ ...row, creatorId: userId, updatedAt: row.createdAt }));
+const getDemoBills = (userId = DEMO_USER.id) => demoDates.shift(billRows).map((row) => stamped(row, userId));
+const getDemoScheduledPayments = (userId = DEMO_USER.id) => demoDates.shift(scheduledRows).map((row) => ({ ...row, userId, createdAt: JOINED }));
+const getDemoSplitBills = (userId = DEMO_USER.id) => demoDates.shift(splitRows).map((row) => ({ ...row, creatorId: userId, updatedAt: row.createdAt }));
 
 const getDemoRewards = (userId = DEMO_USER.id) => {
-  const rewards = rewardRows.map((row) => ({ ...row, userId }));
+  const rewards = demoDates.shift(rewardRows).map((row) => ({ ...row, userId }));
   return { rewards, totalPoints: rewards.reduce((sum, item) => sum + item.points, 0) };
 };
 
@@ -151,8 +151,8 @@ const getDemoNotifications = (userId = DEMO_USER.id) => {
   const [reward] = getDemoRewards(userId).rewards;
   const used = Math.round((budget.spent / budget.limitAmount) * 100);
   return [
-    { type: "SYSTEM", title: "Chào mừng đến với NeoViet 360", message: "Đây là dữ liệu mẫu của tháng 6/2026, không phải tiền thật.", isRead: false, createdAt: ago(0) },
-    { type: "BUDGET", title: "Ngân sách tháng 6/2026", message: `${budgetLabel(budget.category)} đã dùng ${used}% hạn mức tháng này.`, isRead: true, createdAt: ago(1) },
+    { type: "SYSTEM", title: "Chào mừng đến với NeoViet 360", message: "Đây là dữ liệu mẫu, không phải tiền thật.", isRead: false, createdAt: ago(0) },
+    { type: "BUDGET", title: "Ngân sách tháng này", message: `${budgetLabel(budget.category)} đã dùng ${used}% hạn mức.`, isRead: true, createdAt: ago(1) },
     { type: "REWARD", title: "Nhận thưởng NeoPoints", message: `Bạn nhận ${reward.points.toLocaleString("vi-VN")} NeoPoints: ${reward.description}.`, isRead: false, createdAt: reward.createdAt }
   ].map((row, i) => ({ id: `notif-demo-00${i + 1}`, userId, ...row }));
 };
@@ -173,13 +173,12 @@ const getDemoCarbonTracks = (userId = DEMO_USER.id) => {
   return [track("carbon-demo-001", "TXN-015", 1.45), track("carbon-demo-002", "TXN-007", 2.8)];
 };
 
-// The sample month has no phone top-up, no e-wallet transfer and no QR payment, so these lists are empty.
+// The sample data has no phone top-up, no e-wallet transfer and no QR payment, so these lists are empty.
 const getDemoTopups = () => [];
 const getDemoEwalletTransactions = () => [];
 const getDemoQrPayTransactions = () => [];
 
 module.exports = {
-  DEMO_NOW,
   DEMO_USER,
   ADMIN_DEMO_USER,
   demoAccountId,

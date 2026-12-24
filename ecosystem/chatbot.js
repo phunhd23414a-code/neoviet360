@@ -70,7 +70,8 @@ const ChatbotPage = {
   // ---- Messages ----
   /** The assistant's text as paragraphs, lists and bold. Everything is escaped first; only these tags are ever added. */
   format: (text) => {
-    const inline = (line) => UI.esc(line).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<span class="nv-code">$1</span>');
+    const inline = (line) => UI.esc(line).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<span class="nv-code">$1</span>')
+      .replace(/(^|[\s(])\*([^\s*](?:[^*]*[^\s*])?)\*(?=$|[\s.,;:!?)])/g, '$1<i>$2</i>');
     const out = [];
     let list = null;
     const endList = () => {

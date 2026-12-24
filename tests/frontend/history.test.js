@@ -29,6 +29,7 @@ test('a completed transfer appears in the history without signing in again', asy
   app.type('tf-amount', '1500000');
   app.type('tf-note', 'Tien nha thang 12');
   app.submit('transfer-form');
+  await app.waitFor(() => app.isShown(app.document.getElementById('tf-confirm-password')), 'the confirmation');
   app.type('tf-confirm-password', PASSWORD);
   app.byId('btn-submit-confirm').click();
   await app.waitFor(() => app.page() === 'dashboard', 'the dashboard after the transfer');
@@ -55,6 +56,7 @@ test('a transfer note cannot inject markup: other visitors of a shared account r
 test('when the history cannot be loaded, no demo transactions are shown instead', async () => {
   app = await openApp(liveBackend({ 'GET /api/transactions': () => ({ status: 500, body: { message: 'x' } }) }));
   await signIn(app);
-  await openHistory();
+  app.window.router.navigate('activity');
+  await app.waitFor(() => app.shows('Chưa tải được lịch sử giao dịch'), 'the error');
   assert.ok(!app.shows('Highlands Coffee'));
 });

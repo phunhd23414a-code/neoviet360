@@ -86,12 +86,13 @@ describe("Transfer Atomicity, Decimal, Currency & Idempotency", () => {
   function createMockDb({ idempotencyTableMissing = false } = {}) {
     const accounts = new Map([
       ["acc-a-vnd", { id: "acc-a-vnd", userId: "user-a", accountNumber: "100001", balance: new Prisma.Decimal("500000.00"), currency: "VND" }],
+      ["acc-a-save", { id: "acc-a-save", userId: "user-a", accountNumber: "100002", balance: new Prisma.Decimal("0"), currency: "VND" }],
       ["acc-b-vnd", { id: "acc-b-vnd", userId: "user-b", accountNumber: "200001", balance: new Prisma.Decimal("100000.00"), currency: "VND" }],
       ["acc-b-usd", { id: "acc-b-usd", userId: "user-b", accountNumber: "200002", balance: new Prisma.Decimal("500.00"), currency: "USD" }]
     ]);
     const idempStore = new Map();
     const txs = [];
-    const calls = { updateMany: [], update: [], txCreate: [] };
+    const calls = { updateMany: [], update: [], txCreate: [], reward: [] };
 
     const missingTableError = () => {
       const err = new Error('The table `public.idempotency_keys` does not exist in the current database.');
@@ -171,7 +172,7 @@ describe("Transfer Atomicity, Decimal, Currency & Idempotency", () => {
           aggregate: async () => ({ _sum: { amount: new Prisma.Decimal("0") } })
         },
         reward: {
-          create: async ({ data }) => data
+          create: async ({ data }) => { calls.reward.push(data); return data; }
         },
         budget: {
           findMany: async () => []
@@ -217,6 +218,14 @@ describe("Transfer Atomicity, Decimal, Currency & Idempotency", () => {
     assert.ok(db.calls.updateMany[0].where.balance?.gte instanceof Prisma.Decimal);
     assert.equal(db.accounts.get("acc-a-vnd").balance.toFixed(2), "375000.00");
     assert.equal(db.accounts.get("acc-b-vnd").balance.toFixed(2), "225000.00");
+  });
+
+  it("gives points for a transfer to someone else, none between own accounts", async () => {
+    const db = createMockDb();
+    assert.equal((await postTransfer(server, tokenA, { fromAccountId: "acc-a-vnd", toAccountId: "acc-a-save", amount: 100000 })).status, 201);
+    assert.equal(db.calls.reward.length, 0);
+    assert.equal((await postTransfer(server, tokenA, { fromAccountId: "acc-a-vnd", toAccountId: "acc-b-vnd", amount: 100000 })).status, 201);
+    assert.deepEqual(db.calls.reward.map((r) => r.points), [100]);
   });
 
   it("writes one AML outbox event inside the transfer transaction, and none when the debit fails", async () => {

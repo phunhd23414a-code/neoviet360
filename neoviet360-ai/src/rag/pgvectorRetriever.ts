@@ -44,6 +44,8 @@ export interface KbCitation {
   status_note: string | null;
   score: number;
   snippet: string;
+  /** The whole passage, only when asked for with fullText. */
+  content?: string;
   vector_rank: number | null;
   fts_rank: number | null;
 }
@@ -85,6 +87,12 @@ export type PgVectorQueryFn = (
 >;
 
 const RRF_K = 60;
+const SNIPPET_CHARS = 460;
+/**
+ * Below this cosine nothing in the corpus is about the query. Over the 24 evaluation questions the best passage scores 0.68 to 0.8.
+ * It is only asked of queries without a single word of the corpus, so a real question is never dropped by it.
+ */
+const MIN_COSINE = 0.65;
 const GEMINI_EMBED_URL =
   "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent";
 
@@ -171,6 +179,18 @@ function tokenize(s: string): string[] {
   return out;
 }
 
+const vocabularies = new WeakMap<KbChunkRecord[], Set<string>>();
+
+/** False for typed noise like "zzzqqq": no word of it occurs anywhere in the corpus. */
+function knowsAnyWord(query: string, chunks: KbChunkRecord[]): boolean {
+  let words = vocabularies.get(chunks);
+  if (!words) {
+    words = new Set(chunks.flatMap((c) => tokenize(`${c.doc_number || ""} ${c.title} ${c.section} ${c.content}`)));
+    vocabularies.set(chunks, words);
+  }
+  return tokenize(query).some((token) => words!.has(token));
+}
+
 function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
   const len = Math.min(a.length, b.length);
   if (len === 0) return 0;
@@ -240,6 +260,8 @@ export interface SearchKbOptions {
   embedQuery?: EmbedQueryFn;
   pgVectorQuery?: PgVectorQueryFn;
   localChunks?: KbChunkRecord[];
+  /** Adds the whole passage to every hit, for the model to read. */
+  fullText?: boolean;
 }
 
 export async function searchBankingKb(options: SearchKbOptions): Promise<KbSearchResult> {
@@ -251,6 +273,22 @@ export async function searchBankingKb(options: SearchKbOptions): Promise<KbSearc
 
   const needVector = mode === "vector" || mode === "hybrid";
   const queryVec = needVector ? await embedFn(query) : null;
+
+  const chunks = options.localChunks || loadLocalKbIndex();
+  if (chunks.length > 0 && !knowsAnyWord(query, chunks)) {
+    const best = queryVec ? Math.max(...chunks.map((c) => (c.embedding ? cosineSimilarity(queryVec, c.embedding) : 0))) : 0;
+    if (best < MIN_COSINE) {
+      return {
+        query,
+        mode_requested: mode,
+        mode_used: "no_match",
+        backend: queryVec ? "local_vector_fallback" : "local_fts_fallback",
+        corpus_size: chunks.length,
+        latency_ms: Date.now() - t0,
+        hits: [],
+      };
+    }
+  }
 
   // 1. Live PostgreSQL pgvector + FTS
   if (options.pgVectorQuery) {
@@ -280,7 +318,8 @@ export async function searchBankingKb(options: SearchKbOptions): Promise<KbSearc
             url: r.url ?? null,
             status_note: r.status_note ?? null,
             score: Number(Number(r.score || 0).toFixed(4)),
-            snippet: String(r.content || "").slice(0, 460),
+            snippet: String(r.content || "").slice(0, SNIPPET_CHARS),
+            ...(options.fullText ? { content: String(r.content || "") } : {}),
             vector_rank: r.vector_rank ?? null,
             fts_rank: r.fts_rank ?? null,
           })),
@@ -292,7 +331,6 @@ export async function searchBankingKb(options: SearchKbOptions): Promise<KbSearc
   }
 
   // 2. Committed float16 vector + lexical RRF fallback
-  const chunks = options.localChunks || loadLocalKbIndex();
   if (chunks.length === 0) {
     return {
       query,
@@ -340,7 +378,7 @@ export async function searchBankingKb(options: SearchKbOptions): Promise<KbSearc
   } else if (mode === "fts" || !hasLocalVectors) {
     modeUsed = "fts";
     backend = "local_fts_fallback";
-    scored = ftsRanked;
+    scored = ftsRanked.filter((item) => item.score > 0);
   } else {
     // Hybrid RRF (weighted 1.5x vector + 1.0x lexical to favor semantic matches on paraphrased/EN queries)
     scored = chunks
@@ -366,7 +404,8 @@ export async function searchBankingKb(options: SearchKbOptions): Promise<KbSearc
     url: item.chunk.url ?? null,
     status_note: item.chunk.status_note ?? null,
     score: Number(item.score.toFixed(4)),
-    snippet: item.chunk.content.slice(0, 460),
+    snippet: item.chunk.content.slice(0, SNIPPET_CHARS),
+    ...(options.fullText ? { content: item.chunk.content } : {}),
     vector_rank: vecRankMap.get(item.chunk.chunk_id) ?? null,
     fts_rank: ftsRankMap.get(item.chunk.chunk_id) ?? null,
   }));

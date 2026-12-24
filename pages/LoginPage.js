@@ -215,11 +215,25 @@ const LoginPage = {
 
     // Handle recover key button
     document.getElementById('btn-recover-key').addEventListener('click', () => {
-      UI.dialog({
+      const box = UI.dialog({
         title: 'Quên mật khẩu',
-        body: '<p>Tính năng đặt lại mật khẩu đang được hoàn thiện. Bạn có thể dùng nút “Vào nhanh chế độ Demo” để xem ngay.</p>',
-        actions: UI.button('Đã hiểu', { kind: 'main', attrs: 'data-do="close"' })
+        body: `<p>NeoViet 360 là bản mô phỏng và không gửi được email, nên không đặt lại mật khẩu được. Bạn chọn một cách vào khác:</p>
+          <div class="mt-3">${UI.rows([
+            UI.row({ icon: 'user', title: 'Dùng tài khoản có sẵn', note: 'Điền sẵn email và mật khẩu của Admin', tap: true, attrs: 'data-recover="admin"' }),
+            UI.row({ icon: 'plus', title: 'Tạo tài khoản mới', note: 'Mật khẩu của tài khoản bạn tự tạo không lấy lại được', tap: true, attrs: 'data-recover="register"' }),
+            UI.row({ icon: 'arrow-right', title: 'Vào chế độ Demo', note: 'Dữ liệu mô phỏng, không cần mật khẩu', tap: true, attrs: 'data-recover="demo"' })
+          ])}</div>`
       });
+      box.querySelectorAll('[data-recover]').forEach((row) => row.addEventListener('click', () => {
+        Modal.close();
+        if (row.dataset.recover === 'admin') {
+          document.querySelector('[data-login-account]').click();
+          document.getElementById('btn-submit-login').focus();
+        } else {
+          document.getElementById(row.dataset.recover === 'register' ? 'btn-open-register' : 'btn-quick-demo').click();
+          if (row.dataset.recover === 'register') document.getElementById('register-name').focus();
+        }
+      }));
     });
 
     document.getElementById('btn-open-register').addEventListener('click', () => {
@@ -289,7 +303,6 @@ const LoginPage = {
             name: name || email.split('@')[0],
             fullName: name || email.split('@')[0],
             kycStatus: 'VERIFIED',
-            tier: 'Thành viên',
             mock: true
           };
 

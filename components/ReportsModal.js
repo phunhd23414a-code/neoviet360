@@ -2,6 +2,7 @@
 // "Báo cáo tài chính": the newest month that has data, with two exports. Every number comes from the account's own transactions.
 const ReportsModal = {
   open: async function () {
+    if (!(await UI.whenHistory('Báo cáo tài chính', () => ReportsModal.open()))) return;
     const transactions = state.transactions || [];
     const months = Monthly.list(transactions);
     const latest = Monthly.latest(transactions);
@@ -63,18 +64,18 @@ const ReportsModal = {
 
   exportTaxReport: async function () {
     const taxData = advancedAnalytics.generateTaxExport(state.transactions || []);
-    const filename = `NeoViet_TaxReport_${new Date().toISOString().slice(0, 10)}.csv`;
+    const filename = `NeoViet_BaoCaoThue_${DemoDates.vnDay()}.csv`;
     advancedAnalytics.exportToCSV(taxData.headers, taxData.rows, filename);
     this.showSuccess('Báo cáo thuế đã được tải xuống.');
   },
 
   exportMonthlyReport: async function () {
-    const headers = ['Tháng', 'Thu nhập', 'Chi tiêu', 'Đầu tư', 'Dòng ròng', 'Tỷ lệ chi tiêu', 'Số giao dịch'];
+    const headers = ['Tháng', 'Thu nhập', 'Chi tiêu', 'Đầu tư', 'Thu trừ chi', 'Chi tiêu trên thu nhập', 'Số giao dịch'];
     const rows = Monthly.list(state.transactions || []).map((m) => [
       m.month, m.income, m.spent, m.categories.find((c) => c.label === 'Đầu tư')?.amount || 0,
       m.net, m.income ? `${((m.spent / m.income) * 100).toFixed(1)}%` : '', m.transactions.length
     ]);
-    const filename = `NeoViet_MonthlyReport_${new Date().toISOString().slice(0, 10)}.csv`;
+    const filename = `NeoViet_BaoCaoThang_${DemoDates.vnDay()}.csv`;
     advancedAnalytics.exportToCSV(headers, rows, filename);
     this.showSuccess('Báo cáo tháng đã được tải xuống.');
   },

@@ -1,0 +1,5 @@
+[
+  { "id": "rec-demo-001", "name": "Mẹ", "accountNumber": "360100200301", "holderName": "Nguyễn Thị Lan", "currency": "VND" },
+  { "id": "rec-demo-002", "name": "Em gái", "accountNumber": "360100200302", "holderName": "Nguyễn Lan Anh", "currency": "VND" },
+  { "id": "rec-demo-003", "name": "Chủ nhà trọ", "accountNumber": "360100200303", "holderName": "Trần Văn Bình", "currency": "VND" }
+]

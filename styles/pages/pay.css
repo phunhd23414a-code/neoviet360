@@ -96,3 +96,5 @@
 .pay-mine > .nv-section-head { margin-bottom: -8px; }
 .pay-mine-qr { width: 216px; padding: 12px; border: 1px solid var(--nv-line); border-radius: var(--nv-r-box); }
 .pay-mine-qr :is(img, canvas) { max-width: 100%; }
+.pay-split-members { grid-column: 1 / -1; }
+.pay-item small > .nv-i { width: 16px; height: 16px; vertical-align: -3px; }

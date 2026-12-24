@@ -101,8 +101,15 @@ describe('server messages in English', () => {
 });
 
 describe('exchange and profile', () => {
-  it('charges the amount plus the 0.5% fee that the form shows', async () => {
-    const app = await live();
+  it('charges the amount plus the 0.5% fee that the form shows, on the server', async () => {
+    const bank = liveBackend();
+    bank.routes['POST /api/fx/exchange'] = ({ body }) => {
+      bank.accounts[0].balance = String(5000000 - body.amount * 1.005);
+      bank.accounts.push({ id: 'acc-usd', type: 'CHECKING', name: 'Tài khoản USD', balance: '40', currency: 'USD', accountNumber: '360000000009', isDefault: false });
+      return { status: 201, body: { id: 'fx-1', received: 40 } };
+    };
+    const app = await openApp({ routes: bank.routes });
+    await signIn(app);
     go(app, 'fx-exchange');
     await app.waitFor(() => app.document.getElementById('fx-form'), 'the form');
     app.type('fx-send-amount', '6000000');
@@ -112,8 +119,11 @@ describe('exchange and profile', () => {
     assert.ok(app.shows('1.005.000 ₫'));
     app.submit('fx-form');
     app.byId('btn-fx-execute').click();
-    await app.waitFor(() => app.page() === 'dashboard', 'the dashboard');
-    assert.equal(app.window.state.transactions[0].amount, 1005000);
+    await app.waitFor(() => app.page() === 'accounts', 'the accounts');
+    const [sent] = app.sent('POST', '/api/fx/exchange');
+    assert.deepEqual(sent.body, { fromAccountId: 'acc-live-main', toCurrency: 'USD', amount: 1000000, rate: 0.00004 });
+    assert.ok(sent.headers['Idempotency-Key']);
+    await app.waitFor(() => app.shows('Tài khoản USD') && app.shows('3.995.000 ₫'), 'the balances of the server');
     app.close();
   });
 

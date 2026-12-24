@@ -296,13 +296,17 @@ the Prisma client before building:
 
 Access tokens now expire after two hours by default. Existing untyped login tokens
 require a fresh login. The shared demo login and labelled simulations remain
-available. Real users receive HTTP 501 on legacy top-up, e-wallet, QR payment,
-bill payment, and split-bill settlement actions, with guidance to VietQR collection.
+available. For a signed-in account, QR payment, top-up, bill payment, e-wallet and
+scheduled payments run on the simulated bank (`src/payments/simulated.service.js`,
+`schedules.js`): the balance and the history change, no real money moves, and every
+row says "(mô phỏng)". Limits: 5 million VND a payment, 20 million a day by hand and
+10 million a day by schedule. They need an `Idempotency-Key`, and answer 503 while
+the database is down.
 Legacy transfers require `Idempotency-Key`; the UI already supplies one. Missing
 idempotency storage returns HTTP 503 outside `NODE_ENV=test`.
 
 `PAYMENTS_SIMULATOR=1` enables bank-event simulation only for signed mock sessions
-using the shared demo merchant. Real merchant ledgers cannot use this endpoint.
+and the public admin account, both using the shared, locked demo merchant. Real merchant ledgers cannot use this endpoint.
 Bank callbacks must contain the merchant's exact receiving `accountNumber`;
 when `bankBin` is supplied, it must also match. Amounts must be integer VND values,
 provided as digit strings or safe JavaScript integers.

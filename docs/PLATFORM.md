@@ -132,7 +132,7 @@ unset → `503`; a wrong one → `401`. The comparison hashes both values with S
 
 Main trigger: the `pg_cron` job `outbox-dispatch` in the Supabase database (migration
 `20261223000000_outbox_pg_cron`). Every minute it runs `ops.dispatch_outbox_if_due()`, which calls the
-dispatcher through `pg_net` when an event is due, and every tenth minute regardless, for the sweeps below. The
+dispatcher through `pg_net` when an event or a scheduled payment is due (each run pays the due schedules first), and every tenth minute regardless, for the sweeps below. The
 bearer secret comes from Supabase Vault (`outbox_dispatch_secret`); if it is missing the job fails, visible in
 `cron.job_run_details`. An event that fails because the AML service was asleep is therefore retried about one
 to two minutes later.
@@ -587,7 +587,7 @@ Open follow-ups recorded after review (MEDIUM/LOW findings deferred per the revi
 - Rows where the network and local state disagree are logged and stay open; there is no report beyond the query
   in "Card authorizations left open" above.
 - The bounded auth lookup applies only to the card route. The other routes answer a live session with demo data
-  while the database is down, except money movement: transfers answer 503 and simulated payments 501.
+  while the database is down, except money movement: transfers and simulated payments answer 503.
 
 **Platform**
 - Triggers: a best-effort kick after each posting, the `pg_cron` job every minute when events are due, and two

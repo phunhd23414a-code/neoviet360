@@ -146,7 +146,8 @@ class APIAdapter {
     try {
       const response = await fetch(path);
       if (!response.ok) throw new Error(`Failed to fetch ${path}`);
-      return await safeParseResponse(response);
+      const data = await safeParseResponse(response);
+      return globalThis.DemoDates?.FILES.test(path) ? globalThis.DemoDates.shift(data) : data; // sample rows are read as of today
     } catch (error) {
       console.error(`fetchJSON Error [${path}]:`, error);
       return null;
@@ -262,6 +263,23 @@ class APIAdapter {
     }
   }
 
+  /**
+   * Sends a payment with an Idempotency-Key, so it is paid once. Sending the same payment again after a lost answer uses the
+   * same key for two minutes; after an answer that it was paid, the next one is a new payment.
+   */
+  async payOnce(endpoint, data) {
+    const payment = `${endpoint} ${JSON.stringify(data)}`;
+    this._payKeys ||= new Map();
+    let held = this._payKeys.get(payment);
+    if (!held || Date.now() - held.at > 120000) {
+      held = { at: Date.now(), key: globalThis.crypto?.randomUUID ? crypto.randomUUID() : `pay-${Date.now()}-${Math.random().toString(36).slice(2)}` };
+      this._payKeys.set(payment, held);
+    }
+    const result = await this.request('POST', endpoint, data, { timeoutMs: 20000, headers: { 'Idempotency-Key': held.key } });
+    if (result) this._payKeys.delete(payment);
+    return result;
+  }
+
   // System Health & Auto-Wake APIs
   system = {
     health: (opts = {}) => {
@@ -352,6 +370,14 @@ class APIAdapter {
   // Transfer API
   transfer = {
     execute: (data, opts = {}) => this.request('POST', '/api/transfer', data, opts),
+
+    recipients: () => this.request('GET', '/api/transfer/recipients'),
+
+    lookup: (accountNumber) => this.request('GET', `/api/transfer/recipient${buildQuery({ accountNumber })}`),
+
+    saveRecipient: (data) => this.request('POST', '/api/transfer/recipients', data),
+
+    deleteRecipient: (id) => this.request('DELETE', `/api/transfer/recipients/${encodeURIComponent(id)}`),
   };
 
   // VietQR Merchant Collection & Reconciliation APIs (JWT Console)
@@ -395,21 +421,21 @@ class APIAdapter {
   topup = {
     list: () => this.request('GET', '/api/payment/topups'),
 
-    create: (data) => this.request('POST', '/api/payment/topups', data),
+    create: (data) => this.payOnce('/api/payment/topups', data),
   };
 
   // E-wallet APIs
   ewallet = {
     list: () => this.request('GET', '/api/payment/ewallet'),
 
-    create: (data) => this.request('POST', '/api/payment/ewallet', data),
+    create: (data) => this.payOnce('/api/payment/ewallet', data),
   };
 
   // QR Pay APIs
   qrpay = {
     list: () => this.request('GET', '/api/payment/qrpay'),
 
-    create: (data) => this.request('POST', '/api/payment/qrpay', data),
+    create: (data) => this.payOnce('/api/payment/qrpay', data),
   };
 
   // Scheduled Payments APIs
@@ -418,7 +444,7 @@ class APIAdapter {
 
     get: (id) => this.request('GET', `/api/payment/scheduled/${id}`),
 
-    create: (data) => this.request('POST', '/api/payment/scheduled', data),
+    create: (data) => this.payOnce('/api/payment/scheduled', data),
 
     update: (id, data) => this.request('PUT', `/api/payment/scheduled/${id}`, data),
 
@@ -478,6 +504,9 @@ class APIAdapter {
 
     freeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`, null, { timeoutMs: CARD_TIMEOUT_MS }),
 
+    // To a given state, so pressing twice or on two devices never undoes it.
+    setFrozen: (id, isFrozen) => this.request('PUT', `/api/cards/${encodeURIComponent(id)}/freeze`, { isFrozen }, { timeoutMs: CARD_TIMEOUT_MS }),
+
     unfreeze: (id) => this.request('PUT', `/api/cards/${id}/freeze`, null, { timeoutMs: CARD_TIMEOUT_MS }),
   };
 
@@ -491,16 +520,16 @@ class APIAdapter {
 
     update: (id, data) => this.request('PUT', `/api/bills/${id}`, data),
 
-    pay: (id, data = {}) => this.request('POST', '/api/payment/bill/pay', { billId: id, ...data }),
+    pay: (id, data = {}) => this.payOnce('/api/payment/bill/pay', { billId: id, ...data }),
   };
 
   // Compatibility aliases for payment pages
   billpay = {
     list: () => this.bills.list(),
 
-    create: (data) => this.request('POST', '/api/payment/bill/pay', data),
+    create: (data) => this.payOnce('/api/payment/bill/pay', data),
 
-    pay: (data) => this.request('POST', '/api/payment/bill/pay', data),
+    pay: (data) => this.payOnce('/api/payment/bill/pay', data),
   };
 
   payments = {
@@ -510,7 +539,7 @@ class APIAdapter {
 
     topup: (data) => this.topup.create(data),
 
-    payBill: (data) => this.request('POST', '/api/payment/bill/pay', data),
+    payBill: (data) => this.payOnce('/api/payment/bill/pay', data),
 
     settleSplitBill: (data) => this.request('POST', '/api/payment/split-bill/settle', data),
   };
@@ -522,6 +551,9 @@ class APIAdapter {
     get: (id) => this.request('GET', `/api/split-bills/${id}`),
 
     create: (data) => this.request('POST', '/api/split-bills', data),
+
+    // { member: index, paid } marks one share; { cancel: true } cancels the request
+    update: (id, change) => this.request('PATCH', `/api/split-bills/${encodeURIComponent(id)}`, change),
 
     settle: (id, data = {}) => this.request('POST', '/api/payment/split-bill/settle', { splitBillId: id, ...data }),
   };
@@ -546,10 +578,12 @@ class APIAdapter {
   external = {
     getFxRates: () => this.request('GET', '/api/fx-rates'),
 
+    exchangeFx: (data, idempotencyKey) => this.request('POST', '/api/fx/exchange', data, { headers: { 'Idempotency-Key': idempotencyKey } }),
+
     getCryptoPrices: () => this.request('GET', '/api/crypto'),
 
     // Longer than the default: the server itself waits up to 8 s for the model, plus its database reads.
-    chat: (message, { history = [], ...opts } = {}) => this.request('POST', '/api/chat', { message, history }, { timeoutMs: 27000, ...opts }),
+    chat: (message, { history = [], save = true, ...opts } = {}) => this.request('POST', '/api/chat', { message, history, save }, { timeoutMs: 27000, ...opts }),
 
     getCarbonTracks: () => this.request('GET', '/api/carbon'),
 

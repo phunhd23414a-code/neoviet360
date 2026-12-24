@@ -30,6 +30,10 @@ export const ChartSpecSchema = z.object({
   title: z.string(),
   x_key: z.string().nullable(),
   y_keys: z.array(z.string()),
+  labels: z
+    .array(z.object({ column: z.string(), label: z.string() }))
+    .optional()
+    .describe("A short heading for every returned column, in the user's language, without underscores."),
 });
 
 export const SqlDraftSchema = z.object({

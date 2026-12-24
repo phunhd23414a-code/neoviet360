@@ -1,7 +1,7 @@
-// Budget, savings goals, tax export and the live notices of QR and wallet pages, driven through the real app.
+// Budget, savings goals, and tax export, driven through the real app.
 const { afterEach, describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { openApp, liveBackend, signIn, squash } = require('./harness');
+const { openApp, liveBackend, signIn, squash, LIVE_USER } = require('./harness');
 const demoBudgets = require('../../data/budgets.json').budgets.filter((b) => b.enabled !== false);
 
 let app;
@@ -60,12 +60,13 @@ describe('savings goals', () => {
 
   it('shows the goals of the account and the ones saved in this browser', async () => {
     await live({ 'GET /api/savings': () => ({ body: [goal] }) });
-    app.window.localStorage.setItem('neoviet_goals', JSON.stringify([{ id: 'x', name: 'Máy tính', targetAmount: 20_000_000, currentAmount: 5_000_000, deadline: '2030-01-01' }]));
+    app.window.localStorage.setItem('neoviet_goals', JSON.stringify([{ id: 'y', name: 'Của người khác', owner: 'user-2', targetAmount: 1, currentAmount: 1, deadline: '2030-01-01' }, { id: 'z', name: 'Không rõ của ai', targetAmount: 1, currentAmount: 1, deadline: '2030-01-01' }, { id: 'x', owner: LIVE_USER.id, name: 'Máy tính', targetAmount: 20_000_000, currentAmount: 5_000_000, deadline: '2030-01-01' }]));
     go('savings');
     await app.waitFor(() => app.shows('Mua nhà'), 'the goal of the account');
     assert.ok(app.shows(`25% của ${money(500_000_000)}`));
     assert.ok(app.shows('Máy tính'));
     assert.ok(app.shows('Lưu trên trình duyệt này'));
+    assert.ok(!app.shows('Của người khác') && !app.shows('Không rõ của ai'));
   });
 
   it('live: an error is shown with a retry that works, not an empty list', async () => {
@@ -98,15 +99,4 @@ describe('tax export', () => {
     assert.deepEqual([...col('Số tiền gốc')], [35_000_000, -15.99, -5_000_000, -90_000, -80_000]);
     assert.equal(rows[0][0], '10/06/2026');
   });
-});
-
-describe('payments without a live service', () => {
-  for (const [page, form, notice] of [['qr-pay', 'qr-pay-form', 'qr-pay-unavailable-notice'], ['ewallet', 'ewallet-form', 'ewallet-unavailable-notice']]) {
-    it(`${page}: a live session is told at once instead of after filling in the form`, async () => {
-      await live();
-      go(page);
-      await app.waitFor(() => app.document.getElementById(notice), 'the notice');
-      assert.equal(app.document.getElementById(form), null);
-    });
-  }
 });

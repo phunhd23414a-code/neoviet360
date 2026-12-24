@@ -203,7 +203,7 @@ test('the sweep runs the same number of statements for 1 or 100 intents', async 
 test('the sweep transaction has an explicit timeout bounded by the dispatch budget', async () => {
   await insertDue(3, 'tx');
   await dispatcher.runDispatch({ prisma: prismaLike(), makeHandlers: () => ({}), budgetMs: 20_000 });
-  assert.deepEqual(txOptions, [{ timeout: 5_000, maxWait: 2_000 }]);
+  assert.deepEqual(txOptions, [{ timeout: 5_000, maxWait: 2_000 }, { timeout: 5_000, maxWait: 2_000 }]); // scheduled payments, then the sweep
   assert.deepEqual(dispatcher.sweepTxOptions(8_000), { timeout: 2_000, maxWait: 2_000 });
   assert.deepEqual(dispatcher.sweepTxOptions(2_000), { timeout: 1_000, maxWait: 1_000 });
   assert.equal((await pg.query("SELECT count(*)::int AS n FROM payment_intents WHERE status = 'EXPIRED'")).rows[0].n, 3);

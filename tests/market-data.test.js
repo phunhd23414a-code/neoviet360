@@ -69,8 +69,8 @@ it("uses the second crypto source when the first refuses, logs the status, and c
 it("a sample never looks fresh; old real prices keep their own time", async () => {
   axios.get = blocked;
   const sample = await call(getCryptoPrices);
-  assert.ok(sample.every((p) => p.source === "demo-fallback" && p.fetchedAt.startsWith("2026-06-17")));
-  assert.ok((await call(getFxRates)).every((r) => r.source === "demo-fallback" && r.fetchedAt.startsWith("2026-06-17")));
+  assert.ok(sample.every((p) => p.source === "demo-fallback" && p.fetchedAt.startsWith("2026-06-15")));
+  assert.ok((await call(getFxRates)).every((r) => r.source === "demo-fallback" && r.fetchedAt.startsWith("2026-06-15")));
   const old = { symbol: "BTC", priceUsd: 1, source: "coinlore", fetchedAt: new Date(Date.now() - 5 * 3600e3) };
   tables.CryptoPrice = [old];
   assert.deepEqual(await call(getCryptoPrices), [old]);

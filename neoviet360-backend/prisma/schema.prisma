@@ -439,13 +439,32 @@ model ScheduledPayment {
   nextRunAt   DateTime @map("next_run_at")
   isActive    Boolean  @default(true) @map("is_active")
   lastRunAt   DateTime? @map("last_run_at")
+  dayOfMonth  Int?     @map("day_of_month") // a MONTHLY payment of the 31st stays on the 31st after a short month
   createdAt   DateTime @default(now()) @map("created_at")
 
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  runs        ScheduledPaymentRun[]
 
   @@index([userId])
   @@index([nextRunAt])
   @@map("scheduled_payments")
+}
+
+/// The result of one due date. Unique: a due date is never paid twice.
+model ScheduledPaymentRun {
+  id                 String   @id @default(cuid())
+  scheduledPaymentId String   @map("scheduled_payment_id")
+  dueAt              DateTime @map("due_at")
+  status             String   // PAID, FAILED, SKIPPED
+  amount             Decimal  @db.Decimal(18, 2)
+  detail             String?
+  transactionId      String?  @map("transaction_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  scheduledPayment   ScheduledPayment @relation(fields: [scheduledPaymentId], references: [id], onDelete: Cascade)
+
+  @@unique([scheduledPaymentId, dueAt])
+  @@map("scheduled_payment_runs")
 }
 
 model IdempotencyKey {

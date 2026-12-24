@@ -18,8 +18,11 @@ const MoneyInput = {
     input.dataset.money = input.value;
   },
 
-  /** "1.500.000,00 đ" or "1500000.00" on the clipboard: the part after the last mark is decimals when it is one or two digits long. */
-  clean: (text) => MoneyInput.digits(String(text).trim().replace(/[^\d]+$/, '').replace(/[.,]\d{1,2}$/, '')),
+  /**
+   * A whole amount from the clipboard, a link or autofill: "1.500.000,00 đ" or "1500000.00". The part after the last mark is decimals
+   * when it is one or two digits long, and is dropped. A negative number is not an amount: ''.
+   */
+  clean: (text) => (/^\s*[-−]/.test(text) ? '' : MoneyInput.digits(String(text).trim().replace(/[^\d]+$/, '').replace(/[.,]\d{1,2}$/, ''))),
 
   /** A number field cannot show dots, so it becomes a text field with the number keyboard. */
   upgrade: (input) => {
@@ -33,7 +36,8 @@ const MoneyInput = {
     if (input.type === 'number') input.type = 'text';
     const caret = input.selectionStart ?? input.value.length;
     let before = MoneyInput.digitsBefore(input.value, caret);
-    let digits = input.value.replace(/\D/g, '');
+    // Not typed key by key: read the text as one amount instead of dropping the marks ("1000.5" is not 10.005).
+    let digits = /^(insert(Text|Composition)|delete)/.test(inputType) ? input.value.replace(/\D/g, '') : MoneyInput.clean(input.value);
     // Deleting a dot deletes the digit next to it, otherwise the key would seem to do nothing.
     if (input.value.length < (input.dataset.money || '').length && digits === MoneyInput.digits(input.dataset.money)) {
       if (inputType === 'deleteContentBackward' && before > 0) {

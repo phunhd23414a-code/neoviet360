@@ -313,7 +313,7 @@ const AiCopilotPanel = {
         <b>[${E(h.ref)}] ${h.url
           ? `<a class="nv-link" href="${E(h.url)}" target="_blank" rel="noopener noreferrer">${E(h.citation || h.title)}</a>`
           : E(h.citation || h.title)}</b>
-        <span class="nv-small nv-muted">${h.kind === 'sop' ? 'Quy trình nội bộ' : 'Văn bản pháp luật'}</span>
+        <span class="nv-small nv-muted">${['sop', 'internal_sop'].includes(h.kind) ? 'Quy trình nội bộ' : 'Văn bản pháp luật'}</span>
         <p class="nv-muted">${E((h.snippet || '').slice(0, 220))}…</p></li>`).join('')}</ul>`;
   },
 
@@ -355,8 +355,8 @@ const AiCopilotPanel = {
       ${AiCopilotPanel._note(sqlObj.dataset_note, sqlObj.explanation)}
       ${ran ? '' : (sqlObj.explanation ? '' : UI.notice('Chưa lấy được số liệu cho câu hỏi này.', { tone: 'warn' }))}
       ${sqlObj.chart_spec && rows.length >= 2 && sqlObj.chart_spec.type !== 'table' ? `<div class="nv-chart"><canvas id="${E(canvasId)}"></canvas></div>` : ''}
-      ${rows.length ? AiCopilotPanel._table(cols, rows.slice(0, 12).map((r) => cols.map((c) => r[c]))) : ''}
-      ${ran ? `<details class="nv-details"><summary>Câu lệnh SQL đã kiểm tra · ${rows.length} dòng${sqlObj.repaired ? ' · đã tự sửa một lần' : ''}${sqlObj.execution_mode ? ` · ${sqlObj.execution_mode === 'snapshot' ? 'dữ liệu chụp sẵn' : E(sqlObj.execution_mode)}` : ''}</summary>
+      ${rows.length ? AiCopilotPanel._table(cols.map((c) => SqlWords.heading(c, sqlObj.chart_spec?.labels)), rows.slice(0, 12).map((r) => cols.map((c) => SqlWords.cell(c, r[c], r)))) : ''}
+      ${ran ? `<details class="nv-details"><summary>Câu lệnh SQL đã kiểm tra · ${rows.length} dòng${sqlObj.repaired ? ' · đã tự sửa một lần' : ''}${{ snapshot: ' · dữ liệu chụp sẵn', live_postgres: ' · chạy trên kho phân tích' }[sqlObj.execution_mode] || ''}</summary>
         <pre class="nv-code">${E(sqlObj.sql || '')}</pre></details>` : ''}`;
   },
 
@@ -392,13 +392,16 @@ const AiCopilotPanel = {
 
     const chartType = sqlObj.chart_spec.type === 'pie' ? 'doughnut' : sqlObj.chart_spec.type === 'line' ? 'line' : 'bar';
     const values = rows.map((r) => Number(r[yKey] || 0));
-    const make = { doughnut: () => ChartTheme.doughnut(values), line: () => ChartTheme.line(yKey, values), bar: () => ChartTheme.bar(yKey, values) };
+    const [xName, yName] = [xKey, yKey].map((key) => SqlWords.heading(key, sqlObj.chart_spec.labels));
+    // One axis cannot carry two currencies: only đồng gets the money format.
+    const money = SqlWords.kind(yKey) === 'money' && (/vnd/i.test(yKey) || rows.every((r) => !r.currency || r.currency === 'VND'));
+    const make = { doughnut: () => ChartTheme.doughnut(values), line: () => ChartTheme.line(yName, values), bar: () => ChartTheme.bar(yName, values) };
     el.setAttribute('role', 'img');
-    el.setAttribute('aria-label', `Biểu đồ ${yKey} theo ${xKey}`);
+    el.setAttribute('aria-label', `Biểu đồ ${yName.toLowerCase()} theo ${xName.toLowerCase()}`);
     const c = new Chart(el.getContext('2d'), {
       type: chartType,
-      data: { labels: rows.map((r) => String(r[xKey] ?? '').slice(0, 24)), datasets: [make[chartType]()] },
-      options: ChartTheme.options({ money: false, legend: chartType === 'doughnut', axes: chartType !== 'doughnut' })
+      data: { labels: rows.map((r) => SqlWords.cell(xKey, r[xKey], r).slice(0, 24)), datasets: [make[chartType]()] },
+      options: ChartTheme.options({ money, legend: chartType === 'doughnut', axes: chartType !== 'doughnut' })
     });
     AiCopilotPanel._charts.push(c);
   },
@@ -444,7 +447,7 @@ const AiCopilotPanel = {
         }
         const skipped = e.triageResult?.skipped_actions || [];
         if (skipped.length) {
-          triageHtml += `<h3 class="nv-h3">Đề xuất không thực hiện được</h3>${UI.rows(skipped.map((a) => UI.row({ title: P.ACTIONS[a.action_type] || a.action_type, note: a.message })))}`;
+          triageHtml += `<h3 class="nv-h3">Khuyến nghị để tham khảo</h3><p class="nv-small nv-muted">Không có nút duyệt cho các bước này. Lý do ghi ở từng dòng.</p>${UI.rows(skipped.map((a) => UI.row({ title: P.ACTIONS[a.action_type] || a.action_type, note: a.message })))}`;
         }
 
         const ragHits = e.ragResult ? e.ragResult.hits || [] : null;
@@ -457,7 +460,7 @@ const AiCopilotPanel = {
             <div class="nv-section-head"><h3 class="nv-h3">${E(e.question)}</h3><span class="nv-small nv-muted">${E(e.askedAt)}</span></div>
             ${e.status === 'pending' && !e.answer ? `<p class="nv-muted" role="status">${E(e.statusText)}</p>` : ''}
             ${e.error ? UI.notice(e.error, { tone: 'bad' }) : ''}
-            ${e.answer ? `<p style="white-space:pre-line;max-width:75ch">${E(e.answer)}</p>` : ''}
+            ${e.answer ? `<div class="grid gap-2.5 [overflow-wrap:anywhere]" style="max-width:75ch">${ChatbotPage.format(e.answer)}</div>` : ''}
             ${(e.artifacts || []).filter((a) => a.type === 'user_spending').map(P._renderSpending).join('')}
             ${sqlHtmls.join('')}
             ${directSqlHtml}

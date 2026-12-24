@@ -22,8 +22,15 @@
 }
 .nv-panel h2, .nv-more h3 { padding: 8px 10px 4px; font-size: 14px; font-weight: 600; color: var(--nv-ink-2); }
 .nv-item > .nv-i { color: var(--nv-green); }
+.nv-item-note { align-items: flex-start; }
+.nv-news-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.nv-news-text > :is(b, span:not(.nv-sr), small) { display: block; }
+.nv-news-text b, .nv-item-note b { font-weight: 600; }
+.nv-news-text > span:not(.nv-sr), .nv-news-text small { font-size: 14px; color: var(--nv-ink-2); }
+.nv-unread { float: right; width: 9px; height: 9px; margin: 6px 0 0 6px; border-radius: 50%; background: var(--nv-dot); }
+.nv-panel-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
 .nv-item-tx { justify-content: space-between; }
-.nv-item-tx > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.nv-item-tx > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .nv-item-tx :is(b, small) { display: block; }
 .nv-item-tx b { font-weight: 600; }
 .nv-item-tx small { font-size: 14px; color: var(--nv-ink-2); }

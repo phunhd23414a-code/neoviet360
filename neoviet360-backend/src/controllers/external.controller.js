@@ -166,7 +166,8 @@ Every figure you state about the user must come from this context. If it is not 
     reply = buildRuleBasedReply(message, { lang, totalBalance, foreign, totalBudget, totalSavings, spending, bills, demo: useDemo });
   }
 
-  if (!useDemo && !isSharedAccount(req.user)) {
+  // save: false is a question the app asks by itself (AI Coach); it is not part of the customer's conversation.
+  if (!useDemo && req.body.save !== false && !isSharedAccount(req.user)) {
     try {
       await prisma.chatHistory.createMany({
         data: [

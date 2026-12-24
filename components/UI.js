@@ -18,7 +18,9 @@ const UI = {
     investment: ['Đầu tư', 'trending-up'],
     crypto: ['Đầu tư', 'trending-up'],
     savings: ['Tiết kiệm', 'piggy-bank'],
-    loan: ['Khoản vay', 'hand-coins']
+    loan: ['Khoản vay', 'hand-coins'],
+    fx: ['Đổi ngoại tệ', 'arrow-left-right'],
+    fees: ['Phí dịch vụ', 'receipt-text']
   },
 
   // Server messages that are still in English, in plain Vietnamese. First match wins; any other English text becomes the page's own message.
@@ -65,8 +67,9 @@ const UI = {
     return value < 0 ? `−${text}` : text;
   },
 
-  /** +35.000.000 ₫ or −150.000 ₫, from the transaction type. */
+  /** +35.000.000 ₫ or −150.000 ₫, from the transaction type. No sign between the customer's own accounts: nothing was gained or lost. */
   signed(tx) {
+    if (Monthly.isOwnTransfer(tx)) return this.money(Math.abs(tx.amount), tx.currency);
     return `${tx.type === 'credit' ? '+' : '−'}${this.money(Math.abs(tx.amount), tx.currency)}`;
   },
 
@@ -77,6 +80,15 @@ const UI = {
 
   time(tx) {
     return tx.timestamp || tx.date || '';
+  },
+
+  /** 'Hôm nay, 08:30', 'Hôm qua, 08:30' or '14/6/2026', in Vietnam time. */
+  day(tx) {
+    const date = new Date(this.time(tx));
+    if (Number.isNaN(date.getTime())) return 'Không rõ ngày';
+    const back = (Date.parse(DemoDates.vnDay()) - Date.parse(DemoDates.vnDay(date))) / 86400000;
+    if (back !== 0 && back !== 1) return date.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+    return `${back ? 'Hôm qua' : 'Hôm nay'}, ${date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })}`;
   },
 
   /** "14 thg 6, 2026, 08:30" */
@@ -333,6 +345,21 @@ const UI = {
 
   loading(count = 3, label = 'Đang tải…') {
     return `<ul class="nv-rows" role="status" aria-label="${this.esc(label)}">${'<li class="nv-wait"></li>'.repeat(count)}</ul>`;
+  },
+
+  /**
+   * For a dialog whose figures need every transaction: true at once when they are here, true after loading (with a waiting dialog),
+   * false when the dialog must not open: it was closed meanwhile, or loading failed and the dialog offers `retry`.
+   */
+  async whenHistory(title, retry) {
+    if (state.historyComplete) return true;
+    const waiting = this.dialog({ title, body: `<div id="history-wait">${this.loading(4, 'Đang tải lịch sử giao dịch…')}</div>` });
+    const loaded = await state.loadHistory();
+    if (!waiting.querySelector('#history-wait')) return false;
+    if (loaded) return true;
+    waiting.querySelector('#history-wait').innerHTML = this.problem('Chưa tải được lịch sử giao dịch.', { retryId: 'btn-history-wait-retry' });
+    waiting.querySelector('#btn-history-wait-retry').addEventListener('click', retry);
+    return false;
   },
 
   // ---- Dialog: a sheet on phones, a centred box from 600px ----

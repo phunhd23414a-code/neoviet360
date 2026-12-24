@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const { Prisma } = require("@prisma/client");
 const { httpError } = require("./httpError");
+const { getPrismaTransactionOptions } = require("./prismaTx");
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 const IDEMPOTENCY_MAX_ENTRIES = 1000;
@@ -189,7 +190,27 @@ async function resolveIdempotencyRace({ prisma, scopeUserId, key, requestHash })
   };
 }
 
+/**
+ * Runs `work(tx)` in one database transaction, at most once per Idempotency-Key; a repeat gets the first answer.
+ * `lock(tx)` makes requests of one user wait for each other, so a repeat sent at the same moment also finds that answer.
+ */
+async function runOnce({ prisma, req, data, statusCode = 201, lock, work }) {
+  const key = extractIdempotencyKey(req, { required: true });
+  const path = req.originalUrl ? req.originalUrl.split("?")[0] : "";
+  const requestHash = computeRequestHash(req.method, path, data);
+  const lookup = { scopeUserId: req.userId, key, requestHash };
+  return prisma.$transaction(async (tx) => {
+    await lock(tx);
+    const before = await lookupIdempotency({ prisma: tx, ...lookup });
+    if (before.hit) return { statusCode: before.statusCode, body: before.responseBody, replayed: true };
+    const body = serializeJsonSafe(await work(tx));
+    await saveIdempotencyInTx({ tx, ...lookup, method: req.method, path, statusCode, responseBody: body, useDb: before.useDb });
+    return { statusCode, body, replayed: false };
+  }, getPrismaTransactionOptions());
+}
+
 module.exports = {
+  runOnce,
   extractIdempotencyKey,
   computeRequestHash,
   serializeJsonSafe,
