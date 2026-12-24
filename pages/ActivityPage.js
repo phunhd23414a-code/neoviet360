@@ -209,14 +209,14 @@ const ActivityPage = {
   // ---- CSV: always the whole history, whatever the filters show ----
   exportCsv() {
     const transactions = state.transactions || [];
-    const headers = ['Mã giao dịch', 'Thời gian', 'Nội dung', 'Danh mục', 'Loại', 'Số tiền', 'Loại tiền', 'Trạng thái'];
+    const headers = ['Mã giao dịch', 'Thời gian', 'Nội dung', 'Danh mục', 'Loại', 'Tiền vào', 'Tiền ra', 'Chuyển nội bộ', 'Loại tiền', 'Trạng thái'];
     const rows = UI.newest(Infinity, transactions).map((tx) => [
       tx.id || '',
       Monthly.day(tx) ? new Date(UI.time(tx)).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '',
       tx.merchant || '',
       UI.category(tx)[0],
       Monthly.isOwnTransfer(tx) ? 'Chuyển giữa tài khoản của bạn' : tx.type === 'credit' ? 'Tiền vào' : 'Tiền ra',
-      tx.type === 'credit' ? tx.amount || 0 : -(tx.amount || 0),
+      ...(Monthly.isOwnTransfer(tx) ? ['', '', tx.amount || 0] : tx.type === 'credit' ? [tx.amount || 0, '', ''] : ['', tx.amount || 0, '']),
       tx.currency || 'VND',
       UI.TX_STATUS[tx.status || 'success'] || 'Thất bại'
     ]);

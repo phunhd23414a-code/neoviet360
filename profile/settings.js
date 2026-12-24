@@ -4,7 +4,7 @@ const SettingsPage = {
   NEWS: [
     ['TRANSACTION', 'arrow-left-right', 'Giao dịch', 'Tiền vào và tiền ra'],
     ['BUDGET', 'target', 'Ngân sách', 'Khi một hạn mức chi gần hết'],
-    ['BILL', 'receipt-text', 'Hóa đơn', 'Hóa đơn mới và sắp đến hạn'],
+    ['BILL', 'receipt-text', 'Hóa đơn', 'Hóa đơn sắp đến hạn hoặc quá hạn'],
     ['REWARD', 'gift', 'Điểm thưởng', 'Điểm nhận được và quà']
   ],
   LIMITS: [500_000_000, 1_000_000_000], // đồng a day; the higher one needs the face check

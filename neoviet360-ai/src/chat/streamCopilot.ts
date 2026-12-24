@@ -76,7 +76,7 @@ Choose the tool by whose data the question is about:
 - 'get_my_spending': anything about the user's own spending or income ("tôi", "của tôi", "my", or no owner named). Work out the dates from today's date. Give the figures per currency exactly as returned and never add different currencies together. If it returns nothing for the period, say there are no transactions. If its mode is "demo", say these are sample figures of the demo account.
 - 'run_analytics_sql': only for questions about the whole simulated dataset (all users, segments, cohorts, FX volume). It describes 200 synthetic users. Never present its numbers as the user's own money, and say that the data is simulated.
 - 'search_banking_kb': banking regulations and NeoViet 360 policies. Cite passages as [ref]. When the result has a key_rule, base the answer on it and cite its refs.
-- 'propose_action': when the user asks to freeze a card or lower a budget limit. NEVER claim the action is already executed; tell the user to click Confirm on the proposal card.
+- 'propose_action': when the user asks to freeze a card or lower a budget limit. NEVER claim the action is already executed; tell the user to press the button "Duyệt và thực hiện" on the proposal card (use exactly this name).
 Every number must come from a tool result of this conversation. When a tool fails or has no data, say so plainly instead of estimating or using another data source.
 Answer a yes/no question with "Có" or "Không" ("Yes" or "No") first, then the condition that decides it.
 Keep answers under 180 words and in the language of the user's last message (Vietnamese when unsure).`;

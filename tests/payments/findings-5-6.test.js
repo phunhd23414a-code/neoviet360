@@ -65,6 +65,7 @@ function loadPageInSandbox(relPath, { mode, user, elements = {}, querySelector =
     lucide: { createIcons: () => {} },
     BackButton: { render: () => '<button id="back-btn">Back</button>' },
     mockDelay: async () => {},
+    UI: { confirmPay: ({ pay }) => pay() }, // the review step has its own tests
     router: { navigate: (page) => navigated.push(page) },
     Toast: {
       success: (m) => toasts.success.push(m),

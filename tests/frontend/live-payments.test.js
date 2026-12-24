@@ -31,8 +31,15 @@ async function openLive(page, ready, over = {}) {
 
 test('QR: the payment is sent once with a key and the new balance is shown', async () => {
   await openLive('qr-pay', '#qr-pay-form');
+  click('#btn-qr-sample');
   app.type('qr-amount-input', '25000');
   app.submit('qr-pay-form');
+  assert.equal(app.sent('POST', '/api/payment/qrpay').length, 0, 'nothing is paid before the review');
+  assert.ok(app.shows('Xem lại trước khi trả'));
+  app.window.Modal.close(); // went back: still nothing
+  await app.settle();
+  app.submit('qr-pay-form');
+  app.byId('btn-confirm-pay').click();
   await app.waitFor(() => app.shows('Đã trả tiền (mô phỏng)'), 'the result');
   const [sent, ...more] = app.sent('POST', '/api/payment/qrpay');
   assert.equal(more.length, 0);
@@ -40,6 +47,9 @@ test('QR: the payment is sent once with a key and the new balance is shown', asy
   assert.ok(keyOf(sent).length >= 16);
   assert.ok(app.shows(vnd(4_975_000)));
   assert.equal(app.window.eval('state.accounts[0].balance'), 4_975_000, 'other pages show the same balance');
+  app.window.Modal.close();
+  assert.equal(app.byId('qr-data-input').value, '', 'the form is empty again');
+  assert.ok(app.byId('main-content').textContent.includes(vnd(4_975_000)), 'the form shows the new balance');
 });
 
 test('QR: a pasted VietQR text fills in the amount and the receiving account', async () => {
@@ -47,6 +57,7 @@ test('QR: a pasted VietQR text fills in the amount and the receiving account', a
   const { buildVietQrPayload } = require('../../neoviet360-backend/src/payments/vietqr');
   app.type('qr-data-input', buildVietQrPayload({ bankBin: '970436', accountNumber: '0123456789', amountVnd: 45000, purpose: 'NV1' }));
   app.submit('qr-pay-form');
+  app.byId('btn-confirm-pay').click();
   await app.waitFor(() => app.sent('POST', '/api/payment/qrpay').length, 'the payment');
   const { body } = app.sent('POST', '/api/payment/qrpay')[0];
   assert.deepEqual([body.amount, body.merchantName], [45000, 'Tài khoản 0123456789']);
@@ -64,9 +75,12 @@ test('top-up: a lost answer is retried with the same key, the next payment gets 
   }));
   app.type('topup-phone-input', '0912345678');
   for (let i = 1; i <= 4; i += 1) {
-    app.byId('btn-submit-topup').click();
-    await app.waitFor(() => turn === i && !app.byId('btn-submit-topup').disabled, `answer ${i}`);
-    app.window.Modal.close();
+    const review = () => app.document.getElementById('btn-confirm-pay');
+    if (!review()) app.byId('btn-submit-topup').click(); // after a failure the same box is tried again
+    await app.waitFor(review, 'the review');
+    app.byId('btn-confirm-pay').click();
+    await app.waitFor(() => turn === i && !review()?.disabled, `answer ${i}`);
+    if (i > 1 && i < 4) app.window.Modal.close();
     await app.settle();
   }
   const keys = app.sent('POST', '/api/payment/topups').map(keyOf);
@@ -177,4 +191,20 @@ test('"Vừa chi" on the payments page leaves out money moved into the own walle
   });
   await app.waitFor(() => app.shows('Tiền điện tháng 11'), 'the last payment');
   assert.ok(!app.shows('Nạp ví NeoViet (mô phỏng)'));
+});
+
+test('Back with a dialog open closes the dialog of the page that is left', async () => {
+  await openLive('bill-pay', '#main-content');
+  app.window.eval("UI.dialog({ title: 'Trả hóa đơn', body: 'x' })");
+  app.window.router.navigate('payments');
+  assert.equal(app.window.Modal.isOpen(), false);
+});
+
+test('search finds the crypto page by its English name, and small currencies keep their decimals', async () => {
+  await openLive('payments', '#main-content');
+  assert.match(app.window.eval("HomeShell.WORDS.crypto"), /\bcrypto\b/);
+  assert.equal(app.window.eval('UI.rate(19.4567)').replace(/\s/g, ' '), '19,46 ₫');
+  assert.equal(app.window.eval('UI.rate(26048.4)').replace(/\s/g, ' '), vnd(26048).replace(/\s/g, ' '));
+  assert.equal(app.window.eval("SqlWords.heading('zscore')"), 'Độ lệch so với mức thường');
+  assert.match(app.window.eval("SqlWords.observed('amount_original', '472.44 USD')"), /472,44/);
 });

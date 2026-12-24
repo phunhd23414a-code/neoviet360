@@ -14,6 +14,7 @@ const SqlWords = {
     avg_transaction_amount_vnd: 'Trung bình mỗi giao dịch', max_amount_vnd: 'Lớn nhất', min_amount_vnd: 'Nhỏ nhất', transaction_count: 'Số giao dịch', total_transactions: 'Số giao dịch',
     num_transactions: 'Số giao dịch', completed_transactions: 'Số giao dịch hoàn tất', completed_transaction_count: 'Số giao dịch hoàn tất', user_count: 'Số người dùng', total_users: 'Số người dùng',
     num_users: 'Số người dùng', active_users: 'Người dùng hoạt động', count: 'Số lượng', percentage: 'Tỷ trọng', pct: 'Tỷ trọng', pct_of_total: 'Tỷ trọng', percent_of_total: 'Tỷ trọng',
+    zscore: 'Độ lệch so với mức thường', z_score: 'Độ lệch so với mức thường', amount_original: 'Số tiền gốc', timestamp: 'Thời gian', anomaly_score: 'Điểm bất thường', severity: 'Mức độ',
     spending_share_pct: 'Tỷ trọng', share_pct: 'Tỷ trọng', percentage_of_total: 'Tỷ trọng', rank: 'Hạng'
   },
   // Single words, for a name that is not above.
@@ -54,6 +55,12 @@ const SqlWords = {
     if (/pct|percent|share|saving_rate|savings_rate|ty_trong|ty_le/.test(key)) return 'percent';
     if (/vnd|amount|spend|spent|expense|income|cashflow|revenue|volume|balance|chi_tieu|tong_chi|tong_thu|so_tien|thu_nhap/.test(key)) return 'money';
     return 'number';
+  },
+
+  /** One value of an alert, as the model copied it: "472.44 USD", "2026-05-03T02:10:00", "4.1". */
+  observed(metric, value) {
+    const money = /^(-?[\d,]*\d(?:\.\d+)?)\s+([A-Z]{3})$/.exec(String(value ?? '').trim());
+    return money ? UI.money(Number(money[1].replace(/,/g, '')), money[2]) : this.cell(metric, value);
   },
 
   cell(column, value, row = {}) {

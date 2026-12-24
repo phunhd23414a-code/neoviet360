@@ -14,10 +14,10 @@ Alerts come from an Isolation Forest model on a simulated dataset of 200 synthet
 ## 3. Reasons shown / Lý do cảnh báo
 
 - Số tiền cao bất thường so với lịch sử cá nhân (Z-score từ 2,5; từ 4 là vượt trội).
-- Giao dịch lúc nửa đêm, từ 01:00 đến 04:59 giờ UTC.
+- Giao dịch lúc nửa đêm, từ 01:00 đến 04:59 giờ địa phương.
 - Giao dịch ngoại tệ giá trị cao, từ 8 triệu đồng, hoặc loại tiền người dùng ít dùng.
 - Khi không có lý do nào ở trên: tổ hợp giờ giao dịch, tần suất và giá trị lệch chuẩn.
-- Unusual amount for this user, late-night activity (UTC), a high-value foreign currency charge, or an unusual combination of these.
+- Unusual amount for this user, late-night activity (local time), a high-value foreign currency charge, or an unusual combination of these.
 
 ## 4. How to review / Các bước kiểm tra
 

@@ -55,7 +55,7 @@ function createActionValidator({ userId, demo }) {
       if (!(limitAmount > 0) || limitAmount >= Number(budget.limitAmount)) {
         return { ok: false, message: `Hạn mức mới phải lớn hơn 0 và thấp hơn hạn mức hiện tại (${money(budget.limitAmount)}).`, options };
       }
-      return { ok: true, targetId: budget.category, params: { limitAmount, budgetId: budget.id, label: budgetLabel(budget.category) } };
+      return { ok: true, targetId: budget.category, params: { limitAmount, currentLimit: Number(budget.limitAmount), budgetId: budget.id, label: budgetLabel(budget.category) } };
     }
 
     return { ok: true, targetId: target.slice(0, 100), params: {} };
