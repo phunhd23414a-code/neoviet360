@@ -337,20 +337,6 @@ model FxRate {
   @@map("fx_rates")
 }
 
-model CryptoPrice {
-  id        String   @id @default(cuid())
-  symbol    String
-  name      String
-  priceUsd  Decimal  @map("price_usd") @db.Decimal(20, 8)
-  change24h Decimal  @default(0) @map("change_24h") @db.Decimal(10, 4)
-  marketCap Decimal  @default(0) @map("market_cap") @db.Decimal(24, 2)
-  source    String   @default("coingecko")
-  fetchedAt DateTime @default(now()) @map("fetched_at")
-
-  @@index([symbol, fetchedAt])
-  @@map("crypto_prices")
-}
-
 model ChatHistory {
   id        String   @id @default(cuid())
   userId    String   @map("user_id")

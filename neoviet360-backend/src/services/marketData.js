@@ -1,10 +1,10 @@
-// Public market data: exchange rates and crypto prices, cached for an hour in Postgres.
+// Exchange rates, cached for an hour in Postgres. Prices of shares and crypto: src/invest/.
 // Order: fresh cache, then the live sources, then the old cache, then a fixed sample. `source` and `fetchedAt` always
 // say which of these the caller got.
 const axios = require("axios");
 const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
-const { checkDbAvailability, getDemoFxRates, getDemoCryptoPrices } = require("../utils/dbHealth");
+const { checkDbAvailability, getDemoFxRates } = require("../utils/dbHealth");
 
 const FRESH_MS = 60 * 60 * 1000;
 const FX_CURRENCIES = ["USD", "EUR", "JPY", "GBP", "SGD", "AUD", "KRW", "CNY", "THB", "HKD"];
@@ -14,7 +14,6 @@ const positive = (value, what) => {
   if (!(Number.isFinite(n) && n > 0)) throw new Error(`invalid ${what}`);
   return n;
 };
-const number = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 
 const FX_SOURCES = [{
   name: "exchangerate-api",
@@ -29,29 +28,6 @@ const FX_SOURCES = [{
     }));
   }
 }];
-
-const nonEmpty = (rows) => {
-  if (!Array.isArray(rows) || !rows.length) throw new Error("empty answer");
-  return rows;
-};
-const CRYPTO_SOURCES = [
-  {
-    name: "coingecko", // often refuses cloud addresses (403/429)
-    url: "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=bitcoin,ethereum,solana,cardano,polkadot",
-    parse: (rows) => nonEmpty(rows).map((c) => ({
-      symbol: String(c.symbol).toUpperCase(), name: c.name, priceUsd: positive(c.current_price, "price"),
-      change24h: number(c.price_change_percentage_24h), marketCap: number(c.market_cap)
-    }))
-  },
-  {
-    name: "coinlore", // no key; the ids are BTC, ETH, SOL, ADA, DOT
-    url: "https://api.coinlore.net/api/ticker/?id=90,80,48543,257,45219",
-    parse: (rows) => nonEmpty(rows).map((c) => ({
-      symbol: String(c.symbol).toUpperCase(), name: c.name, priceUsd: positive(c.price_usd, "price"),
-      change24h: number(c.percent_change_24h), marketCap: number(c.market_cap_usd)
-    }))
-  }
-];
 
 async function fetchLive(sources) {
   for (const source of sources) {
@@ -91,7 +67,6 @@ async function read({ sources, table, sample }) {
 }
 
 const FX = { sources: FX_SOURCES, table: "fxRate", sample: getDemoFxRates };
-const CRYPTO = { sources: CRYPTO_SOURCES, table: "cryptoPrice", sample: getDemoCryptoPrices };
 
 const marketDataHandler = (kind) => asyncHandler(async (_req, res) => {
   const { db, rows } = await read(kind);
@@ -101,6 +76,5 @@ const marketDataHandler = (kind) => asyncHandler(async (_req, res) => {
 
 module.exports = {
   getFxRates: marketDataHandler(FX),
-  getCryptoPrices: marketDataHandler(CRYPTO),
   currentFxRates: async () => (await read(FX)).rows
 };

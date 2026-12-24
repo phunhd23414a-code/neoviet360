@@ -19,7 +19,13 @@ NeoViet 360 maintains two logical data layers in PostgreSQL (and mirrored in the
 | `public.savings_goals` | 1 row per savings pocket | Goal target, deadline, and accumulated progress |
 | `public.cards` | 1 row per virtual/physical card | Card spending limits, freeze status, international toggle |
 | `public.bills` / `scheduled_payments` | 1 row per recurring obligation | Electricity, water, internet, subscriptions |
-| `public.fx_rates` / `crypto_prices` | 1 row per currency/asset | Market exchange rates for global multi-currency features |
+| `public.fx_rates` | 1 row per currency | Market exchange rates for global multi-currency features |
+| `public.market_quotes` | 1 row per share or coin | Newest price in đồng (shares: last close; coins: also in USD), change, source and time |
+| `public.market_feeds` | 1 row per source answer | State of the price feeds (as-of day, venue changes, dollar rate, refresh lease) and price histories as JSON |
+| `public.invest_orders` | 1 row per simulated order | Fill price, fee, tax and cost; `id` equals the row in `transactions` that moved the money |
+| `public.invest_holdings` | 1 row per user and asset | Units held and what they cost, buying fees included |
+| `public.invest_watchlist` | 1 row per user and asset | Assets a customer follows |
+| `public.crypto_prices` | unused | Replaced by `market_quotes` on 2026-12-24; can be dropped |
 
 ---
 

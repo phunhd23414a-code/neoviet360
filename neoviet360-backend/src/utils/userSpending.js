@@ -20,7 +20,8 @@ const CATEGORY_LABELS_VI = {
   HEALTH: "Sức khỏe",
   EDUCATION: "Giáo dục",
   SALARY: "Lương",
-  FEES: "Phí dịch vụ"
+  FEES: "Phí dịch vụ",
+  INVESTMENT: "Đầu tư"
 };
 
 const vnDate = (date) => new Date(date.getTime() + VN_OFFSET_MS).toISOString().slice(0, 10);

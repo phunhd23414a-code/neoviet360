@@ -202,7 +202,6 @@ src/
 | `recurring-payments.json` | Recurring payments |
 | `split-bills.json` | Split bills |
 | `stocks.json` | Stock data |
-| `crypto.json` | Crypto data |
 | `fx-rates.json` | FX rates |
 | `products.json` | Products |
 | `user.json` | User data |

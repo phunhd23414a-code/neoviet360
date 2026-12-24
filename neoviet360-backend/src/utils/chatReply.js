@@ -46,7 +46,7 @@ const amounts = (totals, locale) =>
         : `${n.toLocaleString(locale, { maximumFractionDigits: 2 })} ${currency}`)
     .join(" + ");
 
-function buildRuleBasedReply(message, { lang, totalBalance, foreign, totalBudget, totalSavings, spending, bills, demo, now }) {
+function buildRuleBasedReply(message, { lang, totalBalance, foreign, totalBudget, totalSavings, spending, bills, portfolio, demo, now }) {
   const text = String(message || "").normalize("NFC").toLowerCase();
   const say = (vi, en) => (lang === "en" ? en : vi);
   const fmt = (n) => `${Math.round(Number(n) || 0).toLocaleString("vi-VN")} ₫`;
@@ -91,10 +91,14 @@ function buildRuleBasedReply(message, { lang, totalBalance, foreign, totalBudget
         `Tổng hạn mức ngân sách bạn đã đặt là ${fmt(totalBudget)}.${total === null ? "" : ` ${monthLabel} bạn đã chi ${total}.`}`,
         `Your budget limits add up to ${fmt(totalBudget)}.${total === null ? "" : ` ${monthLabel} you spent ${total}.`}`) + sample;
     }
-    case "invest":
-      return say(
+    case "invest": {
+      const held = portfolio?.holdings.length ? say(
+        `Danh mục đầu tư mô phỏng của bạn đang trị giá ${fmt(portfolio.value)}, ${portfolio.profit < 0 ? "lỗ" : "lãi"} ${fmt(Math.abs(portfolio.profit))} so với giá vốn. `,
+        `Your simulated portfolio is worth ${fmt(portfolio.value)}, a ${portfolio.profit < 0 ? "loss" : "profit"} of ${fmt(Math.abs(portfolio.profit))} against its cost. `) : "";
+      return held + say(
         `Số dư VND của bạn là ${fmt(totalBalance)}. Trước khi đầu tư, nên giữ quỹ dự phòng 3–6 tháng chi tiêu và chỉ dùng phần tiền bạn chấp nhận được rủi ro. Đây là thông tin tham khảo, không phải tư vấn đầu tư.`,
         `Your VND balance is ${fmt(totalBalance)}. Before investing, keep 3 to 6 months of expenses in reserve and only use money you can afford to risk. This is general information, not investment advice.`) + sample;
+    }
     case "spending": {
       const category = (Object.entries(CATEGORY_WORDS).find(([, re]) => re.test(text)) || [])[0];
       const total = spent(category);

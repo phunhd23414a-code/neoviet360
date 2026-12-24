@@ -185,7 +185,6 @@ neoviet360/
 │   ├── transactions.json
 │   ├── budgets.json
 │   ├── bills.json
-│   ├── crypto.json
 │   ├── fx-rates.json
 │   ├── products.json
 │   ├── savings-goals.json
@@ -1089,7 +1088,6 @@ Khi backend không available:
 | `transactions.json` | ~20 transactions: salary credit, transfers, shopping, dining, investment, bills |
 | `budgets.json` | Budgets cho: bill-payment, shopping, entertainment, eating, transport |
 | `bills.json` | Bills: điện, nước, internet, Netflix |
-| `crypto.json` | BTC, ETH, SOL, ADA, DOT prices |
 | `fx-rates.json` | USD, EUR, GBP, JPY, KRW, THB rates |
 | `products.json` | Marketplace products |
 | `savings-goals.json` | Savings goals (Mua xe, Du lịch, Quỹ khẩn cấp) |

@@ -3,6 +3,7 @@ const authGuard = require("../middleware/authGuard");
 const { createRateLimiter, globalLlmRateLimiter } = require("../middleware/rateLimit");
 const requireLive = require("../middleware/requireLive");
 const { exchange } = require("../controllers/fx.controller");
+const { cryptoPrices } = require("../controllers/invest.controller");
 const e = require("../controllers/external.controller");
 
 const router = express.Router();
@@ -15,7 +16,7 @@ const chatRateLimiter = createRateLimiter({
 
 router.get("/fx-rates", e.getFxRates);
 router.post("/fx/exchange", authGuard, requireLive, exchange);
-router.get("/crypto", e.getCryptoPrices);
+router.get("/crypto", cryptoPrices);
 router.post("/chat", authGuard, chatRateLimiter, globalLlmRateLimiter, e.chat);
 router.get("/carbon", authGuard, e.getCarbonTracks);
 router.post("/carbon", authGuard, e.addCarbonTrack);

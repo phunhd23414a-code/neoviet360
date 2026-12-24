@@ -57,6 +57,11 @@ neoviet360-backend/
 ### External
 - `GET /api/fx-rates` - Tỷ giá ngoại tệ
 - `GET /api/crypto` - Giá crypto
+- `GET /api/invest/market?kind=stock|crypto` - Giá cổ phiếu (cuối phiên) hoặc tiền mã hóa
+- `GET /api/invest/history?kind=&symbol=&interval=d1|h1|m15` - Giá quá khứ
+- `GET /api/invest/portfolio`, `/portfolio/history` - Danh mục mô phỏng và giá trị theo ngày
+- `GET|POST /api/invest/orders` - Lệnh mua bán mô phỏng (`Idempotency-Key` bắt buộc)
+- `PUT|DELETE /api/invest/watchlist/:kind/:symbol` - Danh sách theo dõi
 - `POST /api/chat` - AI Chatbot (Gemini)
 - `GET/POST /api/carbon` - Carbon tracking
 
@@ -140,7 +145,7 @@ await api.transfer.execute({
 15 bảng liên kết đầy đủ:
 - users, accounts, transactions, budgets, savings_goals
 - loans, cards, bills, split_bills, notifications
-- rewards, fx_rates, crypto_prices, chat_history, carbon_tracks
+- rewards, fx_rates, market_quotes, market_feeds, invest_orders, invest_holdings, invest_watchlist, chat_history, carbon_tracks
 
 ## Demo Account
 
