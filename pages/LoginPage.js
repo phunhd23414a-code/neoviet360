@@ -18,6 +18,7 @@ const LoginPage = {
               ${UI.button('Vào nhanh chế độ Demo', { id: 'btn-quick-demo', icon: 'arrow-right', block: true })}
             </div>
 
+            ${LoginPage.endedNotice()}
             <form id="spa-login-form" class="nv-form">
               <div role="group" aria-labelledby="login-account-label">
                 <p id="login-account-label" class="nv-label">Chọn tài khoản có sẵn</p>
@@ -47,7 +48,7 @@ const LoginPage = {
               </div>
 
               <div class="nv-login-line">
-                <label class="nv-check"><input type="checkbox" id="login-remember"><span>Ghi nhớ đăng nhập trong 15 phút</span></label>
+                <label class="nv-check"><input type="checkbox" id="login-remember"><span>Giữ đăng nhập khi đóng trình duyệt, tối đa 15 phút</span></label>
                 <button type="button" id="btn-recover-key" class="nv-link">Quên mật khẩu?</button>
               </div>
 
@@ -74,6 +75,15 @@ const LoginPage = {
     `;
     LoginPage.bindEvents();
     LoginPage.checkSystemHealth();
+  },
+
+  /** Why the person is here again although they did not sign out. */
+  endedNotice: () => {
+    const text = {
+      idle: 'Bạn đã được đăng xuất vì không thao tác trong 15 phút.',
+      expired: 'Phiên đăng nhập đã kết thúc. Bạn đăng nhập lại để tiếp tục nhé.'
+    }[window.auth?.endedBy];
+    return text ? `<div id="login-ended" class="nv-login-ended" role="status">${UI.notice(text)}</div>` : '';
   },
 
   checkSystemHealth: async () => {
