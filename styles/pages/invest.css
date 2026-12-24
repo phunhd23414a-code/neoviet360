@@ -1,0 +1,16 @@
+/* Đầu tư and Tiền mã hóa. Only what styles/components.css does not have; no rules or frames of its own. */
+
+.nvv-gap { margin-top: 16px; }
+.nvv-gap + .nv-split { margin-top: var(--nv-gap); }
+.nvv-chart { min-height: 260px; margin-top: 14px; }
+.nvv-code { font-size: 13px; font-weight: 700; letter-spacing: -.02em; }
+.nvv-find { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+.nvv-find > :first-child { grid-column: 1 / -1; }
+@media (min-width: 1000px) { .nvv-find { grid-template-columns: minmax(0, 2fr) 1fr 1fr; } .nvv-find > :first-child:not(:only-child) { grid-column: auto; } }
+
+.nvv-spark { display: none; width: 96px; height: 32px; fill: none; stroke: var(--nv-chart-1); stroke-width: 1.75; stroke-linejoin: round; }
+@media (min-width: 700px) { .nvv-spark { display: block; } }
+
+/* One or two parts on the band: on a phone each takes the whole width. */
+@media (max-width: 699px) { .nvi-figure:not(:has(> :nth-child(3))) { grid-template-columns: minmax(0, 1fr); justify-content: stretch; } }
+#invest-list, #crypto-list { margin-top: 10px; }

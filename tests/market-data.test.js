@@ -1,4 +1,4 @@
-// Exchange rates and crypto prices: the main currencies, a second source, and a time that is true.
+// Exchange rates: the main currencies, the copy in the database, and a time that is true. Shares and crypto: invest-prices.test.js.
 const { it, beforeEach, after } = require("node:test");
 const assert = require("node:assert/strict");
 
@@ -8,9 +8,9 @@ const axios = require("axios");
 const { Prisma } = require("@prisma/client");
 const prisma = require("../neoviet360-backend/src/config/prisma");
 const { resetDbHealthCache } = require("../neoviet360-backend/src/utils/dbHealth");
-const { getFxRates, getCryptoPrices } = require("../neoviet360-backend/src/services/marketData");
+const { getFxRates } = require("../neoviet360-backend/src/services/marketData");
 
-const keys = ["$queryRaw", "$transaction", "fxRate", "cryptoPrice"];
+const keys = ["$queryRaw", "$transaction", "fxRate"];
 const saved = { get: axios.get, warn: console.warn, prisma: keys.map((k) => [k, prisma[k]]) };
 const set = (key, value) => Object.defineProperty(prisma, key, { value, configurable: true, writable: true });
 let tables;
@@ -29,13 +29,12 @@ const table = (model) => {
   };
 };
 beforeEach(() => {
-  tables = { FxRate: [], CryptoPrice: [] };
+  tables = { FxRate: [] };
   warnings = [];
   console.warn = (...args) => warnings.push(args.join(" "));
   set("$queryRaw", async () => [{ ok: 1 }]);
   set("$transaction", async (steps) => steps.forEach((step) => step()));
   set("fxRate", table("FxRate"));
-  set("cryptoPrice", table("CryptoPrice"));
   resetDbHealthCache();
 });
 after(() => {
@@ -46,39 +45,28 @@ after(() => {
 });
 const call = (handler) => new Promise((resolve, reject) => handler({}, { set() {}, json: resolve }, reject));
 const blocked = async () => { throw Object.assign(new Error("blocked"), { response: { status: 403 } }); };
-const coinlore = [{ symbol: "BTC", name: "Bitcoin", price_usd: "47253.24", percent_change_24h: "5.23", market_cap_usd: "943687525626.33" }];
+const RATES = { AED: 3.67, AFN: 66.9, ALL: 83, AMD: 358, ANG: 1.8, AOA: 900, ARS: 1400, AUD: 1.5, AWG: 1.8, AZN: 1.7, USD: 1, EUR: 0.95, JPY: 162, GBP: 0.79, SGD: 1.33, KRW: 1340, CNY: 7.1, THB: 34, HKD: 7.8, VND: 26385 };
 
 it("returns the main currencies with usable precision, whatever order the source lists them in", async () => {
-  const rates = { AED: 3.67, AFN: 66.9, ALL: 83, AMD: 358, ANG: 1.8, AOA: 900, ARS: 1400, AUD: 1.5, AWG: 1.8, AZN: 1.7, USD: 1, EUR: 0.95, JPY: 162, GBP: 0.79, SGD: 1.33, KRW: 1340, CNY: 7.1, THB: 34, HKD: 7.8, VND: 26385 };
-  axios.get = async () => ({ data: { rates } });
+  axios.get = async () => ({ data: { rates: RATES } });
   const result = await call(getFxRates);
   assert.deepEqual(result.slice(0, 5).map((r) => r.toCurrency), ["USD", "EUR", "JPY", "GBP", "SGD"]);
   assert.equal(result[0].rate, 1 / 26385);
   assert.equal(tables.FxRate.length, 10);
 });
 
-it("uses the second crypto source when the first refuses, logs the status, and caches the answer", async () => {
-  axios.get = async (url) => (url.includes("coingecko") ? blocked() : { data: coinlore });
-  const [btc] = await call(getCryptoPrices);
-  assert.deepEqual([btc.symbol, btc.priceUsd, btc.change24h, btc.source], ["BTC", 47253.24, 5.23, "coinlore"]);
-  assert.match(warnings.join("\n"), /"source":"coingecko","status":403/);
-  axios.get = async () => assert.fail("a fresh cache needs no request");
-  assert.equal((await call(getCryptoPrices))[0].source, "coinlore");
-});
-
-it("a sample never looks fresh; old real prices keep their own time", async () => {
+it("a sample never looks fresh; old real rates keep their own time", async () => {
   axios.get = blocked;
-  const sample = await call(getCryptoPrices);
-  assert.ok(sample.every((p) => p.source === "demo-fallback" && p.fetchedAt.startsWith("2026-06-15")));
   assert.ok((await call(getFxRates)).every((r) => r.source === "demo-fallback" && r.fetchedAt.startsWith("2026-06-15")));
-  const old = { symbol: "BTC", priceUsd: 1, source: "coinlore", fetchedAt: new Date(Date.now() - 5 * 3600e3) };
-  tables.CryptoPrice = [old];
-  assert.deepEqual(await call(getCryptoPrices), [old]);
+  assert.match(warnings.join("\n"), /"source":"exchangerate-api","status":403/);
+  const old = { fromCurrency: "VND", toCurrency: "USD", rate: 1, source: "exchangerate-api", fetchedAt: new Date(Date.now() - 5 * 3600e3) };
+  tables.FxRate = [old];
+  assert.deepEqual(await call(getFxRates), [old]);
 });
 
-it("a cache that fails does not lose the fetched prices", async () => {
-  set("cryptoPrice", { ...table("CryptoPrice"), findMany: async () => { throw Object.assign(new Error("x"), { code: "P2022" }); } });
+it("a cache that fails does not lose the fetched rates", async () => {
+  set("fxRate", { ...table("FxRate"), findMany: async () => { throw Object.assign(new Error("x"), { code: "P2022" }); } });
   set("$transaction", async () => { throw new Error("down"); });
-  axios.get = async (url) => (url.includes("coingecko") ? blocked() : { data: coinlore });
-  assert.equal((await call(getCryptoPrices))[0].source, "coinlore");
+  axios.get = async () => ({ data: { rates: RATES } });
+  assert.equal((await call(getFxRates))[0].source, "exchangerate-api");
 });

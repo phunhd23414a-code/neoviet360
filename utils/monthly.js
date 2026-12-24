@@ -1,6 +1,7 @@
 // neoviet360/utils/monthly.js
 // The customer's own income and spending by month, Vietnam time, always from the newest month that has data.
-// VND only (foreign amounts are never added to đồng) and moving money into savings is not spending.
+// VND only (foreign amounts are never added to đồng). Moving money into savings is not spending; buying and selling
+// shares or coins (tx.isOrder) is neither spending nor income.
 const Monthly = {
   _day: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }),
 
@@ -17,12 +18,12 @@ const Monthly = {
   },
 
   isSpending(tx) {
-    return tx.type === 'debit' && tx.status !== 'failed' && (tx.currency || 'VND') === 'VND'
+    return tx.type === 'debit' && !tx.isOrder && tx.status !== 'failed' && (tx.currency || 'VND') === 'VND'
       && tx.category !== 'savings' && !/tiết kiệm/i.test(tx.merchant || '') && !this.isOwnTransfer(tx);
   },
 
   isIncome(tx) {
-    return tx.type === 'credit' && tx.status !== 'failed' && (tx.currency || 'VND') === 'VND';
+    return tx.type === 'credit' && !tx.isOrder && tx.status !== 'failed' && (tx.currency || 'VND') === 'VND';
   },
 
   /** 'tháng 6/2026' */

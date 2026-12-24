@@ -70,7 +70,7 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
 }
 /* The one figure a page is about: hills on the right from 700px. Inside a card it is a plain box. */
 .nv-mint { position: relative; isolation: isolate; overflow: hidden; container-type: inline-size; padding: var(--nv-pad); border-radius: var(--nv-r-card); background: var(--nv-band); }
-@media (min-width: 700px) { .nv-page > .nv-mint::before { content: ''; position: absolute; z-index: -1; inset: 0; background: url(../public/scene-hills.webp) right bottom / auto min(100%, 200px) no-repeat; } }
+@media (min-width: 700px) { .nv-page .nv-mint:not(:is(.nv-card, .nv-section, .nv-split) .nv-mint)::before { content: ''; position: absolute; z-index: -1; inset: 0; background: url(../public/scene-hills.webp) right bottom / auto min(100%, 200px) no-repeat; } }
 :is(.nv-card, .nv-section, .nv-split > :is(form, section), .nv-page > section:not(.nv-hero)) .nv-mint { padding: 18px 20px; border-radius: var(--nv-r-box); }
 
 /* The green card: terraces at the bottom on phones, on the right from 600px. */

@@ -69,7 +69,7 @@ src/models/train_all.py  (Ridge/RF/GB Forecasting, Isolation Forest Anomaly, K-M
 
 ## 4. Separation of Responsibilities in PostgreSQL
 
-- **`public` schema (OLTP)**: 19 Prisma-managed operational tables (`users`, `accounts`, `transactions`, `budgets`, `savings_goals`, `loans`, `cards`, `bills`, `split_bills`, `notifications`, `rewards`, `fx_rates`, `crypto_prices`, `chat_history`, `carbon_tracks`, `topups`, `ewallet_transactions`, `qr_pay_transactions`, `scheduled_payments`).
+- **`public` schema (OLTP)**: 18 Prisma-managed operational tables (`users`, `accounts`, `transactions`, `budgets`, `savings_goals`, `loans`, `cards`, `bills`, `split_bills`, `notifications`, `rewards`, `fx_rates`, `chat_history`, `carbon_tracks`, `topups`, `ewallet_transactions`, `qr_pay_transactions`, `scheduled_payments`), plus tables read with SQL, among them the investing tables `market_quotes`, `market_feeds`, `invest_orders`, `invest_holdings`, `invest_watchlist`.
 - **`analytics` schema (OLAP)**: Staging tables (`staging_synthetic_users`, `staging_synthetic_transactions`), dimensional star schema (`dim_date`, `dim_user`, `dim_category`, `dim_account`, `fact_transaction`, `fact_daily_cashflow`, `fact_monthly_spending`) refreshed via `analytics/sql/99_refresh_analytics.sql`, and `analytics.ai_knowledge_chunks` (`vector(768)` HNSW + `tsvector` GIN) via `analytics/sql/11_pgvector_ai_knowledge.sql`.
 
 ## 5. TypeScript AI Layer (`neoviet360-ai/`)

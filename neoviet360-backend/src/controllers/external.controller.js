@@ -1,7 +1,7 @@
 const prisma = require("../config/prisma");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
-const { getFxRates, getCryptoPrices, currentFxRates } = require("../services/marketData");
+const { getFxRates, currentFxRates } = require("../services/marketData");
 const { validateBody, addCarbonTrackSchema } = require("../validation/schemas");
 const {
   shouldUseDemoFallback,
@@ -14,8 +14,9 @@ const {
   getDemoTransactions
 } = require("../utils/dbHealth");
 const { getUserSpending, spendingTotals, recentMonths, CATEGORY_LABELS_VI } = require("../utils/userSpending");
+const { getPortfolio } = require("../invest/portfolio");
 const { generateText } = require("../utils/geminiText");
-const { rateLines, amountLines, goalLine, billLine, transactionLines } = require("../utils/assistantFacts");
+const { rateLines, amountLines, goalLine, billLine, transactionLines, investLine } = require("../utils/assistantFacts");
 const { buildRuleBasedReply } = require("../utils/chatReply");
 
 /** Compiled AI modules (npm run build:ai); null when missing, and then no message is sent to the model. */
@@ -54,7 +55,7 @@ const describeForeign = (totals) =>
     .map(([currency, amount]) => `${amount.toLocaleString("vi-VN", { maximumFractionDigits: 2 })} ${currency}`)
     .join(", ");
 
-// FX rates and crypto prices: services/marketData.js
+// FX rates: services/marketData.js
 
 const MAX_CHAT_CHARS = 1000;
 const CHAT_MONTHS_BACK = 11;
@@ -91,7 +92,7 @@ const chat = asyncHandler(async (req, res) => {
     return res.json({ reply: ai.lang.guardMessage(guard.category, lang), source: "guard", blocked: true, mode });
   }
 
-  const [userContext, spending, fxRates] = await Promise.all([
+  const [userContext, spending, fxRates, portfolio] = await Promise.all([
     useDemo
       ? {
           accounts: getDemoAccounts(req.userId),
@@ -119,6 +120,10 @@ const chat = asyncHandler(async (req, res) => {
     currentFxRates().catch((err) => {
       console.warn("[AI Chat] Could not read exchange rates:", err.code || err.name);
       return [];
+    }),
+    useDemo ? null : getPortfolio(req.userId).catch((err) => {
+      console.warn("[AI Chat] Could not read the portfolio:", err.meta?.code || err.code || err.name);
+      return null;
     })
   ]);
 
@@ -154,6 +159,7 @@ const chat = asyncHandler(async (req, res) => {
 Accounts: ${accounts.map((a) => `${a.name || a.type} (${a.type}) ${Number(a.balance).toLocaleString("vi-VN")} ${a.currency || "VND"}`).join("; ") || "none"}
 Total of the ${accounts.filter((a) => (a.currency || "VND") === "VND").length} VND accounts: ${totalBalance.toLocaleString("vi-VN")} VND
 Foreign currency balances (not included in the VND total, do not add them): ${foreign || "none"}
+${investLine(portfolio, totalBalance)}
 Budgets: ${budgets.map((b) => `${categoryName(b.category)} ${Number(b.limitAmount).toLocaleString("vi-VN")} VND`).join(", ") || "none"}; Total: ${totalBudget.toLocaleString("vi-VN")} VND
 Savings goals (${savingsGoals.length}), ${totalSavings.toLocaleString("vi-VN")} VND saved in all: ${goalLine(savingsGoals)}
 Unpaid bills: ${billLine(bills)}
@@ -167,7 +173,7 @@ ${transactionLines(userContext?.transactions || [], (note) => ai.inspectPrompt(n
     const systemPrompt = (model) => `You are NeoViet AI, the personal finance assistant inside the NeoViet 360 app. Only when asked which model or AI you are, say that you run on Google's Gemini (API model "${model}"); otherwise never introduce yourself or mention the model.${useDemo ? " The figures below are sample data of a demo account: say so when you quote them." : ""} User context:
 ${ai.redactText(context).redacted}
 
-Every figure you state about the user or the rates of this app must come from this context. If it is not there, say you do not have it. Totals and differences are already worked out in it: copy them, never calculate yourself, and compare this month with the last one over the same days. Never add different currencies together. For an exchange, interest or loan sum that is not worked out here, give the rate and name the page of the app that calculates it (Đổi ngoại tệ, Tiết kiệm, Khoản vay). You cannot carry out transactions. Greetings, questions about you and general finance questions need no figures: just answer them. Answer in ${lang === "en" ? "English" : "Vietnamese"}, short and concrete, naming categories by their ${lang === "en" ? "English" : "Vietnamese"} name.`;
+Every figure you state about the user or the rates of this app must come from this context. If it is not there, say you do not have it. Totals and differences are already worked out in it: copy them, never calculate yourself, and compare this month with the last one over the same days. Never add different currencies together. For an exchange, interest or loan sum that is not worked out here, give the rate and name the page of the app that calculates it (Đổi ngoại tệ, Tiết kiệm, Khoản vay). You cannot carry out transactions, and you never say which share or coin to buy or sell. Greetings, questions about you and general finance questions need no figures: just answer them. Answer in ${lang === "en" ? "English" : "Vietnamese"}, short and concrete, naming categories by their ${lang === "en" ? "English" : "Vietnamese"} name.`;
 
     const turns = [...previousTurns(req.body.history, ai), { role: "user", parts: [{ text: ai.redactText(message).redacted }] }];
     const answer = await generateText({
@@ -185,7 +191,7 @@ Every figure you state about the user or the rates of this app must come from th
   }
 
   if (!reply) {
-    reply = buildRuleBasedReply(message, { lang, totalBalance, foreign, totalBudget, totalSavings, spending, bills, demo: useDemo });
+    reply = buildRuleBasedReply(message, { lang, totalBalance, foreign, totalBudget, totalSavings, spending, bills, portfolio, demo: useDemo });
   }
 
   // save: false is a question the app asks by itself (AI Coach); it is not part of the customer's conversation.
@@ -242,7 +248,6 @@ const addCarbonTrack = asyncHandler(async (req, res) => {
 
 module.exports = {
   getFxRates,
-  getCryptoPrices,
   chat,
   getCarbonTracks,
   addCarbonTrack

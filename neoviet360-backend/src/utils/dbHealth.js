@@ -2,7 +2,6 @@ const axios = require("axios");
 const prisma = require("../config/prisma");
 const demoData = require("./demoData");
 const sampleFx = require("../../../data/fx-rates.json");
-const sampleCrypto = require("../../../data/crypto.json");
 
 const { DEMO_USER, ADMIN_DEMO_USER } = demoData;
 
@@ -158,12 +157,10 @@ const shouldUseDemoFallback = async (req) => {
   return !health.available;
 };
 
-// Samples for when no source answers, the same files the pages use: they carry the day they were written, never the time of the request.
+// Sample rates for when no source answers, the same file the pages use: they carry the day they were written, never the time of the request.
 const sampleDay = (day) => `${day}T00:00:00.000Z`;
 const getDemoFxRates = () => Object.entries(sampleFx.rates)
   .map(([toCurrency, rate]) => ({ fromCurrency: "VND", toCurrency, rate, source: "demo-fallback", fetchedAt: sampleDay(sampleFx.updated) }));
-const getDemoCryptoPrices = () => sampleCrypto.coins
-  .map((c) => ({ symbol: c.symbol, name: c.name, priceUsd: c.price_usd, change24h: c.change_24h, marketCap: 0, source: "demo-fallback", fetchedAt: sampleDay(sampleCrypto.updated) }));
 
 // The login page publishes the seeded accounts' passwords, so many visitors share one user id.
 // Anything private to a visitor (chat) must not be stored under, or read back from, that id.
@@ -185,6 +182,5 @@ module.exports = {
   shouldUseDemoFallback,
   resetDbHealthCache,
   ...demoData,
-  getDemoFxRates,
-  getDemoCryptoPrices
+  getDemoFxRates
 };

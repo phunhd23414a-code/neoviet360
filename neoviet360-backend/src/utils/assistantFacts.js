@@ -88,4 +88,16 @@ const transactionLines = (transactions, isSafe) => transactions.map((t) => {
   return `${day(t.createdAt)} ${kind} ${num(t.amount, 2)} ${t.currency || "VND"}, ${CATEGORY_LABELS_VI[t.category] || t.category}${note && isSafe(note) ? `: ${note}` : ""}`;
 }).join("\n") || "none";
 
-module.exports = { rateLines, amountLines, amountsIn, goalLine, billLine, transactionLines, SAVINGS_TERMS, LOAN_RATE, FX_FEE_PERCENT };
+/** The simulated portfolio (invest/portfolio.js), with the sums already made. Only codes, no names: names come from outside. */
+function investLine(portfolio, totalBalance) {
+  if (!portfolio) return "Investments: not available right now";
+  const { holdings, unpriced } = portfolio;
+  if (!holdings.length) return "Investments: none; shares and crypto can be bought with simulated money at real prices in Đầu tư and Tiền mã hóa";
+  const result = (n) => `${n < 0 ? "loss" : "profit"} ${vnd(Math.abs(n))}`;
+  const held = holdings.filter((h) => h.value !== null)
+    .map((h) => `${num(h.quantity, 8)} ${h.symbol} worth ${vnd(h.value)} at ${vnd(h.price)} each, ${result(h.profit)}`).join("; ");
+  return `Investments (simulated orders at real market prices, not included in the VND total): worth ${vnd(portfolio.value)}, paid ${vnd(portfolio.cost)}, ${result(portfolio.profit)}${portfolio.profitPercent === null ? "" : ` (${num(portfolio.profitPercent, 2)}%)`}: ${held || "no price right now"}${unpriced.length ? `; without a price now: ${unpriced.join(", ")}` : ""}
+VND accounts and investments together: ${vnd(totalBalance + portfolio.value)}`;
+}
+
+module.exports = { investLine, rateLines, amountLines, amountsIn, goalLine, billLine, transactionLines, SAVINGS_TERMS, LOAN_RATE, FX_FEE_PERCENT };

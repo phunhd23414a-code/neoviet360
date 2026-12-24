@@ -4,6 +4,16 @@ const router = {
   _history: [],
   _maxHistory: 20,
 
+  /** Phần sau dấu ? của trang đang mở: một trang có thể có nhiều địa chỉ, ví dụ #/invest và #/invest?ma=FPT. */
+  _query: '',
+
+  /** Trang tự đổi phần sau dấu ? của mình bằng history.pushState thì báo lại ở đây. */
+  moved() {
+    this._query = this.parse().query;
+  },
+
+  _address: () => `${state.currentPage}${router._query ? `?${router._query}` : ''}`,
+
   /** Địa chỉ mở lúc chưa đăng nhập; dùng một lần sau khi đăng nhập xong. */
   _wanted: '',
 
@@ -27,10 +37,10 @@ const router = {
 
   /** Lưu trang trước khi điều hướng,
    *  tránh lưu nếu navigate('login') liên tục */
-  _pushHistory(page) {
+  _pushHistory(address) {
     const prev = this._history[this._history.length - 1];
-    if (prev !== page && page !== 'login') {
-      this._history.push(page);
+    if (prev !== address && address && address !== 'login') {
+      this._history.push(address);
       if (this._history.length > this._maxHistory) {
         this._history.shift();
       }
@@ -66,13 +76,11 @@ const router = {
 
   /** Quay lại trang trước đó. Trả về true nếu có lịch sử, false nếu không */
   back() {
+    // Bỏ qua chính trang đang mở: nút Back của trình duyệt có thể đã đưa về đó
+    while (this._history.length > 0 && this._history[this._history.length - 1] === this._address()) this._history.pop();
     if (this._history.length > 0) {
-      const prev = this._history.pop();
-      // pop tiếp nếu trùng với current
-      while (this._history.length > 0 && this._history[this._history.length - 1] === prev) {
-        this._history.pop();
-      }
-      this.navigate(prev, { replace: true });
+      const { page, query } = this.parse(this._history.pop());
+      if (!AppUpdate.open(page, query)) this.navigate(page, { replace: true, query });
       return true;
     }
     return false; // không có lịch sử — BackButton sẽ xử lý fallback
@@ -85,16 +93,18 @@ const router = {
       router.navigate('login', { replace: true });
       return;
     }
-    if (state.currentPage === page && !opts.again && page !== 'login' && page !== 'register') return;
+    const query = opts.query || '';
+    if (state.currentPage === page && router._query === query && !opts.again && page !== 'login' && page !== 'register') return;
 
     if (!opts.replace) {
       // Chỉ push history nếu không phải replace
-      if (state.currentPage !== 'login' && state.currentPage !== page) {
-        router._pushHistory(state.currentPage);
+      if (state.currentPage !== 'login' && router._address() !== `${page}${query ? `?${query}` : ''}`) {
+        router._pushHistory(router._address());
       }
     }
     const moved = Boolean(state.currentPage);
     state.currentPage = page;
+    router._query = query;
 
     // Cập nhật URL hash cho mọi trang — tạo "địa chỉ" riêng cho từng trang
     // Dùng history.replaceState cho replace (không fire hashchange, không tạo entry mới)
@@ -204,7 +214,7 @@ const router = {
         mainContent.innerHTML = UI.page(UI.empty('Không tìm thấy trang này', { icon: 'search', action: UI.button('Về trang chủ', { kind: 'main', go: 'dashboard' }) }));
       }
 
-      const heading = mainContent.querySelector('h1')?.textContent.trim();
+      const heading = mainContent.querySelector('h1')?.firstChild?.textContent.trim(); // without the label "Mô phỏng" after it
       document.title = page === 'dashboard' || !heading ? router._title : `${heading} - NeoViet 360`;
       // The clicked link is gone after the redraw: keyboard and screen reader users go on from the new page.
       if (moved) mainContent.focus({ preventScroll: true });
@@ -249,7 +259,9 @@ const router = {
     // Lắng nghe hashchange (Back/Forward của trình duyệt)
     window.addEventListener('hashchange', () => {
       const { page, query } = router.parse();
-      if (page && page !== state.currentPage) {
+      if (page && (page !== state.currentPage || query !== router._query)) {
+        if (AppUpdate.open(page, query)) return;
+        if (page === state.currentPage) Modal.close(); // the dialog belongs to the address that is left
         router.navigate(page, { replace: true, query });
       } else if (!page) {
         router.navigate(auth.isLoggedIn() ? 'dashboard' : 'login', { replace: true });

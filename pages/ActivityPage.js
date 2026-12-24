@@ -158,7 +158,7 @@ const ActivityPage = {
 
   matches(tx) {
     const { kind, query, month, category } = this._filter;
-    if (kind === 'income' && tx.type !== 'credit') return false;
+    if (kind === 'income' && (tx.type !== 'credit' || tx.isOrder)) return false;
     if (kind === 'expense' && (tx.type !== 'debit' || tx.category === 'transfer' || tx.category === 'investment')) return false;
     if (!['all', 'income', 'expense'].includes(kind) && tx.category !== kind) return false;
     if (month && !Monthly.day(tx).startsWith(month)) return false;
@@ -211,11 +211,11 @@ const ActivityPage = {
 
     const income = sum(found, 'isIncome');
     const spent = sum(found, 'isSpending');
-    const large = found.filter((tx) => tx.type === 'debit' && (tx.currency || 'VND') === 'VND' && tx.amount > this.LARGE).length;
+    const large = found.filter((tx) => tx.type === 'debit' && !tx.isOrder && (tx.currency || 'VND') === 'VND' && tx.amount > this.LARGE).length;
     document.getElementById('activity-summary').innerHTML = `
       <span><b>${found.length.toLocaleString('vi-VN')}</b> giao dịch</span>
       ${income ? `<span>Thu <b class="nv-num nv-in-money">${UI.money(income)}</b></span>` : ''}
-      ${spent ? `<span title="Chỉ tính tiền đồng, không gồm tiền chuyển vào tiết kiệm">Chi <b class="nv-num">${UI.money(spent)}</b></span>` : ''}
+      ${spent ? `<span title="Chỉ tính tiền đồng, không gồm tiền chuyển vào tiết kiệm và mua bán đầu tư">Chi <b class="nv-num">${UI.money(spent)}</b></span>` : ''}
       ${filtered && found.length ? '<button type="button" class="nv-link" data-activity="clear">Xóa bộ lọc</button>' : ''}`;
 
     if (!found.includes(this._open)) this._open = found[0] || null;
@@ -249,7 +249,7 @@ const ActivityPage = {
 
     list.innerHTML = `${groups.join('')}
       ${found.length > this._shown ? UI.button(`Xem thêm (còn ${(found.length - this._shown).toLocaleString('vi-VN')})`, { block: true, attrs: 'data-activity="more"' }) : ''}
-      <p class="nvi-note">Tổng thu và chi chỉ tính tiền đồng, không gồm tiền chuyển vào tiết kiệm.${large ? ` Có ${large} khoản tiền ra trên ${UI.money(this.LARGE)}. <button type="button" class="nv-link" data-do="coach">Xem gợi ý ngân sách từ AI Coach</button>` : ''}</p>`;
+      <p class="nvi-note">Tổng thu và chi chỉ tính tiền đồng, không gồm tiền chuyển vào tiết kiệm và mua bán đầu tư.${large ? ` Có ${large} khoản tiền ra trên ${UI.money(this.LARGE)}. <button type="button" class="nv-link" data-do="coach">Xem gợi ý ngân sách từ AI Coach</button>` : ''}</p>`;
     this.drawDetail();
   },
 

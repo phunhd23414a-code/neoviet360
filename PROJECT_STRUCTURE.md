@@ -160,7 +160,7 @@ src/
 | `api-adapter.js` | API adapter |
 | `format.js` | Formatting utilities |
 | `mockDelay.js` | Mock API delay |
-| `skeleton.js` | Loading skeletons |
+| `update.js` | Loads a new version in a tab that stays open, at the next link |
 | `aiAnalytics.js` | AI analytics |
 | `advancedAnalytics.js` | Advanced analytics |
 
@@ -169,7 +169,7 @@ src/
 | Module | Mục đích |
 |--------|----------|
 | `fx-exchange.js` | Foreign exchange |
-| `crypto.js` | Cryptocurrency |
+| `crypto.js` | Tiền mã hóa: prices, one coin, own coins (shared parts in `components/InvestParts.js`) |
 
 ### Ecosystem
 
@@ -202,8 +202,6 @@ src/
 | `savings-goals.json` | Savings goals |
 | `recurring-payments.json` | Recurring payments |
 | `split-bills.json` | Split bills |
-| `stocks.json` | Stock data |
-| `crypto.json` | Crypto data |
 | `fx-rates.json` | FX rates |
 | `products.json` | Products |
 | `user.json` | User data |

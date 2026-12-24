@@ -57,6 +57,17 @@ test("sums for the amounts in the question are worked out as the pages do", () =
   assert.match(facts.amountLines("100 usd", FX)[0], /^100 USD is worth 2\.604\.800 VND, before the fee$/);
 });
 
+test("the portfolio is stated with its sums, and a holding without a price is not counted as nothing", () => {
+  const { valueHolding } = require("../neoviet360-backend/src/invest/portfolio");
+  const held = valueHolding({ kind: "STOCK", symbol: "FPT", quantity: "100", cost: "4742103", netQuantity: "0", netAmount: "0" }, { name: "FPT", price: 47350, change1d: 0 });
+  const line = facts.investLine({ holdings: [held, { symbol: "SHS", value: null }], unpriced: ["SHS"], value: held.value, cost: held.cost, profit: held.profit, profitPercent: -0.15 }, 10000000);
+  assert.match(line, /worth 4\.735\.000 VND, paid 4\.742\.103 VND, loss 7\.103 VND \(-0,15%\): 100 FPT worth 4\.735\.000 VND/);
+  assert.match(line, /without a price now: SHS/);
+  assert.match(line, /VND accounts and investments together: 14\.735\.000 VND/);
+  assert.match(facts.investLine({ holdings: [] }, 0), /none/);
+  assert.match(facts.investLine(null, 0), /not available/);
+});
+
 test("the chat sends them to the model", async () => {
   const dbHealth = require("../neoviet360-backend/src/utils/dbHealth");
   const market = require("../neoviet360-backend/src/services/marketData");

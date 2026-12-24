@@ -20,7 +20,7 @@ const PaymentsPage = {
     const [[payTitle, ways], [getTitle, receive]] = PaymentsPage.GROUPS;
     const rows = (items) => UI.rows(items.map(([go, icon, title, note]) =>
       UI.row({ go, icon, title, note, attrs: `aria-label="${UI.esc(`${title}: ${note}`)}"` })));
-    const paid = UI.newest(5, (state.transactions || []).filter((tx) => tx.type === 'debit' && !Monthly.isOwnTransfer(tx)));
+    const paid = UI.newest(5, (state.transactions || []).filter((tx) => tx.type === 'debit' && !tx.isOrder && !Monthly.isOwnTransfer(tx)));
     const recent = paid.length
       ? UI.rows(paid.map((tx) => UI.txRow(tx)))
       : state.loadError.transactions

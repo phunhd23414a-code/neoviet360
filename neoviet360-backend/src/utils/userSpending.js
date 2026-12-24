@@ -22,6 +22,7 @@ const CATEGORY_LABELS_VI = {
   EDUCATION: "Giáo dục",
   SALARY: "Lương",
   FEES: "Phí dịch vụ",
+  INVESTMENT: "Đầu tư",
   TRANSFER: "Chuyển tiền"
 };
 

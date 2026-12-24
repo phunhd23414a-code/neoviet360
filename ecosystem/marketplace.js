@@ -20,8 +20,8 @@ const MarketplacePage = {
             title: 'Dịch vụ khác',
             body: UI.tiles([
               ['fx-exchange', 'arrow-left-right', 'Đổi ngoại tệ', 'Đổi từ tiền đồng, theo tỷ giá thị trường'],
-              ['crypto', 'coins', 'Giá tiền mã hóa', 'Bitcoin, Ethereum và các đồng lớn'],
-              ['invest', 'trending-up', 'Đầu tư', 'Danh mục cổ phiếu mẫu'],
+              ['crypto', 'coins', 'Tiền mã hóa', 'Giá Bitcoin, Ethereum và các đồng lớn, mua bán mô phỏng'],
+              ['invest', 'trending-up', 'Đầu tư', 'Cổ phiếu theo giá thị trường, mua bán mô phỏng'],
               ['rewards', 'star', 'Điểm thưởng', 'Xem điểm và đổi quà']
             ], 2)
           })}

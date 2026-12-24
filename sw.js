@@ -17,6 +17,7 @@ const ASSETS = [
   './components/Header.js',
   './components/HomeShell.js',
   './components/Icons.js',
+  './components/InvestParts.js',
   './components/LogoutModal.js',
   './components/Modal.js',
   './components/ReportsModal.js',
@@ -28,7 +29,6 @@ const ASSETS = [
   './data/analytics_snapshot.json',
   './data/bills.json',
   './data/budgets.json',
-  './data/crypto.json',
   './data/customer-bills.json',
   './data/fx-rates.json',
   './data/products.json',
@@ -78,6 +78,7 @@ const ASSETS = [
   './public/vendor/qrcodejs-1.0.0.min.js',
   './styles/components.css',
   './styles/pages/insights.css',
+  './styles/pages/invest.css',
   './styles/pages/money.css',
   './styles/pages/pay.css',
   './styles/shell.css',
@@ -99,7 +100,8 @@ const ASSETS = [
   './utils/sql-words.js',
   './utils/start.js',
   './utils/state.js',
-  './utils/toast.js'
+  './utils/toast.js',
+  './utils/update.js'
 ];
 
 self.addEventListener('install', (event) => {

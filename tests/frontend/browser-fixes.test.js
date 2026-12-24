@@ -328,7 +328,7 @@ describe('search in the top bar (24)', () => {
 
   it('finds pages by other words, transactions by amount, and Enter opens the first result', async () => {
     await live();
-    for (const [text, page] of [['điểm thưởng', 'Điểm thưởng'], ['rewards', 'Điểm thưởng'], ['bitcoin', 'Giá tiền mã hóa'], ['carbon', 'Dấu chân carbon'], ['khoa the', 'Thẻ'], ['ekyc', 'Xác thực khuôn mặt'], ['ví điện tử', 'Ví NeoViet'], ['thông báo', 'Cài đặt thông báo']]) {
+    for (const [text, page] of [['điểm thưởng', 'Điểm thưởng'], ['rewards', 'Điểm thưởng'], ['bitcoin', 'Tiền mã hóa'], ['carbon', 'Dấu chân carbon'], ['khoa the', 'Thẻ'], ['ekyc', 'Xác thực khuôn mặt'], ['ví điện tử', 'Ví NeoViet'], ['thông báo', 'Cài đặt thông báo']]) {
       assert.ok(find(text).includes(page), `${text}: ${find(text)}`);
     }
     assert.ok(find('320.000').some((t) => t.includes('Tiền điện tháng 11')));

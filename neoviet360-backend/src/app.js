@@ -15,6 +15,7 @@ const aiRoutes = require("./routes/ai.routes");
 const paymentsV1Routes = require("./routes/paymentsV1.routes");
 const internalRoutes = require("./routes/internal.routes");
 const outboxRoutes = require("./routes/outbox.routes");
+const investRoutes = require("./routes/invest.routes");
 const { getAiCapabilities } = require("./controllers/ai.controller");
 const { errorHandler } = require("./middleware/errorHandler");
 const { createRateLimiter, getClientIp } = require("./middleware/rateLimit");
@@ -143,6 +144,11 @@ app.get("/", (req, res) => {
       "/api/fx-rates",
       "/api/fx/exchange",
       "/api/crypto",
+      "/api/invest/market",
+      "/api/invest/history",
+      "/api/invest/portfolio",
+      "/api/invest/orders",
+      "/api/invest/watchlist/:kind/:symbol",
       "/api/chat",
       "/api/carbon",
       "/api/payment/topups",
@@ -247,6 +253,7 @@ app.use("/api/ai", aiRoutes);
 app.use("/api/internal/outbox", outboxRoutes);
 app.use("/api/v1", paymentsV1Routes);
 app.use("/api/internal", internalRoutes);
+app.use("/api/invest", investRoutes);
 app.use("/api", featuresRoutes);
 app.use("/api", externalRoutes);
 app.use("/api/payment", paymentRoutes);

@@ -336,6 +336,24 @@ const fxExchangeSchema = z.object({
   rate: z.number().positive().finite() // units of the currency for 1 đồng, as shown to the customer
 }).strict();
 
+// ==================== INVESTING ====================
+const assetKind = z.string().transform((v) => v.toUpperCase()).pipe(z.enum(["STOCK", "CRYPTO"]));
+const assetSymbol = z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,12}$/, "Mã không hợp lệ.");
+const decimalText = (message) => z.union([z.string(), z.number()]).transform((v) => (typeof v === "number" ? String(v) : v.trim()))
+  .refine((v) => /^\d{1,12}(\.\d{1,8})?$/.test(v) && /[1-9]/.test(v), { message });
+
+const investAssetSchema = z.object({ kind: assetKind, symbol: assetSymbol }).strict();
+const investMarketSchema = z.object({ kind: assetKind }).strict();
+const investHistorySchema = z.object({ kind: assetKind, symbol: assetSymbol, interval: z.enum(["m15", "h1", "d1"]).default("d1") }).strict();
+const investOrderSchema = z.object({
+  kind: assetKind,
+  symbol: assetSymbol,
+  side: z.enum(["BUY", "SELL"]),
+  quantity: decimalText("Số lượng phải lớn hơn 0 và có tối đa 8 chữ số sau dấu phẩy."),
+  price: decimalText("Giá không hợp lệ."), // đồng for one unit, as shown to the customer
+  accountId: nonEmptyString(64).optional()
+}).strict();
+
 // ==================== LIST FILTERS (query string) ====================
 const queryInt = (min, max, fallback) => z
   .string({ error: `Must be an integer from ${min} to ${max}` })
@@ -390,8 +408,20 @@ function validateBody(schema, body, { requireNonEmpty = false } = {}) {
   return parsed.data;
 }
 
+const investOrdersSchema = z.object({
+  kind: assetKind.optional(),
+  symbol: assetSymbol.optional(),
+  limit: queryInt(1, 100, 20),
+  offset: queryInt(0, 100_000, 0)
+}).strict();
+
 module.exports = {
   validateBody,
+  investAssetSchema,
+  investMarketSchema,
+  investHistorySchema,
+  investOrderSchema,
+  investOrdersSchema,
   listTransactionsSchema,
   createAccountSchema,
   updateAccountSchema,
