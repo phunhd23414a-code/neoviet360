@@ -110,7 +110,7 @@ const SpendingPage = {
 
   _addButton: (kind = 'quiet') => UI.button('Đặt hạn mức', { kind, icon: 'plus', attrs: 'data-budget="" aria-haspopup="dialog"' }),
 
-  _head: () => UI.pageHead({ title: 'Ngân sách', back: 'dashboard', actions: UI.simulated() }),
+  _head: () => UI.pageHead({ title: 'Ngân sách', back: 'dashboard', simulated: true }),
 
   /** How a limit stands, in words, so that it never depends on colour. Same steps as UI.meter: over 80% and over 100%. */
   _standing(spent, budget) {

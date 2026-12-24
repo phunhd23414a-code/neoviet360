@@ -86,7 +86,7 @@ const QRPayPage = {
     const source = state.payAccount();
     const mine = QRPayPage._account();
     container.innerHTML = UI.page(`
-      ${UI.pageHead({ title: 'Thanh toán QR', back: 'payments', actions: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge' }) })}
+      ${UI.pageHead({ title: 'Thanh toán QR', back: 'payments', tag: UI.status('Mô phỏng', 'note', { attrs: 'data-simulation-badge' }) })}
       <div class="nv-split">
         <section class="pay-form" aria-label="Trả tiền theo mã QR">
           <div class="nv-section-head"><h2>Trả tiền theo mã QR</h2></div>

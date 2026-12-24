@@ -3,8 +3,7 @@ const LoginPage = {
   render: (container) => {
     container.innerHTML = `
       <div class="nv nv-login">
-        <div class="nv-login-side" aria-hidden="true">
-          <img class="nv-login-wave" src="./public/home-wave.svg" alt="" width="1248" height="921">
+        <div class="nv-login-side nv-hero" aria-hidden="true">
           <p>Số dư, chuyển tiền, thu tiền và chi tiêu của bạn ở cùng một nơi.</p>
         </div>
         <main class="nv-login-main">

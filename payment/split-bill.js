@@ -16,7 +16,7 @@ const SplitBillPage = {
     </button>`;
 
     container.innerHTML = UI.page(`
-      ${UI.pageHead({ title: 'Chia tiền nhóm', back: 'payments', actions: state.isLiveSession() ? '' : UI.simulated() })}
+      ${UI.pageHead({ title: 'Chia tiền nhóm', back: 'payments', simulated: !state.isLiveSession() })}
       <div class="nv-split">
         <section aria-label="Hóa đơn và người cùng trả">
           <div class="pay-form nv-form">

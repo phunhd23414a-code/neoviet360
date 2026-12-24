@@ -17,7 +17,8 @@ const CryptoPage = {
     container.innerHTML = UI.page(`
       ${UI.pageHead({
         title: 'Tiền mã hóa', note: 'Giá thị trường thật, mua bán bằng tiền mô phỏng. Không có lệnh nào gửi tới sàn.', back: 'marketplace',
-        actions: `${UI.button('Danh mục đầu tư', { icon: 'trending-up', go: 'invest' })}<span data-simulation-badge>${UI.simulated()}</span>`
+        tag: `<span data-simulation-badge>${UI.simulated()}</span>`,
+        actions: UI.button('Danh mục đầu tư', { icon: 'trending-up', go: 'invest' })
       })}
       ${live ? '<div id="crypto-own"></div>' : Invest.demoNotice()}
       ${UI.section({ id: 'crypto-market', title: 'Bảng giá', body: UI.loading(6, 'Đang tải bảng giá…') })}

@@ -62,7 +62,7 @@ const CollectPage = {
 
   // Server status -> label, tone of the label, icon, and the one word read from across the counter.
   STATUS: {
-    CREATED: ['Chờ thanh toán', 'note', 'clock', 'Đang chờ', ''],
+    CREATED: ['Chờ thanh toán', 'note', 'hourglass', 'Đang chờ thanh toán', ''],
     UNDERPAID: ['Chuyển thiếu', 'warn', 'triangle-alert', 'Thiếu', 'under'],
     PAID: ['Đã thanh toán', 'ok', 'circle-check', 'Đã đủ', 'ok'],
     OVERPAID: ['Chuyển thừa', 'warn', 'plus-circle', 'Thừa', 'over'],
@@ -142,7 +142,7 @@ const CollectPage = {
     if (!s.reconDate) s.reconDate = CollectPage._todayVn();
 
     container.innerHTML = UI.page(`
-      ${UI.pageHead({ title: 'Thu tiền', note: 'Khách quét VietQR, tiền về thẳng tài khoản của cửa hàng.', actions: '<div id="collect-mode-badge"></div>' })}
+      ${UI.pageHead({ title: 'Thu tiền', tag: '<span id="collect-mode-badge"></span>' })}
       <div id="collect-root">${UI.loading(4, 'Đang tải dữ liệu thu tiền…')}</div>
       <p class="nv-sr" id="collect-live" role="status"></p>
     `);
@@ -344,7 +344,7 @@ const CollectPage = {
         if (nextTab !== 'charge') {
           CollectPage._renderRoot();
           document.getElementById('collect-tab-body').innerHTML =
-            '<ul class="nv-rows" role="status" aria-label="Đang tải…"><li class="nv-wait"></li><li class="nv-wait"></li><li class="nv-wait"></li></ul>';
+            '<ul class="nv-card" role="status" aria-label="Đang tải…"><li class="nv-wait"></li><li class="nv-wait"></li><li class="nv-wait"></li></ul>';
         }
         if (nextTab === 'list') await CollectPage._loadIntents(true);
         if (nextTab === 'unmatched') {
@@ -388,6 +388,7 @@ const CollectPage = {
       EXPIRED: 'Tạo mã mới để thu',
       CANCELLED: 'Khoản này không thu nữa'
     }[intent.status] || '';
+    const waiting = intent.status === 'CREATED' && !received;
     const safeSvg = typeof intent.qrSvg === 'string' && intent.qrSvg.startsWith('<svg ') ? intent.qrSvg : '';
     const closedText = { PAID: 'Đã thu xong', OVERPAID: 'Đã thu xong', EXPIRED: 'Mã đã hết hạn', CANCELLED: 'Mã đã hủy' }[intent.status] || 'Mã đã đóng';
     const qrNote = intent.status === 'UNDERPAID'
@@ -396,33 +397,34 @@ const CollectPage = {
 
     return `
       <section class="pay-stage" tabindex="-1" aria-label="Khoản đang thu">
-        <div class="pay-head">
+        <div class="pay-qr" data-tone="${stage}" ${open ? '' : 'data-closed'}>
+          <div>${safeSvg || (open ? '<p class="nv-empty">Không hiển thị được mã QR. Khách có thể chuyển khoản theo thông tin bên cạnh.</p>' : '')}</div>
+          ${open ? `<div class="pay-qr-name"><b>${CollectPage._esc(s.merchant?.name || s.merchant?.accountName)}</b><span>${CollectPage._esc(s.merchant?.bankName || s.merchant?.bankBin)} ${CollectPage._esc(s.merchant?.accountNumber)}</span>
+            ${safeSvg ? `<small>${CollectPage._isSimulated() ? 'Mã QR mô phỏng' : qrNote}${intent.status === 'UNDERPAID' && CollectPage._isSimulated() ? `. ${qrNote}` : ''}</small>` : ''}</div>` : `<div class="pay-qr-mark">${CollectPage._icon(intent.status === 'OVERPAID' ? 'circle-check' : icon)}<span>${closedText}</span></div>`}
+        </div>
+        <div class="pay-panel"><div class="pay-head">
           <div class="pay-state" data-tone="${stage}">
             ${CollectPage._icon(icon)}
-            <div><h2>${CollectPage._esc(word)}${CollectPage._isSimulated() ? CollectPage._simulatedTag() : ''}</h2><p>${line}</p></div>
+            <div><h2>${CollectPage._esc(word)}</h2><p>${line}</p></div>
           </div>
           <div class="nv-notice pay-stale" data-tone="warn" id="collect-stale" role="status" ${s.pollFailures > 1 ? '' : 'hidden'}>${CollectPage._icon('triangle-alert')}<div>Mất kết nối, trạng thái có thể đã cũ. Đang tự thử lại…</div></div>
           <div class="pay-ask"><span class="nv-muted">Số tiền cần thu</span>${CollectPage._money(amount)}</div>
         </div>
-        <div class="pay-qr" data-tone="${stage}" ${open ? '' : 'data-closed'}>
-          <div>${safeSvg || (open ? '<p class="nv-empty">Không hiển thị được mã QR. Khách có thể chuyển khoản theo thông tin bên cạnh.</p>' : '')}</div>
-          ${open ? (safeSvg ? `<p>${qrNote}</p>` : '') : `<div class="pay-qr-mark">${CollectPage._icon(intent.status === 'OVERPAID' ? 'circle-check' : icon)}<span>${closedText}</span></div>`}
-        </div>
         <div class="pay-rest">
           <dl class="nv-facts">
-            <div><dt>Đã nhận</dt><dd id="live-intent-received" class="nv-num">${vnd(received)}</dd></div>
-            <div><dt>Trạng thái</dt><dd id="live-intent-status">${CollectPage._statusBadge(intent.status)}</dd></div>
-            <div><dt>Nội dung chuyển khoản</dt><dd class="pay-ref">${CollectPage._esc(intent.referenceCode)}</dd></div>
+            ${/* the heading already says "waiting" and nothing has come in yet */''}<div ${waiting ? 'hidden' : ''}><dt>Đã nhận</dt><dd id="live-intent-received" class="nv-num">${vnd(received)}</dd></div>
+            <div ${waiting ? 'hidden' : ''}><dt>Trạng thái</dt><dd id="live-intent-status">${CollectPage._statusBadge(intent.status)}</dd></div>
+            <div><dt>Nội dung</dt><dd class="pay-ref">${CollectPage._esc(intent.referenceCode)}${open ? ` <button type="button" class="nv-tool nv-tx-copy" id="btn-copy-ref" aria-label="Sao chép nội dung chuyển khoản">${CollectPage._icon('copy')}</button>` : ''}</dd></div>
             ${intent.description ? `<div><dt>Mô tả</dt><dd>${CollectPage._esc(intent.description)}</dd></div>` : ''}
             <div><dt>Tài khoản nhận</dt><dd>${CollectPage._esc(s.merchant?.accountName)}<br>${CollectPage._esc(s.merchant?.bankName || s.merchant?.bankBin)} ${CollectPage._esc(s.merchant?.accountNumber)}</dd></div>
             ${intent.status === 'CREATED' || intent.status === 'EXPIRED' ? `<div><dt>Hết hạn lúc</dt><dd>${CollectPage._clock(intent.expiresAt)}</dd></div>` : ''}
           </dl>
           <div class="pay-actions">
-            <button type="button" class="nv-btn ${open ? '' : 'nv-btn-main'}" id="btn-next-charge">${CollectPage._icon('plus')}<span>Thu khoản mới</span></button>
-            ${open ? `<button type="button" class="nv-btn" id="btn-copy-ref">${CollectPage._icon('copy')}<span>Sao chép mã</span></button>` : ''}
+            ${open ? '' : `<button type="button" class="nv-btn nv-btn-main" id="btn-next-charge">${CollectPage._icon('plus')}<span>Thu khoản mới</span></button>`}
             ${intent.status === 'CREATED' ? `<button type="button" class="nv-btn nv-btn-danger" id="btn-cancel-current"><span>Hủy yêu cầu</span></button>` : ''}
+            ${open && safeSvg ? `<button type="button" class="nv-btn nv-btn-main" id="btn-zoom-qr">${CollectPage._icon('maximize')}<span>Phóng to mã QR</span></button>` : ''}
           </div>
-        </div>
+        </div></div>
       </section>
       ${
         s.simulatorEnabled && open
@@ -468,7 +470,7 @@ const CollectPage = {
     body.innerHTML = `
       <div id="collect-stage">${intent ? CollectPage._stageHtml(intent) : ''}</div>
       <div class="nv-split ${intent ? 'pay-after' : ''}">
-        <section class="pay-form" aria-label="${intent ? 'Thu khoản tiếp theo' : 'Tạo mã thu tiền'}">
+        <section class="nv-section pay-form" aria-label="${intent ? 'Thu khoản tiếp theo' : 'Tạo mã thu tiền'}">
           <div class="nv-section-head"><h2>${intent ? 'Thu khoản tiếp theo' : 'Tạo mã thu tiền'}</h2></div>
           <form id="collect-charge-form" class="nv-form" novalidate>
             <div class="nv-f">
@@ -502,14 +504,14 @@ const CollectPage = {
           </form>
           <p class="nv-f-help">Tiền vào ${CollectPage._esc(s.merchant.bankName || s.merchant.bankBin)} ${CollectPage._esc(s.merchant.accountNumber)}, ${CollectPage._esc(s.merchant.accountName)}</p>
         </section>
-        <section aria-label="Gần đây">
-          <div class="nv-section-head"><h2>Gần đây</h2></div>
+        <section class="nv-section" aria-label="Gần đây">
+          <div class="nv-section-head"><h2>Gần đây</h2><button type="button" class="nv-more-link" data-collect-go="list">Xem tất cả${CollectPage._icon('arrow-up-right')}</button></div>
           ${
             recent.length
               ? `<ul class="nv-rows">${recent
                   .map((it) => `<li><button type="button" class="nv-row" data-open-intent="${CollectPage._esc(it.id)}">
-                    <span class="nv-row-text"><b>${CollectPage._esc(it.description || it.referenceCode)}</b><small>${CollectPage._when(it.createdAt)}</small></span>
-                    <span class="nv-row-value"><b class="nv-num">${CollectPage._fmtVnd(it.amountVnd)}</b><small>${CollectPage._esc(CollectPage._status(it.status).label)}</small></span>
+                    <span class="nv-row-text"><b class="nv-num">${CollectPage._fmtVnd(it.amountVnd)}</b><small>${it.description ? `${CollectPage._esc(it.description)} · ` : ''}${CollectPage._when(it.createdAt)}</small></span>
+                    <span class="pay-mark" data-tone="${CollectPage._status(it.status).tone}">${CollectPage._icon(CollectPage._status(it.status).icon)}${CollectPage._esc(CollectPage._status(it.status).label)}</span>
                   </button></li>`)
                   .join('')}</ul>`
               : `<p class="nv-muted">${s.errors.intents ? 'Chưa tải được danh sách.' : `Chưa có khoản thu nào${intent ? ' khác' : ''}.`}</p>`
@@ -520,6 +522,7 @@ const CollectPage = {
 
     CollectPage._bindChargeForm();
     CollectPage._bindOpenIntent(body);
+    body.querySelectorAll('[data-collect-go]').forEach((link) => link.addEventListener('click', () => document.querySelector('[data-collect-tab="list"]').click()));
     if (intent) CollectPage._bindStage(body);
   },
 
@@ -582,6 +585,10 @@ const CollectPage = {
       document.getElementById('charge-amount').focus();
     });
 
+    document.getElementById('btn-zoom-qr')?.addEventListener('click', () => {
+      const { qrSvg, amountVnd } = CollectPage._state.currentIntent;
+      UI.dialog({ title: `Quét để trả ${CollectPage._fmtVnd(amountVnd)}`, size: '2xl', className: 'pay-zoom', body: qrSvg });
+    });
     document.getElementById('btn-copy-ref')?.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(intent.referenceCode);
@@ -724,7 +731,7 @@ const CollectPage = {
       </div>`;
     const filters = [['', 'Tất cả trạng thái'], ...Object.entries(CollectPage.STATUS).map(([value, [label]]) => [value, label])];
 
-    body.innerHTML = `
+    body.innerHTML = UI.card(`
       <div class="nv-section-head"><h2>Danh sách yêu cầu thu tiền</h2></div>
       <div class="pay-pair">
         ${UI.field({ id: 'collect-status-filter', label: 'Trạng thái', type: 'select', value: s.statusFilter, options: filters })}
@@ -739,7 +746,7 @@ const CollectPage = {
               ? UI.empty(`Không có yêu cầu nào ở trạng thái “${CollectPage._status(s.statusFilter).label}”`)
               : UI.empty('Chưa có yêu cầu thu tiền nào', { text: 'Mỗi mã QR bạn tạo sẽ nằm ở đây.' })
       }
-    `;
+    `);
 
     ['btn-reload-intents', 'btn-retry-intents'].forEach((id) => document.getElementById(id)?.addEventListener('click', async (e) => {
       UI.busy(e.currentTarget, 'Đang tải…');
@@ -789,7 +796,7 @@ const CollectPage = {
     const option = (it) =>
       `<option value="${CollectPage._esc(it.id)}">${CollectPage._esc(it.referenceCode)}, ${CollectPage._fmtVnd(it.amountVnd)}, ${CollectPage._esc(CollectPage._status(it.status).label)}</option>`;
 
-    body.innerHTML = `
+    body.innerHTML = `<div class="nv-card">
       <div class="nv-section-head">
         <h2>Tiền vào chưa khớp</h2>
         <button type="button" class="nv-btn" id="btn-reload-unmatched">${CollectPage._icon('refresh-cw')}<span>Làm mới</span></button>
@@ -827,7 +834,7 @@ const CollectPage = {
                   .join('')}
               </ul>`
       }
-    `;
+    </div>`;
 
     document.getElementById('btn-reload-unmatched')?.addEventListener('click', async (e) => {
       UI.busy(e.currentTarget, 'Đang tải…');
@@ -875,11 +882,12 @@ const CollectPage = {
     const accounts = Object.entries(cumAccounts);
 
     body.innerHTML = `
+      ${UI.card(`
       <div class="nv-section-head"><h2>Đối soát trong ngày</h2><p>So yêu cầu thu tiền với biến động ngân hàng (SePay) và sổ cái kép, theo giờ Việt Nam.</p></div>
       <div class="pay-pair">
         ${UI.field({ id: 'recon-date-input', label: 'Ngày', type: 'date', value: s.reconDate })}
         ${UI.button('Xem đối soát', { id: 'btn-reload-recon' })}
-      </div>
+      </div>`)}
       ${
         !r
           ? s.errors.reconciliation
@@ -905,11 +913,11 @@ const CollectPage = {
           title: 'Sổ cái',
           body: accounts.length
             ? `<div class="nv-table-box" tabindex="0" role="region" aria-label="Bảng sổ cái"><table class="nv-table">
-                <thead><tr><th scope="col">Tài khoản</th><th scope="col">Loại</th><th scope="col" class="nv-r">Trong ngày</th><th scope="col" class="nv-r">Lũy kế</th></tr></thead>
+                <thead><tr><th scope="col">Tài khoản</th><th scope="col" class="pay-wide-only">Loại</th><th scope="col" class="nv-r">Trong ngày</th><th scope="col" class="nv-r">Lũy kế</th></tr></thead>
                 <tbody>${accounts
                   .map(([code, acc]) => `<tr>
                     <td><b>${UI.esc(acc.name)}</b><br><span class="nv-small nv-muted">${UI.esc(code)}</span></td>
-                    <td>${UI.esc(CollectPage.ACCOUNT_TYPES[acc.type] || acc.type)}</td>
+                    <td class="pay-wide-only">${UI.esc(CollectPage.ACCOUNT_TYPES[acc.type] || acc.type)}</td>
                     <td class="nv-r">${CollectPage._fmtVnd(dailyAccounts[code]?.displayBalanceVnd)}</td>
                     <td class="nv-r"><b>${CollectPage._fmtVnd(acc.displayBalanceVnd)}</b></td>
                   </tr>`)
@@ -947,7 +955,7 @@ const CollectPage = {
 
     body.innerHTML = `
       <div class="nv-split">
-        <section class="pay-form" aria-label="Tài khoản nhận tiền">
+        <section class="nv-section pay-form" aria-label="Tài khoản nhận tiền">
           <div class="nv-section-head"><h2>${m ? 'Tài khoản nhận tiền' : 'Thêm tài khoản nhận tiền'}</h2>
             <p>Khách chuyển thẳng vào tài khoản này. NeoViet 360 không giữ tiền hộ.</p></div>
           <form id="merchant-setup-form" class="nv-form">

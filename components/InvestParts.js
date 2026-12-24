@@ -203,7 +203,7 @@ const Invest = {
     const head = (quote, actions = '') => UI.pageHead({
       title: quote ? (kind === 'STOCK' ? quote.symbol : `${quote.name} (${quote.symbol})`) : symbol,
       note: !quote ? '' : kind === 'STOCK' ? [quote.name, quote.exchange, Invest.sector(quote.sector)].filter(Boolean).join(' · ') : 'Tiền mã hóa',
-      back: page, actions
+      back: page, actions, tag: `<span data-simulation-badge>${UI.simulated()}</span>`
     });
     const fail = (text, retry) => {
       container.innerHTML = UI.page(`${head()}${UI.problem(text, retry ? { retryId: 'btn-invest-retry' } : {})}`);
@@ -227,7 +227,7 @@ const Invest = {
 
     const change = kind === 'STOCK' ? 'so với phiên trước' : 'trong 24 giờ';
     container.innerHTML = UI.page(`
-      ${head(quote, `${live ? '<span id="invest-watch"></span>' : ''}<span data-simulation-badge>${UI.simulated()}</span>`)}
+      ${head(quote, live ? '<span id="invest-watch"></span>' : '')}
       <section class="nv-mint nvi-figure" aria-label="Giá hiện tại">
         <div>
           <h2>Giá 1 ${kind === 'STOCK' ? 'cổ phiếu' : quote.symbol}</h2>

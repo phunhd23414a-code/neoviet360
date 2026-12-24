@@ -20,14 +20,13 @@ const ProfilePage = {
           <p class="nv-muted break-words">${UI.esc(user.email || 'Chưa cập nhật email')}</p>
           <p class="nv-muted">${UI.esc(user.phone || 'Chưa cập nhật số điện thoại')}</p>
         </div>
-      </section>
-
-      <div class="mt-5">${UI.rows([
+        <div class="basis-full">${UI.rows([
         UI.row({
           icon: 'gift', title: 'Điểm thưởng', note: user.tier ? `Hạng ${user.tier}` : 'Xem điểm và đổi quà', go: 'rewards',
           end: `<b id="profile-points" class="nv-num"></b>${UI.icon('chevron-right', 'nv-muted')}`, attrs: 'aria-label="Xem điểm thưởng NeoPoints"'
         })
       ])}</div>
+      </section>
 
       ${UI.section({
         title: 'Cài đặt chung',

@@ -6,19 +6,24 @@ const MarketplacePage = {
   _products: [],
 
   render: async (container) => {
-    const show = (products) => {
+    const show = (products, card = -1) => {
       container.innerHTML = UI.page(`
-        ${UI.pageHead({ title: 'Hệ sinh thái' })}
-        <div class="nv-split">
-          ${UI.section({ title: 'Sản phẩm', actions: UI.simulated(), note: 'Sản phẩm mẫu. Lãi suất, mức hoàn tiền và ưu đãi chỉ để minh họa, không phải lời chào bán.', body: products })}
+        <section class="nv-hero nv-hero-card">
+          <h1>Hệ sinh thái ${UI.simulated()}</h1>
+          <p class="nv-hero-name">NeoViet Platinum</p>
+          <p>Hoàn tiền 5% cho giao dịch online</p>
+          ${card >= 0 ? `<button type="button" class="nv-btn" data-product="${card}" aria-haspopup="dialog"><span>Khám phá thẻ</span>${UI.icon('arrow-up-right')}</button>` : ''}
+        </section>
+        <div class="nv-split nv-split-even">
+          ${UI.section({ title: 'Sản phẩm', note: 'Sản phẩm mẫu. Lãi suất, mức hoàn tiền và ưu đãi chỉ để minh họa, không phải lời chào bán.', body: products })}
           ${UI.section({
             title: 'Dịch vụ khác',
-            body: UI.rows([
-              UI.row({ icon: 'arrow-left-right', title: 'Đổi ngoại tệ', note: 'Đổi từ tiền đồng, theo tỷ giá thị trường', go: 'fx-exchange' }),
-              UI.row({ icon: 'coins', title: 'Tiền mã hóa', note: 'Giá Bitcoin, Ethereum và các đồng lớn, mua bán mô phỏng', go: 'crypto' }),
-              UI.row({ icon: 'trending-up', title: 'Đầu tư', note: 'Cổ phiếu theo giá thị trường, mua bán mô phỏng', go: 'invest' }),
-              UI.row({ icon: 'gift', title: 'Điểm thưởng', note: 'Xem điểm và đổi quà', go: 'rewards' })
-            ])
+            body: UI.tiles([
+              ['fx-exchange', 'arrow-left-right', 'Đổi ngoại tệ', 'Đổi từ tiền đồng, theo tỷ giá thị trường'],
+              ['crypto', 'coins', 'Tiền mã hóa', 'Giá Bitcoin, Ethereum và các đồng lớn, mua bán mô phỏng'],
+              ['invest', 'trending-up', 'Đầu tư', 'Cổ phiếu theo giá thị trường, mua bán mô phỏng'],
+              ['rewards', 'star', 'Điểm thưởng', 'Xem điểm và đổi quà']
+            ], 2)
           })}
         </div>`);
     };
@@ -35,7 +40,7 @@ const MarketplacePage = {
     MarketplacePage._products = products;
     show(products.length
       ? UI.rows(products.map(MarketplacePage.row))
-      : UI.empty('Chưa có sản phẩm nào', { icon: 'store' }));
+      : UI.empty('Chưa có sản phẩm nào', { icon: 'store' }), products.findIndex((product) => product.type === 'card'));
     container.querySelectorAll('[data-product]').forEach((row) => row.addEventListener('click', () => MarketplacePage.explore(products[Number(row.dataset.product)])));
   },
 

@@ -17,7 +17,8 @@ const InvestPage = {
     container.innerHTML = UI.page(`
       ${UI.pageHead({
         title: 'Đầu tư', note: 'Giá thị trường thật, mua bán bằng tiền mô phỏng. Không có lệnh nào gửi tới sở giao dịch.', back: 'dashboard',
-        actions: `${UI.button('Tiền mã hóa', { icon: 'coins', go: 'crypto' })}<span data-simulation-badge>${UI.simulated('Mô phỏng')}</span>`
+        tag: `<span data-simulation-badge>${UI.simulated('Mô phỏng')}</span>`,
+        actions: UI.button('Tiền mã hóa', { icon: 'coins', go: 'crypto' })
       })}
       ${live ? `<div id="invest-portfolio">${UI.loading(3, 'Đang tải danh mục…')}</div>` : Invest.demoNotice()}
       ${UI.section({ id: 'invest-market', title: 'Cổ phiếu', body: UI.loading(6, 'Đang tải bảng giá…') })}`);

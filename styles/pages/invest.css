@@ -10,3 +10,7 @@
 
 .nvv-spark { display: none; width: 96px; height: 32px; fill: none; stroke: var(--nv-chart-1); stroke-width: 1.75; stroke-linejoin: round; }
 @media (min-width: 700px) { .nvv-spark { display: block; } }
+
+/* One or two parts on the band: on a phone each takes the whole width. */
+@media (max-width: 699px) { .nvi-figure:not(:has(> :nth-child(3))) { grid-template-columns: minmax(0, 1fr); justify-content: stretch; } }
+#invest-list, #crypto-list { margin-top: 10px; }
