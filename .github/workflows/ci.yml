@@ -46,7 +46,7 @@ jobs:
         run: npm run build:ai
 
       # tests/cards/card-real-simulator.test.js runs card recovery against the real Go simulator.
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.27.x"
           cache: false
@@ -96,8 +96,8 @@ jobs:
       run:
         working-directory: iso8583-sim
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.27.x"
           cache: false
