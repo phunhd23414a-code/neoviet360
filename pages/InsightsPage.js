@@ -659,7 +659,7 @@ const InsightsPage = {
 
     const frame = (note, body, actions = '') => UI.page(`
       <div class="nvi-crumb"><button type="button" class="nv-more-link" data-insights-view="mine">${UI.icon('chevron-left')}Về phân tích của tôi</button></div>
-      ${UI.pageHead({ title: 'Góc nhìn nhân viên', note, actions: `${UI.simulated('Dữ liệu mô phỏng')}${actions}` })}
+      ${UI.pageHead({ title: 'Góc nhìn nhân viên', note, tag: UI.simulated('Dữ liệu mô phỏng'), actions })}
       ${body}`);
     const bind = () => container.querySelector('[data-insights-view="mine"]').addEventListener('click', P.showMine);
 

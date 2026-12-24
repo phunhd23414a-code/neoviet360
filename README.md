@@ -50,7 +50,7 @@ has gone through it, and everything runs on free tiers. Known limits:
 [PLATFORM.md §10](docs/PLATFORM.md#10-known-limits).
 
 **Tests:**
-- `npm test` (2026-12-23): **520 tests, 518 pass, 0 fail, 2 skipped** (one needs Linux with `jq`, one waits for the new UI).
+- `npm test` and the AI suites (2026-12-24): **751 tests, 750 pass, 0 fail, 1 skipped** (it needs the ISO 8583 simulator binary).
   The database tests run on in-process PGlite with the real migrations, never against live services.
 - `cd iso8583-sim; go test ./...` (2026-12-22, Go 1.27.5): `ok` for `internal/gateway`, `internal/tcpserver`, `iso8583` and
   `issuer`. That is 40 top-level tests, 54 with subtests (`go test -v`), 0 failures.
@@ -68,6 +68,11 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 
 ![NeoViet 360 Analytics and BI Hub](docs/screenshots/02-bi-hub-overview.jpg)
 
+### Investing in Shares and Crypto (real prices, simulated money)
+![A share with its price history, key figures and risk tier](docs/screenshots/06-invest.jpg)
+
+![Twenty coins with prices in dong and seven-day charts](docs/screenshots/07-crypto.jpg)
+
 ### Guarded Text-to-SQL (`LangGraph.js` + PostgreSQL AST Sandbox + Chart.js)
 ![Guarded NL2SQL with AST validation and Chart.js output](docs/screenshots/03-ai-nl2sql-chart.jpg)
 
@@ -82,6 +87,7 @@ Docs: [PLATFORM.md](docs/PLATFORM.md) · [PAYMENTS_DESIGN.md](docs/PAYMENTS_DESI
 ## Key Features
 
 - **Multi-Currency Digital Banking SPA:** Multi-bank accounts (`VND`, `USD`, `EUR`, `SGD`, `JPY`), transfers, bill payments, cards, savings goals, budgets, FX rates, and two-tier JWT authentication (Express + Prisma on Supabase PostgreSQL).
+- **Simulated Investing at Real Prices:** 100 HOSE and HNX shares at the last closing price from the [VN Market Risk](https://github.com/DucPhu-802911/vn-market-risk-platform) project, and 20 coins from CoinGecko (Binance and CoinLore as fallbacks). Orders, fees, sales tax, average cost, profit and loss and a watchlist; one database transaction per order with an idempotency key. The money is the app's simulated balance and no order reaches a market.
 - **Analytics Warehouse & BI Hub (6 Tabs):** PostgreSQL OLTP (`public.*`) separated from an OLAP Star Schema (`analytics.dim_*`, `analytics.fact_*`) over 99,201 transactions across 18 months (`2025-06` to `2026-11`), with 11 automated Data Quality checks (`100.0%` pass) and interactive Chart.js views.
 - **Machine Learning Pipeline (`src/pipeline/`):**
   - **Spending Forecasting:** Strict temporal split (14 months train → 4 months held-out test); Ridge Regression selected over Naive, 3-Month Moving Average, Random Forest, and Gradient Boosting.
