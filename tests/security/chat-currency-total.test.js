@@ -67,6 +67,6 @@ it("gives the model the same separated figures", async () => {
     return { data: { candidates: [{ content: { parts: [{ text: "ok" }] } }] } };
   };
   assert.equal((await ask("số dư")).source, "gemini");
-  assert.match(prompt, /Total VND Balance: 145[.,]230[.,]000 VND/);
+  assert.match(prompt, /VND accounts: 145[.,]230[.,]000 VND/);
   assert.match(prompt, /2\.450,5 USD, 1\.200 EUR/);
 });

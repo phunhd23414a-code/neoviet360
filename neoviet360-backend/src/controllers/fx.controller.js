@@ -14,6 +14,7 @@ const FEE = new Prisma.Decimal("0.005");
 const RATE_TOLERANCE = 0.001;
 const NO_DECIMALS = new Set(["JPY", "KRW"]);
 const vnd = (amount) => `${Number(amount).toLocaleString("vi-VN")} ₫`;
+const unitPrice = (v) => (v >= 1000 ? vnd(Math.round(v)) : `${v.toLocaleString("vi-VN", { maximumFractionDigits: 2 })} ₫`);
 
 const exchange = asyncHandler(async (req, res) => {
   const data = validateBody(fxExchangeSchema, req.body);
@@ -66,7 +67,7 @@ const exchange = asyncHandler(async (req, res) => {
       const transaction = await tx.transaction.create({
         data: {
           userId: req.userId, fromAccountId: from.id, toAccountId: to.id, amount, currency: "VND", category: "FX", type: "TRANSFER", status: "COMPLETED",
-          description: `Đổi ${vnd(amount)} sang ${Number(received).toLocaleString("vi-VN")} ${data.toCurrency}, tỷ giá 1 ${data.toCurrency} = ${vnd(Math.round(1 / data.rate))}`
+          description: `Đổi ${vnd(amount)} sang ${Number(received).toLocaleString("vi-VN")} ${data.toCurrency}, tỷ giá 1 ${data.toCurrency} = ${unitPrice(1 / data.rate)}`
         }
       });
       if (fee.gt(0)) {

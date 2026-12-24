@@ -565,7 +565,7 @@ const InsightsPage = {
     if (!fxBox || !cryptoBox) return; // the customer has moved on
     const rates = Object.entries(fx?.rates || {}).slice(0, 3);
     fxBox.innerHTML = rates.length
-      ? `${UI.rows(rates.map(([code, r]) => UI.row({ title: code, value: UI.money(1 / r), valueNote: `cho 1 ${code}` })))}
+      ? `${UI.rows(rates.map(([code, r]) => UI.row({ title: code, value: UI.rate(1 / r), valueNote: `cho 1 ${code}` })))}
         <p class="nvi-note">${UI.esc(Market.origin(fx, 'Tỷ giá'))}</p>`
       : UI.empty('Chưa tải được tỷ giá', { icon: 'globe' });
     const coins = (crypto?.coins || []).slice(0, 3);

@@ -329,7 +329,7 @@ model FxRate {
   id           String   @id @default(cuid())
   fromCurrency String   @map("from_currency")
   toCurrency   String   @map("to_currency")
-  rate         Decimal  @db.Decimal(20, 8)
+  rate         Decimal  @db.Decimal(24, 14)
   source       String
   fetchedAt    DateTime @default(now()) @map("fetched_at")
 

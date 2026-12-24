@@ -65,7 +65,7 @@ const FxExchangePage = {
           lead: `<span class="nv-ring text-[14px] font-bold">${UI.esc(c)}</span>`,
           title: FxExchangePage.NAMES[c] || c,
           note: `1 ${c}`,
-          value: UI.money(1 / rates[c]),
+          value: UI.rate(1 / rates[c]),
           valueClass: 'nv-num',
           tap: true,
           attrs: `data-fx="${UI.esc(c)}"`
@@ -120,7 +120,7 @@ const FxExchangePage = {
     const quote = FxExchangePage.quote();
     const text = FxExchangePage.foreign(Math.max(0, quote.receiveAmt), quote.currency);
     document.getElementById('fx-receive-amount').innerHTML = `<span class="nv-amount nv-amount-lg whitespace-normal" style="--len:${text.length + 3}">${UI.esc(text)}</span>`;
-    document.getElementById('fx-live-rate').textContent = `Tỷ giá: 1 ${quote.currency} = ${UI.money(1 / quote.rate)}`;
+    document.getElementById('fx-live-rate').textContent = `Tỷ giá: 1 ${quote.currency} = ${UI.rate(1 / quote.rate)}`;
     document.getElementById('fx-cost').innerHTML = UI.facts(FxExchangePage.costs({ fee: Math.max(0, quote.fee), totalVND: Math.max(0, quote.totalVND) }));
     UI.fieldError('fx-send-amount');
   },
@@ -157,7 +157,7 @@ const FxExchangePage = {
         ${UI.facts([
           ['Số tiền đổi', UI.money(amountVND)],
           ['Bạn nhận', FxExchangePage.foreign(receiveAmt, currency)],
-          ['Tỷ giá', `1 ${currency} = ${UI.money(1 / rate)}`],
+          ['Tỷ giá', `1 ${currency} = ${UI.rate(1 / rate)}`],
           ...FxExchangePage.costs(quote),
           ['Trừ từ', account.name || 'Tài khoản'],
           ['Cộng vào', FxExchangePage.target(currency)?.name || `Tài khoản ${currency} (mở mới)`]
@@ -165,7 +165,7 @@ const FxExchangePage = {
         ${UI.notice('Tiền trong NeoViet 360 là tiền mô phỏng. Không có tiền thật được đổi.')}
         <div id="fx-problem"></div>`,
       actions: `
-        ${UI.button('Huỷ', { attrs: 'data-do="close"' })}
+        ${UI.button('Hủy', { attrs: 'data-do="close"' })}
         ${UI.button('Đổi tiền', { kind: 'main', id: 'btn-fx-execute' })}`
     });
     document.getElementById('btn-fx-execute').addEventListener('click', () => FxExchangePage.execute(quote, account));
@@ -218,7 +218,7 @@ const FxExchangePage = {
     if (fee) state.addTransaction({ ...row, id: `FX${Date.now()}P`, amount: fee, category: 'fees', merchant: `Phí đổi ngoại tệ ${currency}`, note: '' });
     state.addTransaction({
       ...row, id: `FX${Date.now()}`, toAccountId: to.id, amount: amountVND, category: 'fx', merchant: `Đổi ngoại tệ ${currency}`,
-      note: `Nhận ${FxExchangePage.foreign(receiveAmt, currency)}, tỷ giá 1 ${currency} = ${UI.money(1 / rate)}`
+      note: `Nhận ${FxExchangePage.foreign(receiveAmt, currency)}, tỷ giá 1 ${currency} = ${UI.rate(1 / rate)}`
     });
   }
 };

@@ -2,6 +2,7 @@ const prisma = require("../config/prisma");
 const { tokenizeCard, maskCard } = require("../utils/cardMetadata");
 const asyncHandler = require("../utils/asyncHandler");
 const { httpError } = require("../utils/httpError");
+const { writeDueNotices } = require("../utils/notices");
 const { DAY, currentPeriod, startOfVnDay, withSpending } = require("../utils/budgetSpending");
 const { monthlyLoanPayment } = require("../utils/loan");
 const { applyChange, changeSplitBill } = require("../payments/splitBills");
@@ -502,6 +503,7 @@ const getNotifications = asyncHandler(async (req, res) => {
     res.set("X-NeoViet-Mode", "demo");
     return res.json(getDemoNotifications(req.userId));
   }
+  await writeDueNotices(req.userId);
   res.json(await prisma.notification.findMany({ where: { userId: req.userId }, orderBy: { createdAt: "desc" }, take: 50 }));
 });
 

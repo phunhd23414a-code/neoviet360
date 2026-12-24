@@ -112,13 +112,13 @@ const TopupPage = {
           throw new Error('Không tìm thấy tài khoản nguồn để nạp tiền');
         }
 
-        const paid = await api.topup.create({
-          phoneNumber,
+        const paid = await UI.confirmPay({
           amount: parseInt(amount, 10) * 1000,
-          accountId: sourceAccount.id,
-          provider: 'mobile'
+          facts: [['Nạp cho số', phoneNumber], !TopupPage._isDemoSession() && ['Trả từ', sourceAccount.name]],
+          failed: 'Không thể thực hiện nạp tiền lúc này.',
+          pay: () => api.topup.create({ phoneNumber, amount: parseInt(amount, 10) * 1000, accountId: sourceAccount.id, provider: 'mobile' })
         });
-        if (!paid) return; // signed out meanwhile
+        if (!paid) return; // went back, or signed out meanwhile
         const demo = TopupPage._isDemoSession();
         if (!demo) await state.refreshMoney();
 

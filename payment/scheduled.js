@@ -71,11 +71,11 @@ const ScheduledPage = {
     container.innerHTML = UI.rows(ScheduledPage._items.map((item) => `
       <div class="pay-item pay-item-wide">
         <div class="flex items-center gap-3"><span class="nv-ring">${UI.icon(ScheduledPage.TYPES[item.type]?.[1] || 'receipt-text')}</span><div class="min-w-0"><b>${UI.esc(item.type === 'topup' ? `Nạp điện thoại ${item.recipient}` : item.recipient)}</b><small>${UI.esc(ScheduledPage.FREQUENCY[item.frequency] || item.frequency)}${ScheduledPage._isDone(item) ? '' : `, lần tới ${ScheduledPage._date(item)}`}</small>${ScheduledPage._lastRun(item)}</div></div>
-        <div class="pay-item-money"><b class="nv-num">${UI.money(item.amount)}</b><small>Dự kiến</small></div>
+        <div class="pay-item-money"><b class="nv-num">${UI.money(item.amount)}</b>${ScheduledPage._isDone(item) ? '' : '<small>Dự kiến</small>'}</div>
         <div class="pay-item-tail">
           ${ScheduledPage._isDone(item) ? UI.status('Đã xong') : item.isActive === false ? UI.status('Đang tạm dừng') : UI.status('Đang chạy', 'ok')}
           ${state.isLiveSession() && !ScheduledPage._isDone(item) ? UI.button(item.isActive ? 'Tạm dừng' : 'Chạy tiếp', { icon: item.isActive ? 'pause' : 'play', attrs: `data-toggle-scheduled="${UI.esc(item.id)}" aria-label="${item.isActive ? 'Tạm dừng' : 'Chạy tiếp'} ${UI.esc(item.recipient)}"` }) : ''}
-          ${UI.button('Hủy', { kind: 'danger', attrs: `data-cancel-scheduled="${UI.esc(item.id)}" aria-label="Hủy thanh toán định kỳ ${UI.esc(item.recipient)}"` })}
+          ${ScheduledPage._isDone(item) ? UI.button('Xóa khỏi danh sách', { attrs: `data-cancel-scheduled="${UI.esc(item.id)}"` }) : UI.button('Hủy', { kind: 'danger', attrs: `data-cancel-scheduled="${UI.esc(item.id)}" aria-label="Hủy thanh toán định kỳ ${UI.esc(item.recipient)}"` })}
         </div>
       </div>`));
     container.querySelectorAll('[data-cancel-scheduled]').forEach((button) =>
@@ -175,19 +175,20 @@ const ScheduledPage = {
 
   cancelScheduled: (id) => {
     const item = ScheduledPage._items.find((it) => String(it.id) === String(id));
+    const done = Boolean(item) && ScheduledPage._isDone(item);
     UI.dialog({
-      title: 'Hủy thanh toán định kỳ?',
-      body: `<p>${item ? `${UI.esc(item.recipient)}, ${UI.money(item.amount)}. ` : ''}Khoản này sẽ không tự động trả nữa.</p><div id="scheduled-problem"></div>`,
-      actions: `${UI.button('Giữ lại', { attrs: 'data-do="close"' })}${UI.button('Hủy định kỳ', { kind: 'danger-main', id: 'btn-confirm-cancel' })}`
+      title: done ? 'Xóa khỏi danh sách?' : 'Hủy thanh toán định kỳ?',
+      body: `<p>${item ? `${UI.esc(item.recipient)}, ${UI.money(item.amount)}. ` : ''}${done ? 'Khoản này đã trả xong. Giao dịch vẫn còn trong Lịch sử.' : 'Khoản này sẽ không tự động trả nữa.'}</p><div id="scheduled-problem"></div>`,
+      actions: `${UI.button('Giữ lại', { attrs: 'data-do="close"' })}${UI.button(done ? 'Xóa' : 'Hủy định kỳ', { kind: 'danger-main', id: 'btn-confirm-cancel' })}`
     });
     const confirmButton = document.getElementById('btn-confirm-cancel');
     confirmButton.addEventListener('click', async () => {
-      const ready = UI.busy(confirmButton, 'Đang hủy…');
+      const ready = UI.busy(confirmButton, done ? 'Đang xóa…' : 'Đang hủy…');
       try {
         if (state.isLiveSession()) await api.scheduled.delete(id);
         else ScheduledPage._keepDemo(ScheduledPage._items.filter((it) => String(it.id) !== String(id)));
         Modal.close();
-        Toast.success('Đã hủy thanh toán định kỳ');
+        Toast.success(done ? 'Đã xóa khỏi danh sách' : 'Đã hủy thanh toán định kỳ');
         await ScheduledPage.loadScheduled();
       } catch (error) {
         ready();

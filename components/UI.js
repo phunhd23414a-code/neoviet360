@@ -371,6 +371,44 @@ const UI = {
       <div class="nv-dialog-body">${body}</div>
       ${actions ? `<div class="nv-dialog-foot">${actions}</div>` : ''}
     </div>`, size, { className });
+  },
+
+  /**
+   * The last look before simulated money leaves. `pay` runs once per press; when it fails the reason shows here and can be tried again.
+   * Resolves with the result of `pay`, or null when the person closed the box.
+   */
+  confirmPay({ amount, facts, pay, failed }) {
+    return new Promise((resolve) => {
+      const box = this.dialog({
+        title: 'Xem lại trước khi trả',
+        body: `${this.amount(amount, { size: 'md' })}${this.facts(facts)}<div id="confirm-pay-problem"></div>`,
+        actions: `${this.button('Quay lại', { attrs: 'data-do="close"' })}${this.button('Trả tiền', { kind: 'main', id: 'btn-confirm-pay' })}`
+      });
+      const button = box.querySelector('#btn-confirm-pay');
+      const gone = new MutationObserver(() => {
+        if (button.isConnected) return;
+        gone.disconnect();
+        if (!button.disabled) resolve(null);
+      });
+      gone.observe(box, { childList: true });
+      button.addEventListener('click', async () => {
+        const ready = this.busy(button);
+        const problem = box.querySelector('#confirm-pay-problem');
+        problem.replaceChildren();
+        try {
+          resolve((await pay()) || null);
+        } catch (error) {
+          ready();
+          if (problem.isConnected) problem.innerHTML = this.notice(this.errorText(error, failed), { tone: 'bad', title: 'Chưa trả được' });
+          else resolve(null);
+        }
+      });
+    });
+  },
+
+  /** Đồng for one unit of another currency; small ones keep two decimals: 1 KRW = 19,46 ₫. */
+  rate(value) {
+    return value >= 1000 ? this.money(value) : `${value.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} ₫`;
   }
 };
 

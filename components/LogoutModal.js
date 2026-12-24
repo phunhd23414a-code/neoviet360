@@ -7,7 +7,7 @@ const LogoutModal = {
       body: `<div id="logout-modal" class="nv-form">
         <p class="nv-muted">Bạn sẽ cần đăng nhập lại để xem số dư và giao dịch.</p>
         <div class="nv-btns">
-          ${UI.button('Huỷ', { attrs: 'onclick="LogoutModal.close()"' })}
+          ${UI.button('Hủy', { attrs: 'onclick="LogoutModal.close()"' })}
           ${UI.button('Đăng xuất', { kind: 'danger-main', id: 'btn-confirm-logout', attrs: 'onclick="LogoutModal.confirm()"' })}
         </div>
       </div>`

@@ -40,7 +40,7 @@ test('the logout dialog asks first: cancel keeps the session, confirm ends it', 
   app = await openApp(liveBackend());
   await signIn(app);
   app.window.eval('LogoutModal.open()');
-  app.button('Huỷ', app.byId('logout-modal')).click();
+  app.button('Hủy', app.byId('logout-modal')).click();
   await app.settle();
   assert.ok(app.window.auth.isLoggedIn());
   app.window.eval('LogoutModal.open()');

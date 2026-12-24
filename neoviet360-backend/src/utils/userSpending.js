@@ -43,12 +43,12 @@ async function readRows({ userId, demo, from, until }) {
   if (demo) {
     return getDemoTransactions(userId)
       .filter((t) => t.status === "COMPLETED" && new Date(t.createdAt) >= from && new Date(t.createdAt) < until)
-      .map((t) => ({ ...t, month: vnDate(new Date(t.createdAt)).slice(0, 7), count: 1 }));
+      .map((t) => ({ ...t, month: vnDate(new Date(t.createdAt)).slice(0, 7), count: 1, last_at: t.createdAt }));
   }
   // created_at is a timestamp without time zone holding UTC; text parameters avoid a session time zone conversion.
   return prisma.$queryRaw`
     SELECT to_char(created_at + interval '7 hours', 'YYYY-MM') AS month,
-           category, currency, type::text AS type, SUM(amount) AS amount, COUNT(*)::int AS count
+           category, currency, type::text AS type, SUM(amount) AS amount, COUNT(*)::int AS count, MAX(created_at) AS last_at
     FROM public.transactions
     WHERE user_id = ${userId}
       AND status::text = 'COMPLETED'
@@ -70,10 +70,13 @@ async function getUserSpending({ userId, demo, startDate, endDate }) {
   const spending = {};
   const income = {};
   const groups = new Map();
+  let lastSpendingDay = null;
   for (const row of rows) {
     const isIncome = row.type === "INCOME";
     if (!isIncome && !SPENDING_TYPES.has(row.type)) continue;
     const amount = Number(row.amount);
+    const day = row.last_at ? vnDate(new Date(row.last_at)) : null;
+    if (!isIncome && day && (!lastSpendingDay || day > lastSpendingDay)) lastSpendingDay = day;
     const totals = isIncome ? income : spending;
     totals[row.currency] = (totals[row.currency] || 0) + amount;
     const key = [row.month, isIncome, row.category, row.currency].join("|");
@@ -96,8 +99,50 @@ async function getUserSpending({ userId, demo, startDate, endDate }) {
     end_date: endDate,
     total_spending: spending,
     total_income: income,
+    last_spending_day: lastSpendingDay,
     by_month_and_category: [...groups.values()].sort((a, b) => b.month.localeCompare(a.month) || b.amount - a.amount)
   };
 }
 
-module.exports = { getUserSpending, recentMonths, vnDate, CATEGORY_LABELS_VI };
+const vnd = (n) => `${Math.round(n).toLocaleString("vi-VN")} VND`;
+const dong = (spending) => spending.total_spending.VND || 0;
+const changed = (now, before) => (now === before ? "the same" : `${now < before ? "LESS" : "MORE"} this month by ${vnd(Math.abs(now - before))}`);
+
+/**
+ * Totals and differences worked out here, because a model that adds up categories itself gets them wrong ("spending rose"
+ * when it fell). This month is compared with the same days of the last one, as Phân tích does.
+ * @returns {Promise<string>} lines for the assistant's context
+ */
+async function spendingTotals({ userId, demo, history, now = new Date(), read = getUserSpending }) {
+  const { startDate: start, endDate: today } = recentMonths(0, now);
+  const lines = [];
+  const months = new Map();
+  history.by_month_and_category.filter((r) => r.kind === "spending" && r.currency === "VND")
+    .forEach((r) => months.set(r.month, (months.get(r.month) || 0) + r.amount));
+  if (months.size) lines.push(`Total spending by month: ${[...months].map(([m, sum]) => `${m} ${vnd(sum)}`).join("; ")}`);
+
+  const last = history.last_spending_day >= start ? history.last_spending_day : null;
+  const { startDate: prevStart } = recentMonths(1, now);
+  const prevMonthEnd = vnDate(new Date(vnDayStart(start).getTime() - DAY_MS));
+  const sameDay = last && `${prevStart.slice(0, 8)}${last.slice(8)}`;
+  const [day, before] = await Promise.all([
+    read({ userId, demo, startDate: today, endDate: today }),
+    last ? read({ userId, demo, startDate: prevStart, endDate: sameDay < prevMonthEnd ? sameDay : prevMonthEnd }) : null
+  ]);
+  lines.push(`Spending today (${today}): ${vnd(dong(day))}`);
+  if (before && dong(before)) {
+    const by = (spending, month) => new Map(spending.by_month_and_category
+      .filter((r) => r.kind === "spending" && r.currency === "VND" && r.month === month).map((r) => [r.label_vi, r.amount]));
+    const current = by(history, today.slice(0, 7));
+    const previous = by(before, prevStart.slice(0, 7));
+    const total = months.get(today.slice(0, 7)) || 0;
+    lines.push(
+      `Same days compared, day 1 to ${Number(last.slice(8))}: ${today.slice(0, 7)} ${vnd(total)}, ${prevStart.slice(0, 7)} ${vnd(dong(before))}: ${changed(total, dong(before))}`,
+      `Same days by category: ${[...new Set([...current.keys(), ...previous.keys()])]
+        .map((c) => `${c} ${vnd(current.get(c) || 0)} against ${vnd(previous.get(c) || 0)}, ${changed(current.get(c) || 0, previous.get(c) || 0)}`).join("; ")}`
+    );
+  }
+  return lines.join("\n");
+}
+
+module.exports = { getUserSpending, spendingTotals, recentMonths, vnDate, CATEGORY_LABELS_VI };

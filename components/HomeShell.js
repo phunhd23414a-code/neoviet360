@@ -59,13 +59,13 @@ const HomeShell = {
   // Other words people type for a page.
   WORDS: {
     accounts: 'số dư tiền accounts balance', cards: 'thẻ tín dụng ghi nợ visa mastercard khóa thẻ cards', savings: 'mục tiêu gửi tiết kiệm sổ savings goals',
-    invest: 'cổ phiếu chứng khoán hnx30 stocks', loan: 'vay tiền trả góp', 'bill-pay': 'điện nước internet bills', 'split-bill': 'chia hóa đơn nhóm bạn',
+    invest: 'invest cổ phiếu chứng khoán hnx30 stocks', loan: 'vay tiền trả góp loan', 'bill-pay': 'điện nước internet bills', 'split-bill': 'chia hóa đơn nhóm bạn',
     payments: 'dịch vụ', spending: 'hạn mức chi budget giới hạn', insights: 'báo cáo thống kê chi tiêu biểu đồ reports', '!coach': 'gợi ý tư vấn', marketplace: 'sản phẩm bảo hiểm dịch vụ',
-    chatbot: 'trợ lý chat hỗ trợ trợ giúp help', profile: 'hồ sơ tài khoản của tôi', dashboard: 'home tổng quan', transfer: 'gửi tiền chuyển khoản', 'qr-pay': 'mã qr thanh toán',
-    collect: 'nhận tiền cửa hàng mã qr yêu cầu thu', activity: 'giao dịch sao kê lịch sử', rewards: 'neopoints đổi quà tích điểm rewards', scheduled: 'tự động hẹn giờ lịch',
-    ewallet: 'ví điện tử momo zalopay', topup: 'nạp thẻ data 4g', 'fx-exchange': 'usd eur tỷ giá đô la', crypto: 'tiền điện tử bitcoin btc eth coins', carbon: 'môi trường co2 khí thải',
+    chatbot: 'trợ lý chat hỗ trợ trợ giúp help', profile: 'hồ sơ tài khoản của tôi', dashboard: 'home tổng quan', transfer: 'transfer gửi tiền chuyển khoản', 'qr-pay': 'mã qr thanh toán',
+    collect: 'nhận tiền cửa hàng mã qr yêu cầu thu', activity: 'giao dịch sao kê lịch sử', rewards: 'neopoints điểm đổi quà tích điểm rewards', scheduled: 'tự động hẹn giờ lịch',
+    ewallet: 'ewallet wallet ví điện tử momo zalopay', topup: 'topup nạp thẻ data 4g', 'fx-exchange': 'fx forex usd eur tỷ giá đô la', crypto: 'crypto tiền điện tử bitcoin btc eth coins', carbon: 'carbon môi trường co2 khí thải',
     settings: 'email số điện thoại ngôn ngữ liên hệ settings', 'settings?muc=thong-bao': 'notifications chuông tắt thông báo', 'settings?muc=han-muc': 'giới hạn chuyển khoản',
-    security: 'mật khẩu mã pin thiết bị otp', ekyc: 'ekyc kyc sinh trắc học căn cước cccd'
+    security: 'security password mật khẩu mã pin thiết bị otp', ekyc: 'ekyc kyc sinh trắc học căn cước cccd'
   },
 
   // Where a notification leads. SYSTEM ones only say something.
@@ -77,7 +77,8 @@ const HomeShell = {
   /** Called by the router on every route. */
   apply(page) {
     this.closePanels();
-    this.closeDialog();
+    // Back or a link with a dialog open: the dialog belongs to the page that is left.
+    if (document.documentElement.dataset.page !== page) window.Modal?.close();
     document.documentElement.dataset.page = page;
     window.scrollTo(0, 0);
   },

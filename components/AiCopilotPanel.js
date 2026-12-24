@@ -319,6 +319,10 @@ const AiCopilotPanel = {
 
   /** Which card or budget the proposal is about, in words; the raw id only when the server sends nothing better. */
   _target: (p) => {
+    if (p.action_type === 'LOWER_BUDGET_LIMIT' && p.params?.label && Number(p.params.limitAmount) > 0) {
+      const from = Number(p.params.currentLimit);
+      return `${p.params.label}, ${from > 0 ? `từ ${UI.money(from)} ` : ''}xuống ${UI.money(p.params.limitAmount)}`;
+    }
     if (p.params?.label) return p.params.label;
     if (p.action_type !== 'LOWER_BUDGET_LIMIT') return p.target_id;
     const limit = Number(p.params?.limitAmount);
@@ -441,7 +445,7 @@ const AiCopilotPanel = {
         if (r) {
           const [risk, tone] = P.RISK[String(r.risk_level).toUpperCase()] || [`Rủi ro: ${r.risk_level}`, 'warn'];
           triageHtml = `<p>${UI.status(risk, tone)}</p><p>${E(r.summary)}</p>
-            ${r.evidence?.length ? P._table(['Chỉ số', 'Quan sát', 'Mức thường', 'Ghi chú'], r.evidence.map((ev) => [ev.metric, ev.observed, ev.baseline, ev.note])) : ''}
+            ${r.evidence?.length ? P._table(['Chỉ số', 'Quan sát', 'Mức thường', 'Ghi chú'], r.evidence.map((ev) => [SqlWords.heading(ev.metric), SqlWords.observed(ev.metric, ev.observed), SqlWords.observed(ev.metric, ev.baseline), ev.note])) : ''}
             ${P._note(e.triageResult.dataset_note, r.summary)}
             ${P._renderCitations(e.triageResult.citations || [])}`;
         }
