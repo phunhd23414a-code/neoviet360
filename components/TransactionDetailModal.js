@@ -38,6 +38,7 @@ const TransactionDetailModal = {
   receipt: (tx) => [
     'Biên lai NeoViet 360 (mô phỏng, không phải tiền thật)',
     tx.merchant || 'Giao dịch',
+    tx.note && tx.note !== tx.merchant && tx.note,
     `Số tiền: ${UI.signed(tx)}`,
     `Trạng thái: ${UI.TX_STATUS[tx.status] || 'Thất bại'}`,
     `Thời gian: ${UI.when(tx)}`,
