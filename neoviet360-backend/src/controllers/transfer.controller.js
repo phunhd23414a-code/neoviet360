@@ -172,6 +172,23 @@ const transfer = asyncHandler(async (req, res) => {
         }
       });
 
+      // The receiver's own row, or their balance would rise with nothing in the history to explain it.
+      if (to.userId !== req.userId) {
+        const sender = (req.user && req.user.name) || "khách hàng NeoViet";
+        await tx.transaction.create({
+          data: {
+            userId: to.userId,
+            toAccountId: to.id,
+            amount: amountDecimal,
+            currency: fromCurrency,
+            category: "TRANSFER",
+            description: `Nhận từ ${sender}${description ? `: ${description}` : ""}`,
+            type: "INCOME",
+            status: "COMPLETED"
+          }
+        });
+      }
+
       // AML monitoring event, committed with the transfer itself (transactional outbox). Delivery happens
       // later in the dispatcher, so the AML service can never block or slow a transfer.
       await enqueueAmlTransfer(fromPrisma(tx), { transaction, from, to });

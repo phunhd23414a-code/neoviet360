@@ -8,7 +8,8 @@ const { getDemoTransactions } = require("./dbHealth");
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_RANGE_DAYS = 731;
-// TRANSFER (between accounts), TOPUP and WITHDRAWAL move the user's money, they do not spend it.
+// TOPUP, WITHDRAWAL and a TRANSFER between own accounts move the user's money, they do not spend it. A TRANSFER to another
+// customer is read as EXPENSE below, as the Phân tích page and the budgets count it.
 const SPENDING_TYPES = new Set(["EXPENSE", "PAYMENT"]);
 
 const CATEGORY_LABELS_VI = {
@@ -20,7 +21,8 @@ const CATEGORY_LABELS_VI = {
   HEALTH: "Sức khỏe",
   EDUCATION: "Giáo dục",
   SALARY: "Lương",
-  FEES: "Phí dịch vụ"
+  FEES: "Phí dịch vụ",
+  TRANSFER: "Chuyển tiền"
 };
 
 const vnDate = (date) => new Date(date.getTime() + VN_OFFSET_MS).toISOString().slice(0, 10);
@@ -47,13 +49,15 @@ async function readRows({ userId, demo, from, until }) {
   }
   // created_at is a timestamp without time zone holding UTC; text parameters avoid a session time zone conversion.
   return prisma.$queryRaw`
-    SELECT to_char(created_at + interval '7 hours', 'YYYY-MM') AS month,
-           category, currency, type::text AS type, SUM(amount) AS amount, COUNT(*)::int AS count, MAX(created_at) AS last_at
-    FROM public.transactions
-    WHERE user_id = ${userId}
-      AND status::text = 'COMPLETED'
-      AND created_at >= CAST(${from.toISOString()}::text AS timestamp)
-      AND created_at < CAST(${until.toISOString()}::text AS timestamp)
+    SELECT to_char(t.created_at + interval '7 hours', 'YYYY-MM') AS month, t.category, t.currency,
+           CASE WHEN t.type::text = 'TRANSFER' AND receiver.user_id <> t.user_id THEN 'EXPENSE' ELSE t.type::text END AS type,
+           SUM(t.amount) AS amount, COUNT(*)::int AS count, MAX(t.created_at) AS last_at
+    FROM public.transactions t
+    LEFT JOIN public.accounts receiver ON receiver.id = t.to_account_id
+    WHERE t.user_id = ${userId}
+      AND t.status::text = 'COMPLETED'
+      AND t.created_at >= CAST(${from.toISOString()}::text AS timestamp)
+      AND t.created_at < CAST(${until.toISOString()}::text AS timestamp)
     GROUP BY 1, 2, 3, 4`;
 }
 
