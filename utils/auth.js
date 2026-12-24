@@ -6,7 +6,8 @@ const AUTH_KEYS = {
   EXPIRES: 'neoviet_session_expires_at',
   MODE: 'neoviet_connection_mode',
 };
-const SESSION_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+const SESSION_DURATION_MS = 15 * 60 * 1000; // 15 minutes without a touch, click or key; the server's token ends after 2 hours in any case
+const TOUCH_EVERY_MS = 20 * 1000; // how often use of the page is written down
 
 const DEMO_CREDENTIALS = {
   'admin@neoviet360.vn': {
@@ -41,6 +42,9 @@ const DEMO_CREDENTIALS = {
 
 const auth = {
   _connectionMode: 'live',
+  /** Why the last session ended by itself ('idle' | 'expired'), for the login page. '' after a normal sign-out. */
+  endedBy: '',
+  _touchedAt: 0,
 
   _storage(type) {
     return type === 'local' ? localStorage : sessionStorage;
@@ -109,7 +113,8 @@ const auth = {
             continue;
           }
         } else {
-          // Expired — clean up this storage
+          // Expired — clean up this storage. Whoever asked first, the login page says why.
+          this.endedBy = 'idle';
           this._clearAll(type);
         }
       }
@@ -119,6 +124,8 @@ const auth = {
 
   establishSession(token, user, remember = false, mode = null) {
     const storageType = remember ? 'local' : 'session';
+    this.endedBy = '';
+    this._touchedAt = Date.now();
     const normalizedUser = this.normalizeUser(user);
     const resolvedMode = mode || (normalizedUser?.mock ? 'demo' : 'live');
 
@@ -191,6 +198,7 @@ const auth = {
       }
       return session.user;
     }
+    if (window.api?.foundExpired) this.endedBy = 'idle';
     // No valid session found — clear everything to be safe
     this._clearBoth();
     if (window.api) {
@@ -285,7 +293,42 @@ const auth = {
     return this._findValidSession() !== null;
   },
 
-  logout() {
+  /** The page is in use: the 15 minutes start again. */
+  touch() {
+    if (Date.now() - this._touchedAt < TOUCH_EVERY_MS) return;
+    const session = this._findValidSession();
+    if (!session) return;
+    this._touchedAt = Date.now();
+    try {
+      this._write(session.storage, AUTH_KEYS.EXPIRES, String(Date.now() + SESSION_DURATION_MS));
+    } catch {
+      // Storage is full: the old time stays
+    }
+  },
+
+  /** Signs out when the time is over. A shop's QR page waits for payments without being touched, so it counts as use. */
+  checkIdle() {
+    if (!window.api?.token || window.api.writing) return;
+    if (window.state?.currentPage === 'collect' && this.isLoggedIn()) {
+      this.touch();
+      return;
+    }
+    if (this.isLoggedIn()) return;
+    const address = window.location.hash;
+    window.Modal?.close();
+    this.logout(this.endedBy || 'expired'); // no time was found: another tab signed out
+    if (window.router) window.router._wanted = address; // sign in again and be back on the same page
+  },
+
+  watchIdle() {
+    const used = () => { this.checkIdle(); this.touch(); };
+    for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, used, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.checkIdle(); });
+    setInterval(() => this.checkIdle(), 30 * 1000);
+  },
+
+  logout(endedBy = '') {
+    this.endedBy = endedBy;
     this._clearBoth();
     this._connectionMode = 'live';
     if (window.api) {

@@ -200,6 +200,7 @@
 .nv-login-state > :first-child { width: 9px; height: 9px; border-radius: 50%; background: var(--nv-chart-rest); }
 .nv-login-state[data-state] > :first-child { background: var(--nv-dot); }
 .nv-login-demo { display: grid; gap: 12px; margin: 16px 0 26px; padding: 18px; border-radius: var(--nv-r-card); background: var(--nv-band); }
+.nv-login-ended { margin-bottom: 20px; }
 .nv .nv-login-demo .nv-btn { min-height: 54px; border-color: var(--nv-green); color: var(--nv-green-ink); font-size: 17px; font-weight: 700; flex-direction: row-reverse; }
 .nv-login-accounts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (max-width: 379px) { .nv-login-accounts { grid-template-columns: 1fr; } }

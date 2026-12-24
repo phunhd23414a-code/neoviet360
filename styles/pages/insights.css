@@ -43,7 +43,7 @@
 .nvi-figure { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 40px; }
 .nvi-figure > :first-child:not(:only-child) .nv-amount-lg { color: var(--nv-green-ink); }
 @media (min-width: 700px) { .nvi-figure { grid-template-columns: repeat(2, minmax(0, auto)); justify-content: start; } .nvi-figure > :first-child { grid-column: 1 / -1; } }
-@media (min-width: 1000px) { .nvi-figure { grid-template-columns: minmax(0, 1.5fr) auto auto minmax(180px, .9fr); align-items: center; justify-content: stretch; gap: 18px 60px; } .nvi-figure > :first-child { grid-column: auto; } }
+@media (min-width: 1000px) { .nvi-figure { grid-template-columns: minmax(min-content, 1.5fr) auto auto minmax(180px, .9fr); align-items: center; justify-content: stretch; gap: 18px 60px; } .nvi-figure > :first-child { grid-column: auto; } }
 .nvi-figure h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--nv-t-row); font-weight: 650; }
 .nvi-figure .nv-amount-lg { font-size: min(var(--nv-t-figure), calc((100vw - 4 * var(--nv-gutter)) / (var(--len, 13) * .56))); } /* the band has its own padding */
 .nvi-figure h2 { margin-bottom: 4px; }

@@ -2,6 +2,7 @@
 // Starts the app once every script above it has loaded, then registers the service worker and lets AppUpdate look for new versions.
 document.addEventListener('DOMContentLoaded', () => {
   router.init().then(() => AppUpdate.restore());
+  auth.watchIdle();
 
   if ('serviceWorker' in navigator) {
     AppUpdate.listen();

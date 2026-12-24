@@ -106,6 +106,7 @@ class APIAdapter {
         this.clearAuth();
       }
     } else {
+      this.foundExpired = expires > 0; // the login page says why the person has to sign in again
       this.clearAuth();
     }
   }
@@ -215,7 +216,7 @@ class APIAdapter {
 
         // Delegate to auth.logout() for unified cleanup on protected endpoints
         if (typeof window !== 'undefined' && window.auth && typeof window.auth.logout === 'function') {
-          window.auth.logout();
+          window.auth.logout('expired');
         } else {
           this.clearAuth();
           if (typeof window !== 'undefined' && window.location) {
