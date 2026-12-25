@@ -14,7 +14,7 @@
 | Net Cashflow | **+29.85 tỷ VND** | Healthy aggregate liquidity, masking bimodal segment risk |
 | Weighted Saving Rate | **24.07%** | Strong average, but 24.0% of users run negative savings (-10.6%) |
 | Multi-Currency FX Share | **6.82%** of volume | Concentrated heavily in Global Professionals (31.6% of their volume) |
-| Budget Overrun Users | **55.5%** | Over half of users breach at least one monthly category cap |
+| Budget Overrun Users | **55.5%** | Over half of users go over budget in 35% or more of their monthly category checks (one check = one user, one category, one month) |
 | Cohort Retention (M5) | **94.2%** | High product stickiness across recurring banking workflows |
 
 ---
@@ -22,7 +22,7 @@
 ## 2. Six Actionable BA / DA Findings & Product Recommendations
 
 ### Finding 1 — Food & Dining Leads Category Spend While Budget Overruns Are Widespread
-- **Evidence:** `FOOD_DINING` accounts for **18.49% of total spending (17.42 tỷ VND)**, and **55.5%** of users breach monthly budgets across 5 over-budget categories.
+- **Evidence:** `FOOD_DINING` accounts for **18.49% of total spending (17.42 tỷ VND)**, and **55.5%** of users go over budget in at least 35% of their monthly category checks. Actual spending is more than 5% above plan in 5 categories.
 - **Business Recommendation:** Introduce real-time **80% budget threshold push notifications** and an automated first-of-month budget rebalancing wizard in NeoViet 360.
 
 ### Finding 2 — Pronounced Weekend & Holiday/Tet Seasonality
